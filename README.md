@@ -121,7 +121,7 @@ Cursor·Windsurf는 각 에디터의 MCP 설정 파일입니다.
       "command": "uvx",
       "args": [
         "--from",
-        "python-hwpx-automation[mcp]==8.0.0",
+        "python-hwpx-automation[mcp]==8.0.2",
         "hwpx-automation-mcp"
       ],
       "env": {
@@ -163,7 +163,7 @@ PDF와 쪽 PNG로 렌더합니다. 별도 환경에서 실행하므로 호출하
 고정 버전을 건드리지 않습니다.
 
 ```bash
-uvx --from "python-hwpx-automation[oracle]==8.0.0" \
+uvx --from "python-hwpx-automation[oracle]==8.0.2" \
   hwpx render-pdf in.hwpx out.pdf --png out/page --json
 ```
 
@@ -232,11 +232,12 @@ handshake는 core/automation/plugin 버전+해시 skew를 fail-closed로 차단�
 
 ## 릴리스 상태
 
-<!-- release-state: release-approved -->
+<!-- release-state: released -->
 > [!NOTE]
-> 발행이 승인된 8.0.2 후보 (release-approved; 원격 발행 대기): `python-hwpx 7.0.3 → python-hwpx-automation 8.0.2 → hwpx-plugin 8.0.2` (`c895883d5f4350ae`). 이 좌표는 `src/hwpx_automation/identity.json`의 `releaseState.candidate`와 같아야 합니다(`tests/test_audit_identity_docs.py`).
-> 공개 트레인: `python-hwpx 7.0.0 → python-hwpx-automation 8.0.0 → hwpx-plugin 8.0.0`.
-> [발행·설치 영수증](https://github.com/airmang/python-hwpx-automation/blob/main/docs/releases/2026-11-21-engine-7-automation-8.md)
+> 8.0.2 공개 발행과 전체 트레인의 실제 marketplace 설치를 관찰했습니다.
+> 검증·공개 트레인: `python-hwpx 7.0.3 → python-hwpx-automation 8.0.2 → hwpx-plugin 8.0.2` (`c895883d5f4350ae`). 이 좌표는 `src/hwpx_automation/identity.json`의 `releaseState.candidate`·`currentPublic`과 같아야 합니다(`tests/test_audit_identity_docs.py`).
+> 이전 공개 트레인: `python-hwpx 7.0.0 → python-hwpx-automation 8.0.0 → hwpx-plugin 8.0.0`. 출력 의미 변화는 `docs/tool-contract-delta-8.0.2.json`에 있습니다.
+> [발행·설치 영수증](https://github.com/airmang/python-hwpx-automation/blob/main/docs/releases/2026-11-29-layout-preview.md)
 > 공개 좌표는 core·automation PyPI와 plugin GitHub
 > Release·marketplace·실제 marketplace 설치 관찰 후에만 승격합니다.
 > [릴리스 runbook](https://github.com/airmang/python-hwpx-automation/blob/main/docs/release-runbook.md)
