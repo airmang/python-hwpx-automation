@@ -19,23 +19,23 @@
     },
     {
       "source": "README.md",
-      "sourceSha256": "344da132a56b79ae9199608a26d75f0c4e4ab55fdc54c065bede3913c74a69df",
+      "sourceSha256": "0752a6e4fadc57b1aa7f01b6c3d41b1bd211390f46bf8e69bc4261846c63b9d7",
       "dest": "plugins/claude/hwpx-plugin/skills/hwpx/README.md",
-      "destSha256": "344da132a56b79ae9199608a26d75f0c4e4ab55fdc54c065bede3913c74a69df",
+      "destSha256": "0752a6e4fadc57b1aa7f01b6c3d41b1bd211390f46bf8e69bc4261846c63b9d7",
       "transformed": false
     },
     {
       "source": "CHANGELOG.md",
-      "sourceSha256": "7fd5610c5339e2ae453fe243222e5f8d6e199a35c448e8b06a52e9cb6aa672f0",
+      "sourceSha256": "db81648fdc3662b4a3c1bf7c8769e0d13698a0daaaed1527163ccf126a1f1916",
       "dest": "plugins/claude/hwpx-plugin/skills/hwpx/CHANGELOG.md",
-      "destSha256": "7fd5610c5339e2ae453fe243222e5f8d6e199a35c448e8b06a52e9cb6aa672f0",
+      "destSha256": "db81648fdc3662b4a3c1bf7c8769e0d13698a0daaaed1527163ccf126a1f1916",
       "transformed": false
     },
     {
       "source": "packaging/product-identity.json",
-      "sourceSha256": "10b295bb85ebb283e5bcab0adf8351c5619ed6934a880ddc348bcf76914dd124",
+      "sourceSha256": "780cab3d5d138f6fcd5d564600ee20690820b250f2bcfde77f63ab191bb0d1a8",
       "dest": "plugins/claude/hwpx-plugin/skills/hwpx/packaging/product-identity.json",
-      "destSha256": "10b295bb85ebb283e5bcab0adf8351c5619ed6934a880ddc348bcf76914dd124",
+      "destSha256": "780cab3d5d138f6fcd5d564600ee20690820b250f2bcfde77f63ab191bb0d1a8",
       "transformed": false
     },
     {
@@ -47,9 +47,9 @@
     },
     {
       "source": "references/api.md",
-      "sourceSha256": "f4c9372331f94e966b7ec45ea2c971985fd8f511caf93ff5a37391fbda2f24fd",
+      "sourceSha256": "6d8a02a40f6396e9b0646c2e46af0813a17b441123ddedec434208524f5a645f",
       "dest": "plugins/claude/hwpx-plugin/skills/hwpx/references/api.md",
-      "destSha256": "f4c9372331f94e966b7ec45ea2c971985fd8f511caf93ff5a37391fbda2f24fd",
+      "destSha256": "6d8a02a40f6396e9b0646c2e46af0813a17b441123ddedec434208524f5a645f",
       "transformed": false
     },
     {
@@ -194,9 +194,9 @@
     },
     {
       "source": "references/workflows-preview.md",
-      "sourceSha256": "4a973071b12a09c8c6b3e25ae8d3d63b24e271d94c6630377ab1795bac622b73",
+      "sourceSha256": "41cb786e1e010d208d21b2d6937789f85dcc467a5cb68403b09c73df6721bc09",
       "dest": "plugins/claude/hwpx-plugin/skills/hwpx/references/workflows-preview.md",
-      "destSha256": "4a973071b12a09c8c6b3e25ae8d3d63b24e271d94c6630377ab1795bac622b73",
+      "destSha256": "41cb786e1e010d208d21b2d6937789f85dcc467a5cb68403b09c73df6721bc09",
       "transformed": false
     },
     {
@@ -432,23 +432,23 @@
     },
     {
       "source": "packaging/templates/claude.plugin.json",
-      "sourceSha256": "c362e6cc07f1f7e49d525f58498698c7aabaab31b111279c2ed4f9373de32434",
+      "sourceSha256": "39e658cfac6cf593614616d2daedfefc824c6c2ebd7395fdcc2900eaebe76544",
       "dest": "plugins/claude/hwpx-plugin/.claude-plugin/plugin.json",
-      "destSha256": "c362e6cc07f1f7e49d525f58498698c7aabaab31b111279c2ed4f9373de32434",
+      "destSha256": "39e658cfac6cf593614616d2daedfefc824c6c2ebd7395fdcc2900eaebe76544",
       "transformed": false
     },
     {
       "source": "packaging/templates/claude-runtime/pyproject.toml",
-      "sourceSha256": "70f31e4c39c3fc41d84e3375f335ff75405c9e22a67cde4d91b00825e8046f9b",
+      "sourceSha256": "6bb4d7d3f0bfcac62cb94a6afd83e7237d163044473e3cf820c82e26bafb05d1",
       "dest": "plugins/claude/hwpx-plugin/server/pyproject.toml",
-      "destSha256": "70f31e4c39c3fc41d84e3375f335ff75405c9e22a67cde4d91b00825e8046f9b",
+      "destSha256": "6bb4d7d3f0bfcac62cb94a6afd83e7237d163044473e3cf820c82e26bafb05d1",
       "transformed": false
     },
     {
       "source": "packaging/templates/claude-runtime/uv.lock",
-      "sourceSha256": "a4089f6ee04a30af82ecc314eb1ebde4348ef0fa765a28874aca2cedc1745559",
+      "sourceSha256": "5406586026e4973e3d636e9bd15a11760c970c31428e8a13fe78711da7deeb29",
       "dest": "plugins/claude/hwpx-plugin/server/uv.lock",
-      "destSha256": "a4089f6ee04a30af82ecc314eb1ebde4348ef0fa765a28874aca2cedc1745559",
+      "destSha256": "5406586026e4973e3d636e9bd15a11760c970c31428e8a13fe78711da7deeb29",
       "transformed": false
     },
     {
@@ -460,9 +460,9 @@
     },
     {
       "source": "packaging/templates/claude.mcp.json",
-      "sourceSha256": "7a7e09f31b50b8faf1e420e074068bec052096a78c7ff6a99d33d46cbccdebda",
+      "sourceSha256": "6c3501e5865203fccf8e90cc88ffbb0e9e46b560f2524ee6807824b806217fc2",
       "dest": "plugins/claude/hwpx-plugin/.mcp.json",
-      "destSha256": "7a7e09f31b50b8faf1e420e074068bec052096a78c7ff6a99d33d46cbccdebda",
+      "destSha256": "6c3501e5865203fccf8e90cc88ffbb0e9e46b560f2524ee6807824b806217fc2",
       "transformed": false
     }
   ]
