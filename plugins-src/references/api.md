@@ -7,11 +7,11 @@
 
 | 용어 | 의미 | 현재 값 |
 |---|---|---|
-| 완전한 공개 트레인 | 현재 공개 릴리스 — 실제 설치까지 관찰한 조합 | `python-hwpx 7.0.0` · `python-hwpx-automation 8.0.0` · `hwpx-plugin 8.0.0` |
-| 검증 좌표 | 발행 승인된 후보의 로컬 검증 조합 | `python-hwpx 7.0.3` · `python-hwpx-automation 8.0.2` · `hwpx-plugin 8.0.2` |
-| 릴리스 상태 | 발행 승인된 후보 (`release-approved`) | `hwpx-plugin 8.0.2` |
+| 완전한 공개 트레인 | 현재 공개 릴리스 — 실제 설치까지 관찰한 조합 | `python-hwpx 7.0.3` · `python-hwpx-automation 8.0.2` · `hwpx-plugin 8.0.2` |
+| 검증 좌표 | 공개 발행·설치 관찰 완료 | `python-hwpx 7.0.3` · `python-hwpx-automation 8.0.2` · `hwpx-plugin 8.0.2` |
+| 릴리스 상태 | `released` — 2026-11-29 공개 발행·실제 marketplace 설치 관찰 | `hwpx-plugin 8.0.2` |
 | 최소 호환 버전 | 도구 계약이 구성요소마다 따로 선언한 하한. 함께 설치되는 조합이 아님 — core 7.x와 함께 설치되는 automation은 8.x이고, 7.2~7.5는 core `<7`을 요구 | core `>=7.0.0` · automation `>=7.2.0` · skill `>=2.0.0` |
-| 검증 좌표 | 이 플러그인 후보가 함께 검증할 정확 조합 (`HWPX_STACK_CHANNEL=verified`) | `python-hwpx 7.0.3` · `python-hwpx-automation 8.0.2` |
+| 검증 좌표 | 이 플러그인 릴리스가 함께 검증한 정확 조합 (`HWPX_STACK_CHANNEL=verified`) | `python-hwpx 7.0.3` · `python-hwpx-automation 8.0.2` |
 | 플러그인 설치 제약 | 번들 런처가 설치·자동 갱신하는 창 | `python-hwpx[preview]>=7.0.3,<8` · `python-hwpx-automation[mcp,oracle,preview]>=8.0.2,<9` |
 
 - import 이름은 `hwpx`다.
