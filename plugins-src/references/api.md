@@ -98,6 +98,13 @@ python-hwpx 7.0 시그니처:
 - `set_cell_text(row, col, text, *, logical=False, split_merged=False, preserve_format=True, split_paragraphs=False, fit=None, ledger=None) -> FitResult | None`
 - `insert_rows(ref_row, count=1, *, side="below", copy_content=False) -> None` (`insert_columns`도 같다. 6.x의 `blank=`는 없어졌다)
 
+**표를 채운 뒤 저장 전에 쪽 넘침을 바로잡는다.** 새 표는 글자처럼 취급(`treat_as_char`)이라, 양식의
+"나누지 않음"(`page_split == "NONE"`) 표처럼 한 쪽보다 길어지면 한/글이 다음 쪽으로 넘기지 않고 아래를 자른다.
+`doc.tables.fix_page_overflow()`가 있으면(python-hwpx 7.1부터) 저장 전에 부른다: 잘릴 본문 표만 골라 흐르게
+고치고 고친 표를 돌려준다. 없는 판에서는 잘릴 표마다 `table.set_treat_as_char(False)`, `table.page_split = "CELL"`을
+둘 다 준다(하나만 바꾸면 여전히 잘린다). MCP로 저장하면 자동으로 고쳐지고 결과 `warnings`에
+`table-page-overflow-fixed`가 남는다. 잘린 채 넘기지 않는다.
+
 주의:
 
 - `set_cell_text()`는 `HwpxDocument` 메서드가 아니라 `add_table()`가 반환한 표 객체의 메서드다.

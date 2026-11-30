@@ -240,9 +240,11 @@ def save_through_pipeline(document: Any, output_path: Any, *, quality: Any = Non
     else:
         policy = quality
     from .office.rendering import hancom_save_pipeline, save_gate_report
-    from .upstream import sections_with_settings_not_first
+    from .upstream import flow_tables_cut_at_page_end, sections_with_settings_not_first
 
     settings_not_first = sections_with_settings_not_first(document)
+    # A table Hancom would cut at a page end is made to run across pages before every write.
+    flowed = flow_tables_cut_at_page_end(document) or []
     report = save_gate_report(
         document, output_path, quality=policy, pipeline=hancom_save_pipeline()
     )
@@ -259,6 +261,12 @@ def save_through_pipeline(document: Any, output_path: Any, *, quality: Any = Non
             for index in settings_not_first
             if index not in still_there
         )
+    report.warnings.extend(
+        f"table {entry['tableId']!r}: Hancom would have cut it at the page end (it was treatAsChar "
+        f"{'true' if entry['treatAsChar'] else 'false'}, pageSplit {entry['pageSplit']}); this save set it to "
+        "run across pages (treatAsChar false, pageSplit CELL) (table-page-overflow-fixed)"
+        for entry in flowed
+    )
     return report
 
 

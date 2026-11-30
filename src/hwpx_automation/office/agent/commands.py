@@ -22,7 +22,7 @@ from hwpx.quality import SavePipeline
 
 from ._batch_publication import BatchPublication
 from ._text_scope import TextScope
-from ...upstream import content_seed, stamp_save_dates
+from ...upstream import content_seed, flow_tables_cut_at_page_end, stamp_save_dates
 from .catalog import catalog_hash
 from .document import HwpxAgentDocument, NodeRecord, TextRange, place
 from .model import (
@@ -1820,6 +1820,8 @@ def _apply_document_commands(
                 )
 
             _call_fault(fault_injector, "before_serialize")
+            # A table Hancom would cut at a page end runs across pages instead (tablePageFlow.fixed).
+            flowed = flow_tables_cut_at_page_end(document) or []
             stamp_save_dates(document)  # Hangul's save dates: ModifiedDate now, CreatedDate kept
             candidate_data = document.to_bytes()
             _call_fault(fault_injector, "after_serialize")
@@ -1833,6 +1835,7 @@ def _apply_document_commands(
                 story_expectations,
                 verification,
             )
+            text_scope.flowed_tables = frozenset(str(entry["tableId"]) for entry in flowed if entry.get("tableId"))
             text_scope.verify(input_data, candidate_data, verification)
             requirements = set(normalized["verificationRequirements"])
             _apply_commands_domain_verification(candidate_data, normalized, requirements, domain_verifier, verification)
@@ -1850,7 +1853,7 @@ def _apply_document_commands(
                 verification,
                 publication,
             )
-            _report_table_page_flow(candidate_data, document, candidate_revision, verification, command_results)
+            _report_table_page_flow(candidate_data, document, candidate_revision, verification, command_results, flowed)
 
         batch_result = AgentBatchResult(
             ok=True,
@@ -1892,15 +1895,35 @@ def _report_table_page_flow(
     revision: str,
     verification: dict[str, Any],
     command_results: Sequence[Mapping[str, Any]],
+    flowed: Sequence[Mapping[str, Any]] = (),
 ) -> None:
-    """Warn about tables Hancom will cut at a page end (``verificationReport.tablePageFlow``), and on
-    each command result that wrote into such a table. Nothing is changed: the suggested ``set``
-    command makes the table flow when the caller sends it."""
+    """Report the tables Hancom would have cut at a page end that this batch made run across pages
+    (``verificationReport.tablePageFlow.fixed``) and any still cut (``findings``, with the ``set``
+    command that fixes one), and say so on each command result that wrote into such a table."""
 
     findings = table_page_flow_findings(candidate_data, document, revision)
-    verification["tablePageFlow"] = {"checked": True, "findings": findings}
-    for finding in findings:
-        table_path = finding.get("path")
+    paths = {
+        str(record.attributes.get("id")): record.path
+        for record in HwpxAgentDocument.from_document(document, revision=revision).records
+        if record.kind == "table" and record.attributes.get("id")
+    } if flowed else {}
+    fixed: list[dict[str, Any]] = [
+        {
+            "path": paths.get(str(entry.get("tableId"))),
+            "tableId": entry.get("tableId"),
+            "was": {"treatAsChar": entry.get("treatAsChar"), "pageSplit": entry.get("pageSplit")},
+            "now": {"treatAsChar": False, "pageSplit": "CELL"},
+        }
+        for entry in flowed
+    ]
+    verification["tablePageFlow"] = {"checked": True, "fixed": fixed, "findings": findings}
+    notes: list[tuple[Any, str]] = [
+        (entry["path"], "Hancom would have cut this table at the page end; it now runs across pages "
+         "(treatAsChar false, pageSplit CELL)")
+        for entry in fixed
+    ]
+    notes += [(finding.get("path"), str(finding["message"])) for finding in findings]
+    for table_path, note in notes:
         if not table_path:
             continue
         for result in command_results:
@@ -1909,4 +1932,4 @@ def _report_table_page_flow(
             if isinstance(warnings, list) and any(
                 path == table_path or path.startswith(table_path + "/") for path in touched
             ):
-                warnings.append(f"{table_path}: {finding['message']}")
+                warnings.append(f"{table_path}: {note}")

@@ -9,10 +9,15 @@
   `headerRows`(맨 위 제목 행 수). `apply_document_commands`의 `set`과 `add`가 받는다. 글자처럼 취급한 표는 `pageSplit`과
   관계없이 쪽에서 나뉘지 않으므로, 쪽 너머로 흘리려면 `treatAsChar: false`와 `pageSplit: "CELL"`을 함께 준다.
   agent-command v1 목록과 블루프린트 내용은 그대로다(옛 블루프린트도 전처럼 다시 놓이고 비교된다).
-- `apply_document_commands`가 품질 정책과 관계없이 쪽을 나눌 수 없는데 쪽 본문보다 높은 표를 경고한다
-  (`verificationReport.tablePageFlow`). 항목마다 표 경로, 하한 높이와 쪽 본문 높이(mm), 그대로 보낼 수 있는 `set` 명령
-  (`suggestedCommand`)을 싣고, 그 표나 그 안의 칸을 고친 명령 결과의 `warnings`에도 한 줄을 남긴다. 아무것도 고치지 않는다.
-  검사는 python-hwpx `lint_layout`의 `TABLE_TALLER_THAN_PAGE`(렌더 없는 구조 검사)다.
+- **한/글이 쪽 끝에서 잘라 그릴 표를 저장할 때마다 흐르게 고친다.** 글자처럼 취급하거나 나누지 않는 표가 쪽 본문보다 높을 때,
+  행 사이에서만 나누는 표의 한 행이 쪽보다 높을 때다. MCP의 모든 쓰기(저장 관문 `save_through_pipeline`: 표 추가·칸 채우기·
+  양식 채우기·생성 등)와 `apply_document_commands`가 저장 직전에 python-hwpx의 `doc.tables.fix_page_overflow()`로
+  `treatAsChar=false`, `pageSplit="CELL"`을 준다. 고친 표는 MCP 결과 `warnings`(`table-page-overflow-fixed`)와
+  `verificationReport.tablePageFlow.fixed`(경로, 고치기 전 값)에 남고, 그 표를 고친 명령 결과 `warnings`에도 한 줄이 붙는다.
+  글 편집만 한 일괄도 이 표 두 속성의 변경만은 허용한다. 그 함수가 없는 python-hwpx에서는 고치지 않고
+  `tablePageFlow.findings`에 표 경로, 하한·쪽 본문 높이(mm), 그대로 보낼 `set` 명령(`suggestedCommand`)을 싣는다.
+- 스킬 안내(`references/api.md`, `workflows-forms.md`): 엔진을 직접 쓰면 칸을 채운 뒤 저장 전에 `fix_page_overflow()`를 부르고,
+  잘린 표를 그대로 넘기지 않는다.
 
 ### Contract
 

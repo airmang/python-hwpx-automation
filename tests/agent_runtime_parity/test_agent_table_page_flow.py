@@ -9,6 +9,7 @@ filled past one page. Hancom draws it on one page and cuts the rest; it splits o
 from __future__ import annotations
 
 import hashlib
+import warnings
 from pathlib import Path
 from typing import Any
 
@@ -48,7 +49,9 @@ def _form(path: Path, *, rows: int = 30, row_height: int = 3600, page_split: str
         table.element.set("id", "701")
         for row in range(rows):
             table.set_cell_text(row, 0, f"{row}행")
-        document.save(path)
+        with warnings.catch_warnings():  # a fixture cut at the page end on purpose: python-hwpx says so
+            warnings.simplefilter("ignore", UserWarning)
+            document.save(path)
 
 
 def _table(agent: HwpxAgentDocument):
@@ -72,27 +75,61 @@ def test_table_node_reports_its_page_flow(tmp_path: Path) -> None:
         True, "NONE", False, 0)
 
 
-def test_batch_warns_about_a_table_cut_at_the_page_end_and_its_suggestion_fixes_it(tmp_path: Path) -> None:
-    source, filled, fixed = tmp_path / "form.hwpx", tmp_path / "filled.hwpx", tmp_path / "fixed.hwpx"
-    _form(source, rows=4)
+def _cell_path(source: Path) -> tuple[str, str]:
     with HwpxAgentDocument.open(source) as agent:
         table = _table(agent)
-        cell_path = next(r.path for r in agent.records if r.kind == "cell" and r.parent_path.startswith(table.path))
-    # A fill that makes the table taller than the page: the rows grow with their lines.
-    filled_text = "\n".join(f"{line}줄" for line in range(200))
+        cell = next(r.path for r in agent.records if r.kind == "cell" and r.parent_path.startswith(table.path))
+    return table.path, cell
+
+
+#: A fill that makes the table taller than the page: the rows grow with their lines.
+_TALL_TEXT = "\n".join(f"{line}줄" for line in range(200))
+
+
+def test_batch_makes_a_table_cut_at_the_page_end_run_across_pages(tmp_path: Path) -> None:
+    source, filled = tmp_path / "form.hwpx", tmp_path / "filled.hwpx"
+    _form(source, rows=4)
+    table_path, cell_path = _cell_path(source)
     result = apply_document_commands(_batch(
-        source, filled, [{"commandId": "fill", "op": "set", "path": cell_path, "properties": {"text": filled_text}}]
+        source, filled, [{"commandId": "fill", "op": "set", "path": cell_path, "properties": {"text": _TALL_TEXT}}]
     ))
     assert result.ok, result.to_dict()
     report = result.verification_report["tablePageFlow"]
+    assert report["findings"] == []
+    [fixed] = report["fixed"]
+    assert fixed["path"] == table_path
+    assert fixed["was"] == {"treatAsChar": True, "pageSplit": "NONE"}
+    assert fixed["now"] == {"treatAsChar": False, "pageSplit": "CELL"}
+    [command_result] = result.command_results
+    assert any("runs across pages" in warning for warning in command_result["warnings"])
+    with HwpxAgentDocument.open(filled) as agent:
+        summary = _table(agent).summary
+    assert (summary["treatAsChar"], summary["pageSplit"]) == (False, "CELL")
+
+
+def test_without_the_core_fix_the_batch_warns_and_its_suggestion_fixes_the_table(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import hwpx_automation.office.agent.commands as commands
+
+    monkeypatch.setattr(commands, "flow_tables_cut_at_page_end", lambda document: None)  # a core without it
+    source, filled, fixed = tmp_path / "form.hwpx", tmp_path / "filled.hwpx", tmp_path / "fixed.hwpx"
+    _form(source, rows=4)
+    table_path, cell_path = _cell_path(source)
+    result = apply_document_commands(_batch(
+        source, filled, [{"commandId": "fill", "op": "set", "path": cell_path, "properties": {"text": _TALL_TEXT}}]
+    ))
+    assert result.ok, result.to_dict()
+    report = result.verification_report["tablePageFlow"]
+    assert report["fixed"] == []
     [finding] = report["findings"]
-    assert finding["path"] == table.path
+    assert finding["path"] == table_path
     assert (finding["treatAsChar"], finding["pageSplit"]) == (True, "NONE")
     assert finding["minHeightMm"] > finding["pageBodyMm"]
     suggested = finding["suggestedCommand"]
-    assert suggested == {"op": "set", "path": table.path, "properties": {"treatAsChar": False, "pageSplit": "CELL"}}
+    assert suggested == {"op": "set", "path": table_path, "properties": {"treatAsChar": False, "pageSplit": "CELL"}}
     [command_result] = result.command_results
-    assert any(table.path in warning for warning in command_result["warnings"])
+    assert any(table_path in warning for warning in command_result["warnings"])
 
     repaired = apply_document_commands(_batch(filled, fixed, [{"commandId": "flow", **suggested}]))
     assert repaired.ok, repaired.to_dict()
@@ -100,6 +137,20 @@ def test_batch_warns_about_a_table_cut_at_the_page_end_and_its_suggestion_fixes_
     with HwpxAgentDocument.open(fixed) as agent:
         summary = _table(agent).summary
     assert (summary["treatAsChar"], summary["pageSplit"]) == (False, "CELL")
+
+
+def test_every_mcp_save_makes_a_cut_table_run_across_pages(tmp_path: Path) -> None:
+    from hwpx_automation.quality import save_through_pipeline
+
+    source, output = tmp_path / "form.hwpx", tmp_path / "out.hwpx"
+    _form(source, rows=4)
+    with HwpxDocument.open(source) as document:
+        document.tables.all[0].cell(1, 1).text = _TALL_TEXT
+        report = save_through_pipeline(document, output)
+    assert any("table-page-overflow-fixed" in warning for warning in report.warnings)
+    with HwpxDocument.open(output) as saved:
+        table = saved.tables.all[0]
+        assert (table.treat_as_char, table.page_split) == (False, "CELL")
 
 
 def test_a_table_that_fits_gives_no_finding(tmp_path: Path) -> None:
@@ -111,7 +162,7 @@ def test_a_table_that_fits_gives_no_finding(tmp_path: Path) -> None:
         source, output, [{"commandId": "c", "op": "set", "path": path, "properties": {"caption": "표 1"}}]
     ))
     assert result.ok, result.to_dict()
-    assert result.verification_report["tablePageFlow"] == {"checked": True, "findings": []}
+    assert result.verification_report["tablePageFlow"] == {"checked": True, "fixed": [], "findings": []}
     assert result.command_results[0]["warnings"] == []
 
 
