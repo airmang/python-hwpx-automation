@@ -21,6 +21,10 @@ from hwpx_automation.office.agent.model import NODE_PROPERTY_CATALOG_V1, NODE_PR
 
 _FLOW = ("treatAsChar", "pageSplit", "repeatHeader", "headerRows")
 
+#: python-hwpx 7.1 adds doc.tables.fix_page_overflow(); on 7.0.x the batch only warns (tested below).
+_CORE_FIXES = hasattr(HwpxDocument.new().tables, "fix_page_overflow")
+needs_core_fix = pytest.mark.skipif(not _CORE_FIXES, reason="python-hwpx without doc.tables.fix_page_overflow()")
+
 
 def _revision(path: Path) -> str:
     return "sha256:" + hashlib.sha256(path.read_bytes()).hexdigest()
@@ -86,6 +90,7 @@ def _cell_path(source: Path) -> tuple[str, str]:
 _TALL_TEXT = "\n".join(f"{line}줄" for line in range(200))
 
 
+@needs_core_fix
 def test_batch_makes_a_table_cut_at_the_page_end_run_across_pages(tmp_path: Path) -> None:
     source, filled = tmp_path / "form.hwpx", tmp_path / "filled.hwpx"
     _form(source, rows=4)
@@ -139,6 +144,7 @@ def test_without_the_core_fix_the_batch_warns_and_its_suggestion_fixes_the_table
     assert (summary["treatAsChar"], summary["pageSplit"]) == (False, "CELL")
 
 
+@needs_core_fix
 def test_every_mcp_save_makes_a_cut_table_run_across_pages(tmp_path: Path) -> None:
     from hwpx_automation.quality import save_through_pipeline
 
