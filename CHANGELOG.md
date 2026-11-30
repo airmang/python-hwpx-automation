@@ -2,6 +2,24 @@
 
 ## [Unreleased]
 
+### Added
+
+- 에이전트 문서 인터페이스 v2의 table 노드가 한/글 표 속성의 쪽 경계 배치를 읽고 바꾼다: `treatAsChar`(글자처럼 취급),
+  `pageSplit`(쪽 경계에서: `CELL` 셀 단위로 나눔·`TABLE` 나눔·`NONE` 나누지 않음), `repeatHeader`(제목 줄 자동 반복),
+  `headerRows`(맨 위 제목 행 수). `apply_document_commands`의 `set`과 `add`가 받는다. 글자처럼 취급한 표는 `pageSplit`과
+  관계없이 쪽에서 나뉘지 않으므로, 쪽 너머로 흘리려면 `treatAsChar: false`와 `pageSplit: "CELL"`을 함께 준다.
+  agent-command v1 목록과 블루프린트 내용은 그대로다(옛 블루프린트도 전처럼 다시 놓이고 비교된다).
+- `apply_document_commands`가 품질 정책과 관계없이 쪽을 나눌 수 없는데 쪽 본문보다 높은 표를 경고한다
+  (`verificationReport.tablePageFlow`). 항목마다 표 경로, 하한 높이와 쪽 본문 높이(mm), 그대로 보낼 수 있는 `set` 명령
+  (`suggestedCommand`)을 싣고, 그 표나 그 안의 칸을 고친 명령 결과의 `warnings`에도 한 줄을 남긴다. 아무것도 고치지 않는다.
+  검사는 python-hwpx `lint_layout`의 `TABLE_TALLER_THAN_PAGE`(렌더 없는 구조 검사)다.
+
+### Contract
+
+- table 노드 목록이 바뀌어 `get_document_node`·`query_document_nodes`·`apply_document_commands` 설명의 공유 catalog 해시와
+  도구 계약 해시가 바뀐다(추가만, 인자·출력 스키마는 그대로). 계약을 다시 얼리는 일(생성 문서, identity, delta, 플러그인 참조)은
+  다음 발행 트레인에서 한다.
+
 ## [8.0.2] - 2026-11-28
 
 ### Changed

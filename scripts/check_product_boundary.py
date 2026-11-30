@@ -71,6 +71,8 @@ CANONICAL_AUTHORING_ROOT = "src/hwpx_automation/office/authoring"
 CANONICAL_AUTHORING_FILE_COUNT = 18
 ALLOWED_AGENT_CORE_IMPORTS = (
     "hwpx.document",
+    # Public, read-only layout lint: the batch warns about tables Hancom cuts at a page end.
+    "hwpx.layout",
     "hwpx.mutation_report",
     # Read-side guarded parsing; no second serializer or XML mutation engine.
     "hwpx.opc.security",

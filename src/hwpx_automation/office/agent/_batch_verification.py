@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import Any
 
 from hwpx.document import HwpxDocument
+from hwpx.layout import lint_layout
 from hwpx.mutation_report import member_diff_bytes
 from hwpx.quality import QualityPolicy, SavePipeline
 from hwpx.tools.package_validator import validate_editor_open_safety
@@ -405,3 +406,88 @@ def _apply_commands_run_save_pipeline(
         quality_report.output_path = publication.publish(candidate_data, pipeline, verification)
         verification["savePipeline"] = quality_report.to_dict()
     return quality_report
+
+
+#: python-hwpx's ``lint_layout`` code for a table Hancom does not split across pages yet taller than one.
+_TABLE_TALLER_THAN_PAGE = "TABLE_TALLER_THAN_PAGE"
+_MM_PER_HWPUNIT = 25.4 / 7200
+
+
+def table_page_flow_findings(
+    candidate_data: bytes, document: HwpxDocument, revision: str
+) -> list[dict[str, Any]]:
+    """The body tables of the candidate Hancom will not split across pages although they (or one of
+    their rows) are taller than the page body, each with the ``set`` command that lets it flow.
+
+    It runs whatever the quality policy says (its ``layout_lint`` stays as asked): the check is
+    structural, needs no renderer, and only warns. Heights are python-hwpx's lower bounds, so a
+    table listed here is too tall for its page in Hancom.
+    """
+
+    findings = [
+        finding
+        for finding in lint_layout(candidate_data, check_overflow=False).findings
+        if finding.code == _TABLE_TALLER_THAN_PAGE
+    ]
+    if not findings:
+        return []
+    view = HwpxAgentDocument.from_document(document, revision=revision)
+    records = [record for record in view.records if record.kind == "table"]
+    by_id = {str(record.attributes.get("id")): record for record in records if record.attributes.get("id")}
+    by_place = _tables_by_paragraph(records)
+    result: list[dict[str, Any]] = []
+    for finding in findings:
+        detail = dict(finding.detail or {})
+        # python-hwpx 7.1 names the table; 7.0.x gives its section part and paragraph number.
+        record = by_id.get(str(detail.get("table_id"))) if detail.get("table_id") else None
+        if record is None:
+            candidates = by_place.get((finding.part, finding.paragraph), [])
+            record = candidates[0] if len(candidates) == 1 else None
+        summary = record.summary if record is not None else {}
+        properties: dict[str, Any] = {}
+        if detail.get("inline"):
+            properties["treatAsChar"] = False
+        if summary.get("pageSplit", "CELL") != "CELL" or detail.get("row") is not None:
+            properties["pageSplit"] = "CELL"
+        entry: dict[str, Any] = {
+            "code": finding.code,
+            "severity": finding.severity,
+            "message": finding.message,
+            "path": record.path if record is not None else None,
+            "treatAsChar": bool(detail.get("inline")),
+            "pageSplit": summary.get("pageSplit"),
+            "minHeightMm": round(int(detail.get("min_height", 0)) * _MM_PER_HWPUNIT, 1),
+            "pageBodyMm": round(int(detail.get("page_body", 0)) * _MM_PER_HWPUNIT, 1),
+            "rowsCut": bool(detail.get("rows_cut")),
+        }
+        if detail.get("row") is not None:
+            entry["row"] = detail["row"]
+        if record is not None and properties:
+            entry["suggestedCommand"] = {"op": "set", "path": record.path, "properties": properties}
+        result.append(entry)
+    return result
+
+
+def _tables_by_paragraph(records: list[Any]) -> dict[tuple[str | None, int | None], list[Any]]:
+    """Table records keyed as ``lint_layout`` places a finding: the section part, and the number of
+    the paragraph holding the table among all of the section's paragraphs in document order."""
+
+    numbers: dict[int, dict[int, int]] = {}
+    keyed: dict[tuple[str | None, int | None], list[Any]] = {}
+    for record in records:
+        paragraph = getattr(record.native, "paragraph", None)
+        section = getattr(paragraph, "section", None)
+        if paragraph is None or section is None:
+            continue
+        order = numbers.get(id(section))
+        if order is None:
+            order = {
+                id(element): index
+                for index, element in enumerate(
+                    element for element in section.element.iter() if str(element.tag).endswith("}p")
+                )
+            }
+            numbers[id(section)] = order
+        key = (getattr(section, "part_name", None), order.get(id(paragraph.element)))
+        keyed.setdefault(key, []).append(record)
+    return keyed
