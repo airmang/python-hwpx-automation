@@ -35,7 +35,7 @@ def _takes_partial(function: Any) -> bool:
         return False
 
 
-def _patch(function: Any, data: bytes, ops: Any, **options: Any) -> Any:
+def _patch(function: Any, data: bytes | str | Path, ops: Any, **options: Any) -> Any:
     """Run a python-hwpx byte patch (``fill_cells``, ``apply_table_ops``, ``apply_body_ops``).
 
     This fill applies what it can and counts the rest (``skipped``), so it asks for partial
@@ -48,8 +48,10 @@ def _patch(function: Any, data: bytes, ops: Any, **options: Any) -> Any:
     if "partial" not in options and _takes_partial(function):
         options["partial"] = True
     result = function(data, ops, **options)
-    if not bool(result.open_safety.get("ok")) and result.data != data:
-        result = dataclasses.replace(result, data=data, changed_parts=(), byte_identical=True)
+    if not bool(result.open_safety.get("ok")):
+        source = data if isinstance(data, bytes) else Path(data).read_bytes()
+        if result.data != source:
+            result = dataclasses.replace(result, data=source, changed_parts=(), byte_identical=True)
     return result
 
 def _md_table_rows(block: str) -> list[list[str]]:

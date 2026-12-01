@@ -373,15 +373,15 @@ def merge_template_rows(
             # Every document of the run is made in memory first: a row that fails leaves no file.
             buffer = BytesIO()
             receipt = document.save(buffer, format="hwpx")
-            data = buffer.getvalue()
+            payload = buffer.getvalue()
         finally:
             document.close()
 
         # The save's receipt carries the editor-open safety report it reached for the bytes it
         # wrote (python-hwpx 7.0); the bytes are checked again only when the receipt has none.
         safety = receipt.editor_open_safety
-        open_safety = (safety if safety is not None else validate_editor_open_safety(data)).to_dict()
-        unresolved = _unresolved_placeholders(data)
+        open_safety = (safety if safety is not None else validate_editor_open_safety(payload)).to_dict()
+        unresolved = _unresolved_placeholders(payload)
         reasons: list[str] = []
         if missing_keys:
             reasons.append("missing_required")
@@ -407,15 +407,15 @@ def merge_template_rows(
                 "ok": row_ok,
             }
         )
-        generated.append((index, out_path, data))
+        generated.append((index, out_path, payload))
 
     # Then they are published, one by one, through the publish module (a document already at a
     # name stays as .bak). A failure part way names the files this run did write.
     generated_paths: list[Path] = []
     replaced_paths: list[Path] = []
-    for index, out_path, data in generated:
+    for index, out_path, payload in generated:
         try:
-            receipt_ = publish_document_bytes(out_path, data)
+            receipt_ = publish_document_bytes(out_path, payload)
         except Exception as exc:
             raise MailMergePartialWriteError(
                 written=generated_paths,
@@ -433,8 +433,8 @@ def merge_template_rows(
         zip_file = Path(zip_path)
         stream = BytesIO()
         with ZipFile(stream, "w", compression=ZIP_DEFLATED) as archive:
-            for index, path, data in generated:
-                archive.writestr(path.name, data)
+            for _index, path, payload in generated:
+                archive.writestr(path.name, payload)
         try:
             # A file already at the archive's name stays as .bak too.
             publish_document_bytes(zip_file, stream.getvalue())
