@@ -51,6 +51,7 @@ from .workspace import (
     WorkspacePathError,
     WorkspaceResolver,
     backup_replaced_output,
+    refuse_read_only_output,
 )
 
 
@@ -459,6 +460,8 @@ class FormVerificationReceipt(_StrictModel):
     rollback_preservation: dict[str, Any] | None = Field(
         default=None, alias="rollbackPreservation"
     )
+    #: Python warnings python-hwpx raised during the call (added by the MCP call gate, #244).
+    warnings: list[str] | None = None
     operation: str | None = None
 
 
@@ -2757,6 +2760,8 @@ def run_specialized_form_operation(
         source_before = _capture_path_snapshot(source)
         if not source_before.existed or source_before.data is None:
             raise FileNotFoundError(source)
+        # A read-only output is refused before anything is written or copied, dry run or not (#246).
+        refuse_read_only_output(output)
         output_before = (
             source_before
             if same_path

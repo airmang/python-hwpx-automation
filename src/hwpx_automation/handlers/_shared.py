@@ -186,7 +186,11 @@ def _with_dry_run_verification(
     payload = dict(result)
     dry_run = save_dry_run(doc, path, quality=quality)
     payload.update(dry_run)
-    payload.update(document_state_payload(path))
+    if Path(path).exists():
+        payload.update(document_state_payload(path))
+    else:
+        # A new output (in a folder the real call would create): no document there yet (#246).
+        payload.update({"document_revision": None, "documentWarnings": []})
     return payload
 
 

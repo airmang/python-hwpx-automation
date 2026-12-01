@@ -200,6 +200,11 @@ def analyze_form_fill_workflow(
     source = Path(source_path)
     before_hash = sha256_file(source)
     destination_path = resolve_path(destination_filename) if destination_filename else None
+    if destination_path is not None:
+        # The analysis refuses what the apply would refuse (#246, audit finding 25).
+        if source.resolve(strict=False) == Path(destination_path).resolve(strict=False):
+            raise ValueError("apply_form_fill refuses source-in-place edits; destination_filename must differ from source")
+        refuse_existing_hwp_overwrite(destination_path)
 
     canonical_input = _load_canonical_input(
         input_json=_typed_payload(input_json),

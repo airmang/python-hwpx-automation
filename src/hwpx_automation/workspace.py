@@ -2011,6 +2011,18 @@ def refuse_existing_output(target: Path | str) -> None:
         )
 
 
+def refuse_read_only_output(target: Path | str) -> None:
+    """Refuse writing over a file marked read-only, before anything is staged or backed up.
+
+    The same question for a dry run and a real write (#246): on Windows replacing a read-only
+    file fails half way through a publish; everywhere, a read-only mark says "do not change".
+    """
+
+    path = Path(target)
+    if path.is_file() and not os.access(path, os.W_OK):
+        raise PermissionError(f"output is read-only: {path.name}")
+
+
 @dataclass(frozen=True)
 class PublishReceipt:
     """What :func:`publish_document_bytes` did: the path, the backup, the new revision."""

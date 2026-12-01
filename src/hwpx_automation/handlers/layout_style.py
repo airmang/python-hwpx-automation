@@ -5,6 +5,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from .. import quality as quality_contract
 from ..office.authoring.style_profile import (
     apply_style_profile_to_plan as apply_hwpx_style_profile_to_plan,
     compare_style_profiles as compare_hwpx_style_profiles,
@@ -103,6 +104,7 @@ def _toc_format_guard(filename: str, path: str) -> dict | None:
         return None
     return {
         "ok": False,
+        "errorCode": "HWPX_PACKAGE_REQUIRED",
         "error": "native TOC/cross-reference tools support HWPX only",
         "filename": filename,
         "path": path,
@@ -217,7 +219,7 @@ def verify_toc(
     toc_correctness_ratio를 산출합니다(오라클 없으면 정직하게 unverified).
     refresh=True면 검증 전에 한컴을 열어 dirty 필드를 재계산·저장합니다
     (macOS GUI 오라클 필요; dirty 재생성 직후 같은 세션 렌더는 이 한컴
-    빌드가 크래시하므로 refresh와 render는 별도 세션으로 수행됩니다)."""
+    빌드가 크래시하므로 refresh와 render는 별도 세션으로 수행됩니다). 판정은 status(verified|failed|unverified)로 답하고, 렌더하지 못해 잴 수 없던 값은 null입니다."""
     from hwpx.tools.toc_fidelity import structural_report, toc_verify
 
     path = resolve_path(filename)
@@ -260,8 +262,15 @@ def verify_toc(
         }
     if refreshed is not None:
         report["refreshed"] = refreshed
-    report["ok"] = report["verdict"] in ("verified", "unverified")
-    return report
+    # "unverified" (no render) is not a pass, and a stale TOC is the check's answer, not a failed
+    # call: ok is true, status says which (#244).
+    verdict = report["verdict"]
+    return quality_contract.with_verdict(
+        report,
+        measured=verdict != "unverified",
+        passed=verdict == "verified",
+        unmeasured_fields=("toc_correctness_ratio", "crossref_correctness_ratio"),
+    )
 
 
 def set_paragraph_format(

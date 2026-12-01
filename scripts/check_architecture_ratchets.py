@@ -273,8 +273,10 @@ EXPECTED_C901 = (
     ("src/hwpx_automation/ops_services/transactions.py", "_apply_transaction_operation", 20),
     ("src/hwpx_automation/ops_services/transactions.py", "byte_preserving_patch", 23),
     ("src/hwpx_automation/ops_services/transactions.py", "undo_last_edit", 20),
+    # 8.1 (#244): the call gate records python-hwpx's warnings around the strict dispatch, which
+    # kept its body under its own name.
+    ("src/hwpx_automation/runtime.py", "_call_tool_strictly", 11),
     ("src/hwpx_automation/runtime.py", "_classified_error_payload", 11),
-    ("src/hwpx_automation/runtime.py", "_strict_call_tool_handler", 11),
     ("src/hwpx_automation/workflow/service.py", "continue_workflow", 22),
 )
 

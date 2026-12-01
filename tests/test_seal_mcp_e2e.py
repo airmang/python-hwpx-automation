@@ -164,6 +164,7 @@ def test_check_seal_compliance_pass(tmp_path, monkeypatch):
     result = server.check_seal_compliance(path, SENDER, tol_pt=8.0)
     assert result["renderChecked"] is True
     assert result["ok"] is True and result["centered"] is True
+    assert result["status"] == "verified"
 
 
 def test_check_seal_compliance_fail_when_misplaced(tmp_path, monkeypatch):
@@ -175,7 +176,8 @@ def test_check_seal_compliance_fail_when_misplaced(tmp_path, monkeypatch):
     path = _make_form(tmp_path)
     result = server.check_seal_compliance(path, SENDER, tol_pt=8.0)
     assert result["renderChecked"] is True
-    assert result["ok"] is False and result["centered"] is False
+    # 8.1 (#244): a misplaced seal is the check's answer (status failed), not a failed call.
+    assert result["ok"] is True and result["status"] == "failed" and result["centered"] is False
 
 
 def test_check_seal_compliance_degrades_without_oracle(tmp_path, monkeypatch):
@@ -185,7 +187,9 @@ def test_check_seal_compliance_degrades_without_oracle(tmp_path, monkeypatch):
     monkeypatch.setattr(specialized_handler, "render_glyph_boxes", _no_oracle)
     path = _make_form(tmp_path)
     result = server.check_seal_compliance(path, SENDER)
-    assert result["ok"] is False and result["renderChecked"] is False
+    # 8.1 (#244): not measured is unverified (never a pass), with the measured fields null.
+    assert result["ok"] is True and result["status"] == "unverified" and result["renderChecked"] is False
+    assert result["centered"] is None and result["anchorFound"] is None
 
 
 # --------------------------------------------------------------------------- #

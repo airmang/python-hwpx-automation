@@ -25,6 +25,7 @@ from .errors import (
     core_save_refusal_payload,
     hwp5_error_payload,
     mcp_code_for_error,
+    refusal_details,
 )
 from .fastmcp_adapter import configure_runtime
 from .hwpx_ops import HwpxOperationError
@@ -347,11 +348,11 @@ def _result_failure_error(
     if cast(dict[str, Any], gate_error.data).get("errorCode") != "TOOL_EXECUTION_FAILED":
         return gate_error
     agent_error = payload.get("error") if isinstance(payload, dict) else None
-    details: dict[str, Any] | None = None
+    # The tool's own code, failed step and reason reach the agent (#246).
+    details: dict[str, Any] = refusal_details(payload)
     retryable = False
     suggestion = None
     if error_code in AGENT_ERROR_CODES and isinstance(agent_error, dict):
-        details = {}
         target = agent_error.get("target")
         if isinstance(target, str) and re.fullmatch(r"(?:batch\.[A-Za-z][A-Za-z0-9]*|/[A-Za-z0-9_\[\]/.-]{1,200})", target):
             details["target"] = target
@@ -367,7 +368,7 @@ def _result_failure_error(
             build_error_payload(
                 code=error_code,
                 message="도구가 요청을 안전하게 완료하지 못했습니다.",
-                details=details,
+                details=details or None,
                 retryable=retryable,
                 suggestion=suggestion,
             ),
@@ -377,7 +378,56 @@ def _result_failure_error(
     )
 
 
+def _structured_with_warnings(
+    result: mcp_types.CallToolResult, lines: list[str]
+) -> mcp_types.CallToolResult:
+    structured = result.structuredContent
+    content = list(result.content)
+    if isinstance(structured, dict):
+        updated = quality_contract.attach_tool_warnings(structured, lines)
+        if updated is structured:
+            return result
+        dumped = json.dumps(structured, ensure_ascii=False, indent=2)
+        content = [
+            mcp_types.TextContent(type="text", text=json.dumps(updated, ensure_ascii=False, indent=2))
+            if isinstance(item, mcp_types.TextContent) and item.text == dumped
+            else item
+            for item in content
+        ]
+        return result.model_copy(update={"structuredContent": updated, "content": content})
+    if not lines:
+        return result
+    content.append(
+        mcp_types.TextContent(type="text", text=json.dumps({"warnings": lines}, ensure_ascii=False))
+    )
+    return result.model_copy(update={"content": content})
+
+
+def _with_tool_warnings(response: Any, lines: list[str]) -> Any:
+    """The call's response carrying the warnings python-hwpx raised while the tool ran (#244)."""
+
+    if isinstance(response, mcp_types.ErrorData):
+        if not lines:
+            return response
+        data = dict(response.data) if isinstance(response.data, dict) else {}
+        data["warnings"] = list(lines)
+        return response.model_copy(update={"data": data})
+    root = getattr(response, "root", None)
+    if isinstance(root, mcp_types.CallToolResult) and not root.isError:
+        updated = _structured_with_warnings(root, lines)
+        return response if updated is root else mcp_types.ServerResult(updated)
+    return response
+
+
 async def _strict_call_tool_handler(req: mcp_types.CallToolRequest):
+    """The one gate every MCP tool call passes: python-hwpx's warnings ride on the result."""
+
+    with quality_contract.capture_tool_warnings() as caught:
+        response = await _call_tool_strictly(req)
+    return _with_tool_warnings(response, quality_contract.tool_warning_lines(caught))
+
+
+async def _call_tool_strictly(req: mcp_types.CallToolRequest):
     tool_name = req.params.name
     arguments = req.params.arguments or {}
     quality_contract.clear_last_gate_error()

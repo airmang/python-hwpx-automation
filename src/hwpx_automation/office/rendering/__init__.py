@@ -126,7 +126,11 @@ def hancom_save_pipeline() -> SavePipeline:
 
 
 def save_gate_report(
-    document: Any, target: Any, *, quality: Any = None, pipeline: SavePipeline | None = None
+    document: Any,
+    target: Any,
+    *,
+    quality: Any = None,
+    pipeline: SavePipeline | None = None,
 ) -> Any:
     """Save *document* to *target* (a path or a binary stream) through its SavePipeline
     gate and return the gate's ``VisualCompleteReport``, written or refused.
@@ -141,7 +145,8 @@ def save_gate_report(
     warning 7.0 adds for HWPX written to another name is not repeated, since the
     callers stage under names of their own. *pipeline* is the gate core runs
     (``doc.save(..., pipeline=)``); ``None`` is core's own, which does not render
-    (:func:`hancom_save_pipeline` renders with Hancom).
+    (:func:`hancom_save_pipeline` renders with Hancom). A written save's receipt
+    (``MutationReport``) goes to an open ``quality.collect_save_receipts``.
     """
 
     import warnings
@@ -163,6 +168,9 @@ def save_gate_report(
         if getattr(error, "code", None) == "quality-gate-failed" and refused is not None:
             return refused
         raise
+    from ...upstream import record_save_receipt
+
+    record_save_receipt(receipt)
     return receipt.quality
 
 

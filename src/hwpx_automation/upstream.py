@@ -9,10 +9,12 @@ of the codebase has fewer direct dependencies on internal upstream details.
 from __future__ import annotations
 
 import hashlib
+from contextlib import contextmanager
+from contextvars import ContextVar
 import json
 from os import PathLike
 from pathlib import Path
-from typing import Any, Iterable, Literal
+from typing import Any, Iterable, Iterator, Literal
 from xml.etree import ElementTree as ET
 from zipfile import ZipFile
 
@@ -705,6 +707,32 @@ def default_base_style_id(document: HwpxDocument) -> str:
     raise RuntimeError("document does not contain any styles")
 
 
+# --------------------------------------------------------------------------- #
+# The receipts (``MutationReport``) of the saves python-hwpx makes inside a block
+# (#244): the save gate records each one; the tool's save takes the last.
+# --------------------------------------------------------------------------- #
+_SAVE_RECEIPTS: ContextVar[list[Any] | None] = ContextVar("hwpx_save_receipts", default=None)
+
+
+@contextmanager
+def collect_save_receipts() -> Iterator[list[Any]]:
+    """Collect the receipts (``MutationReport``) of the saves python-hwpx makes inside the block."""
+
+    receipts: list[Any] = []
+    token = _SAVE_RECEIPTS.set(receipts)
+    try:
+        yield receipts
+    finally:
+        _SAVE_RECEIPTS.reset(token)
+
+
+def record_save_receipt(receipt: Any) -> None:
+    """Hand a save's receipt to the open :func:`collect_save_receipts`, if any."""
+
+    receipts = _SAVE_RECEIPTS.get()
+    if receipts is not None:
+        receipts.append(receipt)
+
 __all__ = [
     "AnnotationOptions",
     "HH_NS",
@@ -718,6 +746,7 @@ __all__ = [
     "append_xml_child",
     "blank_document_template_bytes",
     "char_style_matches",
+    "collect_save_receipts",
     "create_object_finder",
     "create_text_extractor",
     "date_new_document",
@@ -736,6 +765,7 @@ __all__ = [
     "open_document",
     "open_package",
     "primary_header",
+    "record_save_receipt",
     "resolve_style_id",
     "run_style_flags",
     "run_style_font_refs",

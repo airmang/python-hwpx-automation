@@ -58,6 +58,7 @@ from .workspace import (
     WorkspaceResolver,
     publish_document_bytes,
     refuse_existing_hwp_overwrite,
+    refuse_read_only_output,
     replace_file_bytes,
 )
 from .network_policy import NetworkPolicy, build_policy_opener
@@ -288,6 +289,7 @@ class LocalDocumentStorage:
         if is_hwp5_target(target):
             require_native_hwp5()
             refuse_existing_hwp_overwrite(target)
+        refuse_read_only_output(target)  # asked by the dry run too (#246)
         keep_backup = self._auto_backup if backup is None else backup
         if keep_backup and target.suffix.lower() == ".hwpx" and target.is_file():
             # The file a save replaces must itself open safely: it becomes the .bak
@@ -302,9 +304,8 @@ class LocalDocumentStorage:
         tmp_path = Path(tmp_path_str)
         try:
             os.close(tmp_fd)
-            report = quality_contract.save_through_pipeline(
-                document, tmp_path, quality=quality
-            )
+            with quality_contract.collect_save_receipts() as receipts:
+                report = quality_contract.save_through_pipeline(document, tmp_path, quality=quality)
             verification_report = build_hwpx_verification_report(tmp_path, pre_save_snapshot)
             if not verification_report["openSafety"]["ok"]:
                 raise RuntimeError(
@@ -329,6 +330,9 @@ class LocalDocumentStorage:
         verification_report["filePath"] = str(target)
         verification_report["backup"] = receipt.backup.to_dict()
         verification_report["visualComplete"] = quality_contract.visual_complete_block(report)
+        if receipts:
+            # python-hwpx's own receipt: patch or rebuild, which parts changed, what it did not check.
+            verification_report["mutationReport"] = quality_contract.mutation_receipt_payload(receipts[-1])
         return verification_report
 
 
@@ -937,18 +941,20 @@ def build_hwpx_verification_report(
             "tables": totals["tables"] - before["tables"],
         }
 
-    ok = (
-        open_safety["ok"]
-        and not missing_files
-        and not totals["placeholders"]
-        and not totals["suspiciousPatterns"]
-    )
+    # ``ok`` is "no check failed": the file opens safely and has its required parts. Placeholder-like
+    # tokens and suspicious text patterns are the document's content (a form may hold them before and
+    # after any edit): they are warnings, not a failed save (#244).
+    ok = bool(open_safety["ok"] and not missing_files)
     summary = "verification passed"
     if not ok:
-        summary = "; ".join(warnings) if warnings else "verification failed"
+        failed = [w for w in warnings if w.startswith("missing required files")]
+        summary = "; ".join(failed) if failed else "open-safety verification failed"
+    elif warnings:
+        summary = "verification passed with warnings: " + "; ".join(warnings)
 
     return {
         "ok": ok,
+        "status": "verified" if ok else "failed",
         "summary": summary,
         "filePath": str(displayed_path) if displayed_path is not None else "<memory>",
         "fileSizeBytes": file_size,

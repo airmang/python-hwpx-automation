@@ -9,6 +9,7 @@ import tempfile
 from pathlib import Path
 from typing import Any, Literal, cast
 
+from .. import quality as quality_contract
 from ..core.document import open_doc
 from ..errors import HwpDocumentError
 from ..mail_merge import MailMergeFilenameCollisionError, MailMergePartialWriteError
@@ -76,7 +77,10 @@ def inspect_mail_merge_placeholders(filename: str) -> dict:
     """메일머지 템플릿의 placeholder key를 확인합니다."""
     if inspect_hwpx_mail_merge_placeholders is None:
         raise RuntimeError("installed python-hwpx does not provide mail merge tools")
-    return inspect_hwpx_mail_merge_placeholders(resolve_path(filename))
+    # A listing, not a pass/fail check: it read every place a placeholder can be (#244).
+    return quality_contract.with_verdict(
+        inspect_hwpx_mail_merge_placeholders(resolve_path(filename)), measured=True, passed=True
+    )
 
 
 def _mail_merge_data_source(
@@ -587,12 +591,20 @@ def _check_seal_compliance_impl(
         boxes, _sizes, backend = render_glyph_boxes(path, out_pdf=pdf)
         seal_rects = extract_image_boxes(pdf)
     except OracleUnavailable as exc:
-        return {
-            "ok": False,
-            "renderChecked": False,
-            "note": "한컴 오라클이 없어 직인 배치를 검증할 수 없습니다.",
-            "reason": str(exc),
-        }
+        # Not measured: unverified, never a pass and never a failed call (#244).
+        return quality_contract.with_verdict(
+            {
+                "renderChecked": False,
+                "anchorFound": None,
+                "centered": None,
+                "offsetPt": None,
+                "occludedGlyphs": None,
+                "note": "한컴 오라클이 없어 직인 배치를 검증할 수 없습니다.",
+                "reason": str(exc),
+            },
+            measured=False,
+            passed=None,
+        )
     finally:
         try:
             os.unlink(pdf)
@@ -600,11 +612,16 @@ def _check_seal_compliance_impl(
             pass
 
     if not seal_rects:
-        return {
-            "ok": False,
-            "renderChecked": True,
-            "note": "렌더에 직인 이미지가 없습니다 (isEmbeded 누락 또는 미배치).",
-        }
+        # Rendered, and no seal on the page: the check ran and failed.
+        return quality_contract.with_verdict(
+            {
+                "renderChecked": True,
+                "backend": backend,
+                "note": "렌더에 직인 이미지가 없습니다 (isEmbeded 누락 또는 미배치).",
+            },
+            measured=True,
+            passed=False,
+        )
     anchor = seal_ops.find_seal_anchor(boxes, sender_text)
     center = expected_center or (anchor.center if anchor is not None else None)
     seal_rect = (
@@ -613,9 +630,9 @@ def _check_seal_compliance_impl(
     verdict = seal_ops.check_seal_placement(
         boxes, seal_rect, sender_text, tol_pt=tol_pt
     )
-    out: dict[str, Any] = {"ok": verdict.ok, "renderChecked": True, "backend": backend}
+    out: dict[str, Any] = {"renderChecked": True, "backend": backend}
     out.update(verdict.to_dict())
-    return out
+    return quality_contract.with_verdict(out, measured=True, passed=bool(verdict.ok))
 
 
 def place_seal(
@@ -731,7 +748,7 @@ def check_seal_compliance(
 
     한컴으로 렌더해 직인 이미지의 실제 위치를 발신명의 앵커와 비교합니다(중심 tol 이내 +
     의도치 않은 글자 가림 없음). 평가자가 그대로 돌릴 수 있는 차별적 검사 — 잘 찍힌 직인은
-    pass, 어긋난 직인은 fail. 오라클이 없으면 ``renderChecked=false`` 로 degrade 합니다.
+    pass, 어긋난 직인은 fail. 오라클이 없으면 ``renderChecked=false`` 로 degrade 합니다. 판정은 status(verified|failed|unverified)로 답하고, 렌더하지 못해 잴 수 없던 값은 null입니다.
     """
     path = resolve_path(filename)
     return _check_seal_compliance_impl(path, sender_text, tol_pt=tol_pt)
@@ -836,7 +853,7 @@ def verify_question_splits(
     한컴이 본문을 벡터 커브로 export 해 추출 텍스트에 조판 문항이 0개면(학교 원안지
     양식에서 관측) ``splits=null`` + ``needsReview=true`` 로 보고하고 렌더 이미지 기반
     시각 검증을 요구합니다. ``valid_question_numbers`` 로 측정 대상 문항을 한정하면 양식
-    chrome(예: "2026." 연도)이 가짜 문항 블록을 열지 않습니다.
+    chrome(예: "2026." 연도)이 가짜 문항 블록을 열지 않습니다. 판정은 status(verified|failed|unverified)로 답하고, 렌더하지 못해 잴 수 없던 값은 null입니다.
     """
     if measure_question_splits is None:
         return {
@@ -853,6 +870,7 @@ def verify_question_splits(
         except re.error as exc:
             return {
                 "ok": False,
+                "errorCode": "INVALID_ARGUMENT",
                 "filename": filename,
                 "renderChecked": False,
                 "splits": None,
@@ -862,25 +880,21 @@ def verify_question_splits(
             }
     path = resolve_path(filename)
     oracle = resolve_oracle()
+    unmeasured = {"filename": filename, "renderChecked": False, "splits": None, "needsReview": True}
     if not oracle.available():
-        return {
-            "ok": True,
-            "filename": filename,
-            "renderChecked": False,
-            "splits": None,
-            "needsReview": True,
-            "note": "한컴 오라클이 없어 문항 split을 측정할 수 없습니다 (renderChecked=false).",
-        }
+        return quality_contract.with_verdict(
+            {**unmeasured, "note": "한컴 오라클이 없어 문항 split을 측정할 수 없습니다 (renderChecked=false)."},
+            measured=False,
+            passed=None,
+        )
     pdf = oracle.render_pdf(path)
     if not pdf:
-        return {
-            "ok": False,
-            "filename": filename,
-            "renderChecked": False,
-            "splits": None,
-            "needsReview": True,
-            "note": "한컴 렌더가 PDF를 생성하지 못했습니다 (renderChecked=false).",
-        }
+        # The render was tried and gave nothing: not measured, so unverified (#244).
+        return quality_contract.with_verdict(
+            {**unmeasured, "note": "한컴 렌더가 PDF를 생성하지 못했습니다 (renderChecked=false)."},
+            measured=False,
+            passed=None,
+        )
     kwargs: dict[str, Any] = {}
     if valid_question_numbers is not None:
         kwargs["valid_ids"] = {str(n) for n in valid_question_numbers}
@@ -888,8 +902,8 @@ def verify_question_splits(
         kwargs["marker_re"] = marker_re
     report = measure_question_splits(pdf, **kwargs)
     if report.n_blocks == 0:
-        return {
-            "ok": True,
+        # Rendered, but no question found in the text layer: the split check could not run.
+        return quality_contract.with_verdict({
             "filename": filename,
             "renderChecked": True,
             "splits": None,
@@ -900,18 +914,21 @@ def verify_question_splits(
                 " 추정). 문항-split은 텍스트 게이트로 검증할 수 없습니다 — 렌더 이미지로 시각"
                 " 검증이 필요합니다."
             ),
-        }
-    return {
-        "ok": True,
-        "filename": filename,
-        "renderChecked": True,
-        "splits": report.n_splits,
-        "kinds": dict(report.kinds),
-        "splitIds": list(report.split_ids),
-        "nBlocks": report.n_blocks,
-        "nGlyphs": report.n_glyphs,
-        "needsReview": report.n_splits > 0,
-    }
+        }, measured=False, passed=None)
+    return quality_contract.with_verdict(
+        {
+            "filename": filename,
+            "renderChecked": True,
+            "splits": report.n_splits,
+            "kinds": dict(report.kinds),
+            "splitIds": list(report.split_ids),
+            "nBlocks": report.n_blocks,
+            "nGlyphs": report.n_glyphs,
+            "needsReview": report.n_splits > 0,
+        },
+        measured=True,
+        passed=report.n_splits == 0,
+    )
 
 
 __all__ = [

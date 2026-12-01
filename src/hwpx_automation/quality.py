@@ -21,11 +21,16 @@ from __future__ import annotations
 import hashlib
 import importlib.util
 import os
+import threading
+import warnings
+from contextlib import contextmanager
+from contextvars import ContextVar
 from importlib.metadata import PackageNotFoundError, version as _pkg_version
 from pathlib import Path
-from typing import Any, Mapping
+from typing import Any, Iterator, Mapping
 
 from .configuration import canonical_env_name, env_value
+from .errors import scrub_paths
 try:
     import tomllib
 except ModuleNotFoundError:  # Python 3.10 runtime compatibility
@@ -226,8 +231,11 @@ class QualityGateError(RuntimeError):
         super().__init__(message)
 
 
-def save_through_pipeline(document: Any, output_path: Any, *, quality: Any = None) -> Any:
+def save_through_pipeline(
+    document: Any, output_path: Any, *, quality: Any = None
+) -> Any:
     """Save *document* through the SavePipeline; return the ``VisualCompleteReport``.
+    The save's receipt (``MutationReport``) goes to an open :func:`collect_save_receipts`.
 
     Raises :class:`QualityGateError` when the gate fails (so the caller withholds
     the output — fail-closed). Open-safety serialize failures still raise the
@@ -351,6 +359,186 @@ class CapabilitySkewError(RuntimeError):
         super().__init__("; ".join(state.get("skew", [])) or "capability skew detected")
 
 
+# --------------------------------------------------------------------------- #
+# What a tool result means (#244, docs/tool-result-semantics.md).
+#
+# ``ok`` on a result has one meaning for every tool: the call did what it was
+# asked to do. A call that could not is never a result -- ``ok: false`` becomes an
+# MCP error carrying the code, step and reason (runtime._result_failure_error).
+# A check's answer is ``status``: ``verified`` (it ran and passed), ``failed`` (it
+# ran and found a problem), ``unverified`` (it could not run, e.g. no Hancom
+# render). A field only that check could have measured is null when unverified.
+# --------------------------------------------------------------------------- #
+VERDICT_STATUSES = ("verified", "failed", "unverified")
+
+
+def verdict_status(*, measured: bool, passed: bool | None) -> str:
+    """``verified`` / ``failed`` / ``unverified`` for one check: what it could not measure never passes."""
+
+    if not measured or passed is None:
+        return "unverified"
+    return "verified" if passed else "failed"
+
+
+def with_verdict(
+    payload: Mapping[str, Any],
+    *,
+    measured: bool,
+    passed: bool | None,
+    unmeasured_fields: tuple[str, ...] = (),
+) -> dict[str, Any]:
+    """*payload* as a check tool's result: ``ok`` true (the check was attempted and answered),
+    ``status`` its verdict, and *unmeasured_fields* null when the check could not run."""
+
+    result = dict(payload)
+    status = verdict_status(measured=measured, passed=passed)
+    result["ok"] = True
+    result["status"] = status
+    if status == "unverified" and not measured:
+        for name in unmeasured_fields:
+            if name in result:
+                result[name] = None
+    return result
+
+
+def collect_save_receipts() -> Any:
+    """A block collecting the receipts of the saves python-hwpx makes in it (``upstream``; loaded
+    here only when used, so this module still imports on a core skew)."""
+
+    from .upstream import collect_save_receipts as collect
+
+    return collect()
+
+
+def mutation_receipt_payload(receipt: Any) -> dict[str, Any] | None:
+    """python-hwpx's save receipt (``MutationReport``) for a tool result: how the save kept the
+    package (``actualMode``, ``changedParts``, ``preservation``), the checks that did not run
+    (``unverified``) and what the save did on its own (``notices``). The staging path and the
+    quality block (given as ``visualComplete``) are left out."""
+
+    to_dict = getattr(receipt, "to_dict", None)
+    if not callable(to_dict):
+        return None
+    data = dict(to_dict())
+    data.pop("path", None)
+    data.pop("quality", None)
+    # Read from the receipt itself: python-hwpx keeps them off its frozen v1 dictionary.
+    data["unverified"] = [str(name) for name in getattr(receipt, "unverified", ()) or ()]
+    data["notices"] = [scrub_paths(str(line)) for line in getattr(receipt, "notices", ()) or ()]
+    return data
+
+
+# --------------------------------------------------------------------------- #
+# Python warnings raised while a tool runs (#244): the MCP call gate records them
+# and puts them in the result's ``warnings``. python-hwpx says some things only in
+# a warning (a page setup that changed the last of two sections, a header that
+# replaced a page number, an .hwp it could not convert in full).
+# --------------------------------------------------------------------------- #
+_TOOL_WARNING_SINK: ContextVar[list[warnings.WarningMessage] | None] = ContextVar(
+    "hwpx_tool_warning_sink", default=None
+)
+_CAPTURE_LOCK = threading.Lock()
+_CAPTURE_DEPTH = 0
+_CAPTURE_STATE: Any = None
+#: Categories a result carries. Deprecations and resource/import notices are for developers.
+_FORWARDED_WARNINGS: tuple[type[Warning], ...] = (UserWarning, RuntimeWarning)
+_MAX_TOOL_WARNINGS = 20
+
+
+def _warning_origin_dirs() -> tuple[str, ...]:
+    roots = [Path(__file__).resolve().parent]
+    try:
+        import hwpx
+
+        roots.append(Path(hwpx.__file__).resolve().parent)
+    except Exception:  # pragma: no cover - core always importable at runtime
+        pass
+    return tuple(os.path.normcase(str(root)) for root in roots)
+
+
+def _route_tool_warning(previous: Any) -> Any:
+    def route(message: Any, category: Any, filename: str, lineno: int, file: Any = None, line: Any = None) -> None:
+        sink = _TOOL_WARNING_SINK.get()
+        if sink is not None:
+            sink.append(warnings.WarningMessage(message, category, filename, lineno, file, line))
+            return
+        previous(message, category, filename, lineno, file, line)
+
+    return route
+
+
+@contextmanager
+def capture_tool_warnings() -> Iterator[list[warnings.WarningMessage]]:
+    """Record the warnings raised while one tool call runs.
+
+    One ``warnings.catch_warnings`` is open while any call is in flight (calls may overlap on
+    the event loop); each call's warnings go to that call's own list through a context variable.
+    """
+
+    global _CAPTURE_DEPTH, _CAPTURE_STATE
+    sink: list[warnings.WarningMessage] = []
+    token = _TOOL_WARNING_SINK.set(sink)
+    with _CAPTURE_LOCK:
+        if _CAPTURE_DEPTH == 0:
+            state = warnings.catch_warnings()
+            state.__enter__()
+            warnings.simplefilter("always")
+            warnings.showwarning = _route_tool_warning(warnings.showwarning)
+            _CAPTURE_STATE = state
+        _CAPTURE_DEPTH += 1
+    try:
+        yield sink
+    finally:
+        with _CAPTURE_LOCK:
+            _CAPTURE_DEPTH -= 1
+            if _CAPTURE_DEPTH == 0 and _CAPTURE_STATE is not None:
+                _CAPTURE_STATE.__exit__(None, None, None)
+                _CAPTURE_STATE = None
+        _TOOL_WARNING_SINK.reset(token)
+
+
+def tool_warning_lines(records: list[warnings.WarningMessage]) -> list[str]:
+    """``"<Category>: <message>"`` for each python-hwpx/automation warning, once each, no paths."""
+
+    origins = _warning_origin_dirs()
+    lines: list[str] = []
+    for record in records:
+        category = record.category
+        if not (isinstance(category, type) and issubclass(category, _FORWARDED_WARNINGS)):
+            continue
+        filename = os.path.normcase(str(record.filename or ""))
+        from_ours = category.__module__.split(".")[0] in {"hwpx", "hwpx_automation"} or any(
+            filename.startswith(origin) for origin in origins
+        )
+        if not from_ours:
+            continue
+        line = f"{category.__name__}: {scrub_paths(str(record.message))}"
+        if line not in lines:
+            lines.append(line)
+        if len(lines) >= _MAX_TOOL_WARNINGS:
+            break
+    return lines
+
+
+def attach_tool_warnings(payload: dict[str, Any], lines: list[str]) -> dict[str, Any]:
+    """*payload* with *lines* added to its ``warnings`` (a list of strings), or to ``coreWarnings``
+    when the tool's own ``warnings`` is something else."""
+
+    if not lines and not ("warnings" in payload and payload["warnings"] is None):
+        return payload
+    result = dict(payload)
+    existing = result.get("warnings")
+    if existing is None and not lines:
+        del result["warnings"]  # a typed output's unset ``warnings``: the result has none
+    elif existing is None:
+        result["warnings"] = list(lines)
+    elif isinstance(existing, list) and all(isinstance(item, str) for item in existing):
+        result["warnings"] = existing + [line for line in lines if line not in existing]
+    else:
+        result["coreWarnings"] = list(lines)
+    return result
+
+
 __all__ = [
     "MIN_PYTHON_HWPX",
     "resolve_policy",
@@ -362,4 +550,12 @@ __all__ = [
     "assert_write_capability",
     "fail_closed_enabled",
     "package_version",
+    "VERDICT_STATUSES",
+    "verdict_status",
+    "with_verdict",
+    "mutation_receipt_payload",
+    "collect_save_receipts",
+    "capture_tool_warnings",
+    "tool_warning_lines",
+    "attach_tool_warnings",
 ]
