@@ -83,4 +83,5 @@ python-hwpx와 이 패키지가 낸 `UserWarning`·`RuntimeWarning`을 모아 �
   `verification`, 돌지 않은 검사 `unverified`, 저장이 스스로 한 일 `notices`. 임시 저장 경로(`path`)와
   `quality`(이미 `visualComplete`로 준다)는 뺀다.
 - `.hwp`를 읽는 도구는 python-hwpx 변환 보고(`conversion_report`의 `unconverted`·`dropped`·`damaged`)를
-  경고로 싣는다. `convert_hwp_to_hwpx` 계열 결과의 `warnings`에는 손상 흔적(`damaged`)도 적는다.
+  경고로 싣는다. `.hwp`를 `.hwpx`로 옮기는 변환(`hwp_converter.convert_hwp_to_hwpx`, 미리보기의 `.hwp` 입력)의
+  `warnings`에는 손상 흔적(`damaged`)도 적는다.
