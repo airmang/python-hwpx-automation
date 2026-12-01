@@ -112,6 +112,8 @@
 - `identity.json`은 아직 공개되지 않은 8.1.0 후보(`unreleased-candidate`, core 7.0.3 위)다. 공개 좌표 7.0.3 / 8.0.2 / 8.0.2는
   그대로다. 플러그인 원본(`plugins-src`)도 같은 후보로 옮겼다: 제품 정체성과 틀은 identity에서 다시 쓰고(`previousPublic`은
   공개 좌표, `publicationEvidence`는 없음), 참조 계약 사본·README·API 문서·재생 프로필 `current-8.1.0`을 맞췄다.
+- 태그 발행 게이트의 dry run(`scripts/check_tag_release_gate.py --dry-run`)은 아직 발행 승인 전인 후보에서 CHANGELOG
+  판·날짜 규칙을 알림으로만 보고한다. 날짜 붙은 판 제목은 승인 상태로 옮기는 발행 커밋이 쓴다. 태그 실행은 그대로 막는다.
 
 ## [8.0.2] - 2026-11-28
 

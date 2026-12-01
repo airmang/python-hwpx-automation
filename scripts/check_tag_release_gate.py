@@ -117,8 +117,13 @@ def run_gate(tag_name: str, *, dry_run: bool) -> list[str]:
         errors.append(
             f"tag {tag_version} does not match compat pyproject {compat_version}"
         )
+    # The dated changelog section is written by the release commit, the same one
+    # that moves the source to the approved state. A candidate that is not yet
+    # publishable still keeps its notes under [Unreleased], so a dry run reports
+    # the changelog rules instead of failing on them; a tag run always enforces.
+    changelog_errors: list[str] = []
     if tag_version != changelog_version:
-        errors.append(
+        changelog_errors.append(
             f"tag {tag_version} does not match changelog {changelog_version}"
         )
     if tag_version not in {
@@ -130,10 +135,15 @@ def run_gate(tag_name: str, *, dry_run: bool) -> list[str]:
             f"{coords.candidate.automation}"
         )
     if not _changelog_heading_is_dated(changelog_version):
-        errors.append(
+        changelog_errors.append(
             f"changelog heading for {changelog_version} must be dated as "
             "'## [x.y.z] - YYYY-MM-DD' before a tag release"
         )
+    if dry_run and coords.status != PUBLISHABLE_STATUS:
+        for message in changelog_errors:
+            print(f"dry-run note: {message}")
+    else:
+        errors.extend(changelog_errors)
     if coords.status == PUBLISHABLE_STATUS and not _readme_declares_release_approved():
         errors.append("README is missing the release-state: release-approved marker")
 

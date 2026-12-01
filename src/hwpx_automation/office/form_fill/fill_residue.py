@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
+from typing import Any
 from pathlib import Path
 
 from hwpx.document import HwpxDocument
@@ -135,7 +136,7 @@ def _story_paragraphs(doc: HwpxDocument) -> list[_StoryParagraph]:
     found: list[_StoryParagraph] = []
     numbers: dict[str, int] = {}
     for place in doc.text.iter_paragraphs():
-        element = place.paragraph.element
+        element: Any = place.paragraph.element  # lxml element (getparent)
         reached = place.section is not None
         node = element.getparent()
         while reached and node is not None:

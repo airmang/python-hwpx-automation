@@ -23,6 +23,7 @@ import mcp.types as mcp_types
 import pytest
 
 import hwpx
+from hwpx.hwp5.errors import Hwp5ConversionReport
 import hwpx_automation.server as server
 from hwpx_automation import quality as quality_contract
 from hwpx_automation.upstream import HwpxDocument
@@ -42,6 +43,25 @@ CORE_WARNING_SITES: dict[str, tuple[int, str]] = {
 }
 
 
+#: Whether the running python-hwpx reports the damage an .hwp reader read past (7.1:
+#: ``conversion_report.damaged`` and its warning). The released 7.0.3 does not.
+CORE_REPORTS_HWP_DAMAGE = "damaged" in getattr(Hwp5ConversionReport, "__dataclass_fields__", {})
+
+#: The released core 7.0.3 has fewer sites (the CI release job tests against it). Exact too:
+#: the core 7.1 sites above are the ones added since.
+CORE_703_WARNING_COUNTS: dict[str, int] = {
+    "document.py": 1,
+    "opc/package.py": 1,
+    "oxml/paragraph.py": 2,
+    "tools/archive_cli.py": 1,
+    "_document/layout.py": 1,
+    "_document/ns/page.py": 1,
+    "_document/ns/text.py": 1,
+    "_document/persistence.py": 3,
+    "__init__.py": 1,
+}
+
+
 def _core_warning_counts() -> dict[str, int]:
     root = Path(hwpx.__file__).resolve().parent
     counts: dict[str, int] = {}
@@ -53,6 +73,9 @@ def _core_warning_counts() -> dict[str, int]:
 
 
 def test_every_python_hwpx_warning_is_listed_with_the_tool_that_reaches_it() -> None:
+    if not CORE_REPORTS_HWP_DAMAGE:
+        assert _core_warning_counts() == CORE_703_WARNING_COUNTS
+        return
     assert _core_warning_counts() == {name: count for name, (count, _how) in CORE_WARNING_SITES.items()}
 
 
@@ -142,7 +165,8 @@ def test_hwp_conversion_losses_reach_a_read_tool(lossy_hwp: Path) -> None:
 
     lines = result.get("warnings") or result.get("coreWarnings")
     assert any(line.startswith("Hwp5ConversionWarning: HWP content not converted") for line in lines), result
-    assert any("damage the reader read past" in line for line in lines), result
+    if CORE_REPORTS_HWP_DAMAGE:
+        assert any("damage the reader read past" in line for line in lines), result
 
 
 def test_hwp_conversion_report_is_kept_on_the_text_snapshot(lossy_hwp: Path) -> None:
@@ -153,7 +177,8 @@ def test_hwp_conversion_report_is_kept_on_the_text_snapshot(lossy_hwp: Path) -> 
     assert snapshot.conversion == {
         "unconverted": {"ole-object": 1},
         "dropped": {},
-        "damaged": {"malformed-controls": 2},
+        # A core without damage reporting leaves the key present and empty.
+        "damaged": {"malformed-controls": 2} if CORE_REPORTS_HWP_DAMAGE else {},
     }
 
 
