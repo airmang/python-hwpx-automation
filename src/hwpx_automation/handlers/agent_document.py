@@ -35,6 +35,7 @@ from ..agent_document import (
 from .. import quality as quality_contract
 from ..utils.helpers import resolve_path
 from ..runtime_services import RUNTIME_SERVICES
+from .read_export import mask_read_result
 
 
 def get_document_node(
@@ -43,8 +44,11 @@ def get_document_node(
     depth: AgentViewDepth = 1,
     child_limit: AgentChildLimit = 50,
     expected_revision: AgentRevision = None,
+    mask: bool = False,
 ) -> dict:
-    """Generated from the shared python-hwpx agent catalog."""
+    """Generated from the shared python-hwpx agent catalog.
+
+    mask=True면 결과 글의 개인정보(기계세트: 주민등록번호·휴대폰·이메일·카드)를 가립니다(기본 False: 원문이 이 도구의 계약)."""
     try:
         resolved = resolve_path(filename)
         payload = read_document_node(
@@ -54,6 +58,7 @@ def get_document_node(
             child_limit=child_limit,
             expected_revision=expected_revision,
         )
+        payload = mask_read_result(payload, mask)
         payload.update(document_state_payload(resolved))
         return payload
     except Exception as exc:
@@ -67,8 +72,11 @@ def query_document_nodes(
     node_depth: AgentViewDepth = 0,
     child_limit: AgentChildLimit = 20,
     expected_revision: AgentRevision = None,
+    mask: bool = False,
 ) -> dict:
-    """Generated from the shared python-hwpx agent catalog."""
+    """Generated from the shared python-hwpx agent catalog.
+
+    mask=True면 결과 글의 개인정보(기계세트: 주민등록번호·휴대폰·이메일·카드)를 가립니다(기본 False: 원문이 이 도구의 계약)."""
     try:
         resolved = resolve_path(filename)
         payload = query_document_node_records(
@@ -79,6 +87,7 @@ def query_document_nodes(
             child_limit=child_limit,
             expected_revision=expected_revision,
         )
+        payload = mask_read_result(payload, mask)
         payload.update(document_state_payload(resolved))
         return payload
     except Exception as exc:

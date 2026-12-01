@@ -6,7 +6,7 @@ from typing import Any
 from hwpx.errors import HwpxValueError
 
 from ..upstream import repair_pathological_text_spacing
-from .locations import iter_paragraph_locations, location_anchor
+from .locations import iter_paragraph_locations, located_paragraph_elements, location_anchor, text_scope
 
 
 def _replace_within_runs(runs: list[Any], find_text: str, replace_text: str) -> int:
@@ -107,6 +107,24 @@ def _replace_in_one_paragraph(doc: Any, paragraph: Any, find_text: str, replace_
     if replaced:
         repair_pathological_text_spacing(doc, paragraph=paragraph, runs=_changed_runs(paragraph, before_run_texts))
     return replaced
+
+
+def search_scope(doc: Any, text: str | None = None, match_case: bool = True) -> dict:
+    """What :func:`find_in_doc` and :func:`replace_in_doc` look at, and what they leave.
+
+    Both visit the body paragraphs and the cells of the tables reached from them (``scanned``).
+    ``notScanned`` lists every other place of *doc* holding text (headers, footers, notes, memos,
+    text boxes, captions, hidden comments, tables outside the body, the document information and the
+    preview text) with, for *text*, the occurrences left there (``matches``); ``outOfScopeMatches`` is
+    their sum. Call it before replacing: those places are not changed by a replacement.
+    """
+
+    return text_scope(
+        doc,
+        read_elements=located_paragraph_elements(doc),
+        needle=text or None,
+        match_case=match_case,
+    )
 
 
 def find_in_doc(doc: Any, text_to_find: str, match_case: bool = True, max_results: int = 50) -> dict:

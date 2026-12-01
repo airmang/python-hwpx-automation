@@ -58,6 +58,8 @@ class ResidueReport:
     errors: list[ResidueFinding] = field(default_factory=list)
     needs_review: list[ResidueFinding] = field(default_factory=list)
     stats: dict = field(default_factory=dict)
+    scanned: list[str] = field(default_factory=list)
+    not_scanned: list[dict] = field(default_factory=list)
 
     @property
     def ok(self) -> bool:
@@ -78,7 +80,74 @@ class ResidueReport:
             "errors": [d(f) for f in self.errors],
             "needsReview": [d(f) for f in self.needs_review],
             "stats": self.stats,
+            "scanned": list(self.scanned),
+            "notScanned": list(self.not_scanned),
         }
+
+
+#: 잔존물을 보는 자리 — core ``doc.text.iter_paragraphs()`` 의 모든 ``where``. 본문·표 칸·캡션·
+#: 글상자는 색 정보와 함께 걷고(:func:`_scan_paragraphs`), 머리말·꼬리말·각주·미주·메모·바탕쪽·
+#: 숨은 설명은 글로 본다(:func:`_story_paragraphs`).
+SCANNED_PLACES = (
+    "body",
+    "cell",
+    "text_box",
+    "caption",
+    "header",
+    "footer",
+    "footnote",
+    "endnote",
+    "memo",
+    "master_page",
+    "hidden_comment",
+)
+
+#: 잔존물을 보지 않는 자리와 까닭.
+NOT_SCANNED_PLACES = (
+    {"place": "document_info", "reason": "문서 정보(제목·만든 사람 등)는 보지 않는다."},
+    {"place": "preview_text", "reason": "미리 보기 글(Preview/PrvText.txt)은 본문의 옛 사본이라 보지 않는다."},
+    {"place": "form_object", "reason": "누름틀 안내문·양식 개체의 글은 보지 않는다."},
+)
+
+
+@dataclass(slots=True)
+class _StoryParagraph:
+    """A paragraph the colour walk does not reach (header, footer, note, memo, master page,
+    hidden comment): its text only, located by where it sits."""
+
+    where: str
+    number: int
+    text: str
+
+    def location(self) -> str:
+        return f"{self.where}#{self.number}"
+
+
+def _local_name(element) -> str:
+    tag = element.tag
+    return tag.rsplit("}", 1)[-1] if isinstance(tag, str) else ""
+
+
+def _story_paragraphs(doc: HwpxDocument) -> list[_StoryParagraph]:
+    """The paragraphs :func:`_scan_paragraphs` does not walk: those under a control (header, footer,
+    foot/end note, hidden comment, memo field), in a section's memo list, or on a master page."""
+
+    found: list[_StoryParagraph] = []
+    numbers: dict[str, int] = {}
+    for place in doc.text.iter_paragraphs():
+        element = place.paragraph.element
+        reached = place.section is not None
+        node = element.getparent()
+        while reached and node is not None:
+            if _local_name(node) in ("ctrl", "memogroup"):
+                reached = False
+            node = node.getparent()
+        if reached:
+            continue
+        number = numbers.get(place.where, 0)
+        numbers[place.where] = number + 1
+        found.append(_StoryParagraph(place.where, number, place.paragraph.text or ""))
+    return found
 
 
 def _scan_paragraphs(source: str | Path | HwpxDocument):
@@ -217,7 +286,8 @@ def inspect_fill_residue(
 ) -> ResidueReport:
     """채움본(produced)의 잔존물을 검사한다. blank가 있으면 범례 기반 신호까지."""
     report = ResidueReport(produced=str(produced))
-    paras = _scan_paragraphs(produced)
+    doc = HwpxDocument.open(str(produced))
+    paras = list(_scan_paragraphs(doc)) + _story_paragraphs(doc)
     produced_text = "\n".join(p.text for p in paras)
 
     blank_delete_texts: list[tuple[str, str]] = []
@@ -232,6 +302,8 @@ def inspect_fill_residue(
     report.errors.extend(placeholder_errors)
     report.needs_review.extend(placeholder_needs_review)
 
+    report.scanned = list(SCANNED_PLACES)
+    report.not_scanned = [dict(entry) for entry in NOT_SCANNED_PLACES]
     report.stats = {
         "paragraphs": len(paras),
         "blankDeleteTexts": len({t for t, _ in blank_delete_texts}),

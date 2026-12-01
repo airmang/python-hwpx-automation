@@ -312,15 +312,39 @@ def add_table_to_doc(doc: HwpxDocument, rows: int, cols: int, data: list[list[st
 
 
 def get_table_data(doc: HwpxDocument, table_index: int) -> dict:
-    """표의 모든 셀 텍스트를 2D 배열로 반환한다."""
+    """표의 칸 텍스트를 논리 격자(행 × 열) 2D 배열로 반환한다.
+
+    병합 칸의 글은 그 칸의 시작 자리(``data[row][col]``)에만 싣고, 병합 칸이 덮는 나머지 자리는
+    빈 글이다. 덮는 범위는 ``merged`` 에 ``{row, col, row_span, col_span}`` 으로 적는다. 그래서
+    행마다 길이가 ``cols`` 로 같고, ``data[r][c]`` 가 ``get_table_map`` 의 (row, col) 과 같은 칸이다.
+    """
     tables = list(_iter_tables(doc))
     if table_index < 0 or table_index >= len(tables):
         raise ValueError(f"유효하지 않은 table_index: {table_index}")
-    table = tables[table_index]
-    data = [[cell.text or "" for cell in row.cells] for row in table.rows]
-    rows = len(data)
-    cols = len(data[0]) if data else 0
-    return {"rows": rows, "cols": cols, "data": data}
+    return table_grid_data(tables[table_index])
+
+
+def table_grid_data(table: Any) -> dict:
+    """``{"rows", "cols", "data", "merged"}`` of *table* on its logical grid (see :func:`get_table_data`)."""
+
+    rows = int(table.row_count)
+    cols = int(table.column_count)
+    data = [["" for _ in range(cols)] for _ in range(rows)]
+    merged: list[dict[str, int]] = []
+    for position in table.iter_grid():
+        if not position.is_anchor or position.row >= rows or position.column >= cols:
+            continue
+        data[position.row][position.column] = position.cell.text or ""
+        if position.row_span > 1 or position.col_span > 1:
+            merged.append(
+                {
+                    "row": position.row,
+                    "col": position.column,
+                    "row_span": position.row_span,
+                    "col_span": position.col_span,
+                }
+            )
+    return {"rows": rows, "cols": cols, "data": data, "merged": merged}
 
 
 TABLE_MAP_DETAILS = ("compact", "full")

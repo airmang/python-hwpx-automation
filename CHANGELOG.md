@@ -2,7 +2,35 @@
 
 ## [Unreleased]
 
+### Changed
+
+- 읽기·찾기·검사 도구가 본 자리(`scanned`)와 글이 있는데 보지 않은 자리(`notScanned`, 자리마다 문단 수·글자 수)를 결과에
+  싣는다(#245). `find_text`·`search_and_replace`·`batch_replace`는 본문 문단과 본문 표의 칸을 보고, 머리말·꼬리말·각주·미주·
+  메모·글상자·캡션·숨은 설명·본문 밖 표·문서 정보·미리 보기 글에 남은 같은 글의 수를 `notScanned[].matches`와
+  `outOfScopeMatches`로 알린다(바꾼 수 + 범위 밖 수 = 파일에 든 수). `get_document_text`(설명의 "문서 전체"를 "본문 문단과
+  본문 표의 칸"으로 고침)·`get_document_map`·`get_document_outline`·`get_paragraphs_text`도 같은 두 필드를 싣는다.
+- `hwpx_to_markdown`·`hwpx_to_html`·`hwpx_extract_json`의 `meta`에 `document_*` 계열과 같은 `left_out`(빠진 자리 종류별 수)·
+  `left_out_chars`·`lossiness`·`left_out_warnings`와 실제 구역 수 `document_section_count`를 싣는다(#245).
+- `get_table_text`가 병합 표를 논리 격자(rows × cols)로 준다. 병합 칸의 글은 시작 자리에만 있고 덮인 자리는 빈 글이며
+  `merged[{row, col, row_span, col_span}]`에 범위를 적는다. 예전에는 행마다 실제 칸 수가 달라 열이 밀렸다(#245).
+  변환·추출 도구의 표 `data`도 같은 격자다.
+- `doc_diff`에 두 문서를 주면 표 칸·글상자·머리말·꼬리말·각주·미주·메모·캡션·숨은 설명의 문단도 비교해 `placeChanges`에 싣고
+  `summary.identical`·`scanned`·`notScanned`를 더한다. 표 칸만 바뀐 문서가 더는 "같다"로 읽히지 않는다(#245).
+- `inspect_fill_residue`가 머리말·꼬리말·각주·미주·메모·바탕쪽·숨은 설명의 자리표시 잔존도 본다(그런 문서는 이제 `ok: false`).
+  결과에 `scanned`·`notScanned`를 싣는다(#245).
+- 문서 글을 돌려주는 읽기 도구가 모두 같은 `mask` 인자를 받는다(#248). 추출·변환 도구 6개는 기본으로 가리고, 편집 자리를
+  찾는 도구 20개(`find_text`·`get_document_map`·`get_table_text`·`get_paragraph_text` 등)는 기본이 원문이며 `mask=true`면
+  가린다. `hwpx_to_html`은 짝인 `hwpx_to_markdown`처럼 **기본으로 가린다**(원문은 `mask=false`). minimal 프로필
+  `read_outline`도 `mask`를 받는다. 기준은 `docs/masking-contract.md`(목록 `docs/masking-contract.json`).
+- 개인정보 탐지기가 점·공백으로 나눈 휴대폰 번호, `(010)`·`+82-10` 표기, 전각 숫자·줄표, 공백을 낀 주민등록번호,
+  외국인등록번호(뒷자리 5~8), 점으로 나눈 카드 번호, 전각 `＠` 이메일도 잡는다(#248). 탐지 형식 표는
+  `docs/masking-contract.md`에 있고 시험이 표와 결과를 견준다.
+
 ### Fixed
+
+- ingest(`document_to_markdown`·`document_extract_json`)의 `left_out`·`lossiness`가 숨은 설명과, python-hwpx 7이 메모
+  필드에만 쓰는 메모를 센다. 그런 글이 빠지면 `lossiness: "low"`로 보고하지 않는다(#245).
+- `scan_personal_info`의 설명과 `note`가 탐지 형식과 가림 인자를 사실대로 적는다(#248).
 
 - 문서(.hwpx/.hwp) 바이트를 디스크에 쓰는 곳이 게시 모듈(`hwpx_automation.workspace`의 `publish_document_bytes`·`publish_document_file`)
   하나로 모였다(#241). 이미 있는 `.hwp` 거부, 이미 있는 출력의 `.bak`(지금 규칙 그대로), 원자적 쓰기, 쓴 뒤 검사가 실패하면 되돌리기가

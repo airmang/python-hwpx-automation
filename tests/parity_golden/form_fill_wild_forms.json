@@ -3789,7 +3789,34 @@
             "textPreview": "(**) : 과목별 평가 내용을 고려하여 작성"
           }
         ],
+        "notScanned": [
+          {
+            "place": "document_info",
+            "reason": "문서 정보(제목·만든 사람 등)는 보지 않는다."
+          },
+          {
+            "place": "preview_text",
+            "reason": "미리 보기 글(Preview/PrvText.txt)은 본문의 옛 사본이라 보지 않는다."
+          },
+          {
+            "place": "form_object",
+            "reason": "누름틀 안내문·양식 개체의 글은 보지 않는다."
+          }
+        ],
         "ok": false,
+        "scanned": [
+          "body",
+          "cell",
+          "text_box",
+          "caption",
+          "header",
+          "footer",
+          "footnote",
+          "endnote",
+          "memo",
+          "master_page",
+          "hidden_comment"
+        ],
         "stats": {
           "blankDeleteTexts": 32,
           "blankModifyTexts": 151,
@@ -3942,7 +3969,34 @@
       "residue": {
         "errors": [],
         "needsReview": [],
+        "notScanned": [
+          {
+            "place": "document_info",
+            "reason": "문서 정보(제목·만든 사람 등)는 보지 않는다."
+          },
+          {
+            "place": "preview_text",
+            "reason": "미리 보기 글(Preview/PrvText.txt)은 본문의 옛 사본이라 보지 않는다."
+          },
+          {
+            "place": "form_object",
+            "reason": "누름틀 안내문·양식 개체의 글은 보지 않는다."
+          }
+        ],
         "ok": true,
+        "scanned": [
+          "body",
+          "cell",
+          "text_box",
+          "caption",
+          "header",
+          "footer",
+          "footnote",
+          "endnote",
+          "memo",
+          "master_page",
+          "hidden_comment"
+        ],
         "stats": {
           "blankDeleteTexts": 0,
           "blankModifyTexts": 0,
@@ -4434,13 +4488,40 @@
       "residue": {
         "errors": [],
         "needsReview": [],
+        "notScanned": [
+          {
+            "place": "document_info",
+            "reason": "문서 정보(제목·만든 사람 등)는 보지 않는다."
+          },
+          {
+            "place": "preview_text",
+            "reason": "미리 보기 글(Preview/PrvText.txt)은 본문의 옛 사본이라 보지 않는다."
+          },
+          {
+            "place": "form_object",
+            "reason": "누름틀 안내문·양식 개체의 글은 보지 않는다."
+          }
+        ],
         "ok": true,
+        "scanned": [
+          "body",
+          "cell",
+          "text_box",
+          "caption",
+          "header",
+          "footer",
+          "footnote",
+          "endnote",
+          "memo",
+          "master_page",
+          "hidden_comment"
+        ],
         "stats": {
           "blankDeleteTexts": 0,
           "blankModifyTexts": 0,
           "errors": 0,
           "needsReview": 0,
-          "paragraphs": 113
+          "paragraphs": 114
         }
       },
       "score": {
@@ -4552,5 +4633,6 @@
   },
   "frozenFrom": "python-hwpx 503d652a730c6d9e4ab27c274a641684dbf77cb7",
   "note": "Outputs of the core 4.x guidance/residue/score callables on the checked-in wild forms, recorded before those modules are removed. The gate compares the canonical automation owner against this record instead of against a live copy.",
+  "residueRefrozen": "automation 8.1 (#245): inspect_fill_residue also reads headers, footers, notes, memos, master pages and hidden comments, and its report names the places it read (scanned) and did not (notScanned). Only those keys and the paragraph count moved on these forms; guidance and score are the core 4.x record.",
   "schemaVersion": "hwpx.wild-form-parity-golden/v1"
 }

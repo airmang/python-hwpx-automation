@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any, Literal, cast
 
 from ..core.document import open_doc
+from ..core.locations import PARAGRAPH_PLACES, PREVIEW_TEXT_PART, document_info_texts, preview_texts
 from ..errors import HwpDocumentError
 from ..mail_merge import MailMergeFilenameCollisionError, MailMergePartialWriteError
 from ..office.authoring.advanced_generators import (
@@ -365,7 +366,8 @@ def scan_personal_info(filename: str | None = None, text: str | None = None) -> 
 
     기계검증 세트(주민등록번호·휴대폰·이메일·카드)는 항상 high-confidence, 맥락형(계좌·주소·이름)은
     라벨 게이트 low-confidence. 반환은 유형별 건수 + **마스킹된 예시만** — 원본 PII는 절대 반환하지 않습니다.
-    마스킹은 따로 하지 않고 이 도구는 탐지/감사만 합니다(마스킹은 fill/merge/extract 도구의 `mask` 기본 ON).
+    이 도구는 탐지/감사만 하고 값을 가리지 않습니다. 가림은 읽기 도구의 `mask` 인자로 합니다(추출·변환 도구는
+    기본 ON, 그 밖의 읽기 도구는 mask=True일 때). 폼필·메일머지에는 가림 인자가 없습니다.
     """
     not_scanned: list[dict[str, str]] = []
     if text is None:
@@ -407,9 +409,9 @@ def scan_personal_info(filename: str | None = None, text: str | None = None) -> 
         "notScanned": not_scanned,
         "machineSet": ["rrn", "phone", "email", "card"],
         "note": (
-            "기계세트(rrn/phone/email/card)=high-confidence, 정해진 표기만 탐지(예: 010-0000-0000·"
-            "000000-0000000처럼 붙임표로 잇거나 붙여 쓴 꼴. 공백·점으로 나눈 번호, 유선 번호, "
-            "외국인등록번호는 놓침); 맥락형(account/address/name)=이름표가 같은 글 안에 있을 때만 "
+            "기계세트(rrn/phone/email/card)=high-confidence, 정해진 표기만 탐지(휴대폰·주민등록번호·"
+            "외국인등록번호를 붙임표·점·공백으로 나누거나 붙여 쓴 꼴, 전각 숫자 포함. 유선 번호, 여권·"
+            "운전면허 번호는 놓침. 표는 docs/masking-contract.md); 맥락형(account/address/name)=이름표가 같은 글 안에 있을 때만 "
             "low-confidence. total·byType은 scanned 자리만 센 값이고 notScanned 자리는 보지 않았다. "
             "원본값 미반환(마스킹 예시만)."
         ),
@@ -418,24 +420,9 @@ def scan_personal_info(filename: str | None = None, text: str | None = None) -> 
 
 #: 문단이 있는 자리 — core ``doc.text.iter_paragraphs()`` 의 ``where`` 값. 문서에 그 자리가
 #: 없어도 "검사했다"에 든다(있었다면 읽었을 자리).
-_PII_PARAGRAPH_PLACES = (
-    "body",
-    "cell",
-    "text_box",
-    "caption",
-    "header",
-    "footer",
-    "footnote",
-    "endnote",
-    "memo",
-    "master_page",
-    "hidden_comment",
-)
+_PII_PARAGRAPH_PLACES = PARAGRAPH_PLACES
 
-#: 문서 정보에서 글이 드는 칸 (``doc.parts.metadata``).
-_PII_DOCUMENT_INFO_FIELDS = ("title", "creator", "subject", "description", "keyword", "lastsaveby")
-
-_PII_PREVIEW_TEXT_PART = "Preview/PrvText.txt"
+_PII_PREVIEW_TEXT_PART = PREVIEW_TEXT_PART
 
 #: ``scan_personal_info`` 가 어느 문서에서도 읽지 않는 자리.
 _PII_NEVER_SCANNED = (
@@ -531,22 +518,8 @@ def _pii_equation_scripts(doc: Any) -> list[str]:
     return [equation.script or "" for equation in doc.shapes.equations]
 
 
-def _pii_document_info(doc: Any) -> list[str]:
-    metadata = doc.parts.metadata
-    return [str(getattr(metadata, name, None) or "") for name in _PII_DOCUMENT_INFO_FIELDS]
-
-
-def _pii_preview_text(doc: Any) -> list[str]:
-    """The preview text part: UTF-8, or UTF-16 as an ``.hwp`` keeps it."""
-
-    if not doc.package.has_part(_PII_PREVIEW_TEXT_PART):
-        return []
-    data = doc.package.read(_PII_PREVIEW_TEXT_PART)
-    try:
-        return [data.decode("utf-8-sig")]
-    except UnicodeDecodeError:
-        has_bom = data[:2] in (b"\xff\xfe", b"\xfe\xff")
-        return [data.decode("utf-16" if has_bom else "utf-16-le")]
+_pii_document_info = document_info_texts
+_pii_preview_text = preview_texts
 
 
 #: 문단이 아닌 자리: (자리 이름, 읽지 못했을 때 적을 이름, 읽는 함수).
