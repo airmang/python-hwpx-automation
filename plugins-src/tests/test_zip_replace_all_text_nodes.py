@@ -160,7 +160,7 @@ def test_key_with_ampersand_matches_escaped_source_text(tmp_path: Path) -> None:
 @pytest.mark.xfail(
     reason=(
         "python-hwpx의 replace_package_text가 줄바꿈 값을 아직 hp:lineBreak로 쓰지 않는다 "
-        "(core 바이트 패치 이슈, core-write 갈래가 고친다). 스크립트는 core에 맡기므로 core가 고치면 통과한다."
+        "(airmang/python-hwpx#826, python-hwpx 7.1에서 고친다). 스크립트는 core에 맡기므로 core가 고치면 통과한다."
     ),
     strict=False,
 )
