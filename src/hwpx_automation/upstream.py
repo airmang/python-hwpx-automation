@@ -747,3 +747,27 @@ __all__ = [
     "style_identifier",
     "validate_document_path",
 ]
+
+
+def flow_tables_cut_at_page_end(document: Any) -> list[dict[str, Any]] | None:
+    """Let each body table Hancom would cut at a page end run across pages, through python-hwpx's
+    ``doc.tables.fix_page_overflow()``; return what each fixed table was (``tableId``, ``treatAsChar``,
+    ``pageSplit`` before the fix), or ``None`` when the installed python-hwpx has no such fix."""
+
+    tables = getattr(document, "tables", None)
+    fix = getattr(tables, "fix_page_overflow", None)
+    if fix is None:
+        return None
+    # The elements are held while matching: an lxml proxy's identity lasts only as long as it does.
+    before = [(table.element, table.treat_as_char, table.page_split) for table in tables.all]
+    fixed: list[dict[str, Any]] = []
+    for table in fix():
+        was = next((entry for entry in before if entry[0] is table.element), None)
+        fixed.append(
+            {
+                "tableId": table.element.get("id"),
+                "treatAsChar": was[1] if was is not None else None,
+                "pageSplit": was[2] if was is not None else None,
+            }
+        )
+    return fixed

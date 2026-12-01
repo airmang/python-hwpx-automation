@@ -2,6 +2,23 @@
 
 ## [Unreleased]
 
+### Added
+
+- 에이전트 문서 인터페이스 v2의 table 노드가 한/글 표 속성의 쪽 경계 배치를 읽고 바꾼다: `treatAsChar`(글자처럼 취급),
+  `pageSplit`(쪽 경계에서: `CELL` 셀 단위로 나눔·`TABLE` 나눔·`NONE` 나누지 않음), `repeatHeader`(제목 줄 자동 반복),
+  `headerRows`(맨 위 제목 행 수). `apply_document_commands`의 `set`과 `add`가 받는다. 글자처럼 취급한 표는 `pageSplit`과
+  관계없이 쪽에서 나뉘지 않으므로, 쪽 너머로 흘리려면 `treatAsChar: false`와 `pageSplit: "CELL"`을 함께 준다.
+  agent-command v1 목록과 블루프린트 내용은 그대로다(옛 블루프린트도 전처럼 다시 놓이고 비교된다).
+- **한/글이 쪽 끝에서 잘라 그릴 표를 저장할 때마다 흐르게 고친다.** 글자처럼 취급하거나 나누지 않는 표가 쪽 본문보다 높을 때,
+  행 사이에서만 나누는 표의 한 행이 쪽보다 높을 때다. MCP의 모든 쓰기(저장 관문 `save_through_pipeline`: 표 추가·칸 채우기·
+  양식 채우기·생성 등)와 `apply_document_commands`가 저장 직전에 python-hwpx의 `doc.tables.fix_page_overflow()`로
+  `treatAsChar=false`, `pageSplit="CELL"`을 준다. 고친 표는 MCP 결과 `warnings`(`table-page-overflow-fixed`)와
+  `verificationReport.tablePageFlow.fixed`(경로, 고치기 전 값)에 남고, 그 표를 고친 명령 결과 `warnings`에도 한 줄이 붙는다.
+  글 편집만 한 일괄도 이 표 두 속성의 변경만은 허용한다. 그 함수가 없는 python-hwpx에서는 고치지 않고
+  `tablePageFlow.findings`에 표 경로, 하한·쪽 본문 높이(mm), 그대로 보낼 `set` 명령(`suggestedCommand`)을 싣는다.
+- 스킬 안내(`references/api.md`, `workflows-forms.md`): 엔진을 직접 쓰면 칸을 채운 뒤 저장 전에 `fix_page_overflow()`를 부르고,
+  잘린 표를 그대로 넘기지 않는다.
+
 ### Changed
 
 - 읽기·찾기·검사 도구가 본 자리(`scanned`)와 글이 있는데 보지 않은 자리(`notScanned`, 자리마다 문단 수·글자 수)를 결과에
@@ -53,6 +70,12 @@
   승인 스크립트의 ZIP 쓰기를 막는다.
 - 평가계획 채우기가 python-hwpx 바이트 패치를 부를 때, 엔진이 `partial=`를 받으면 부분 적용을 이름으로 요구하고(python-hwpx 7.1 대비),
   열기 안전 관문에 떨어진 결과는 입력 바이트를 이어 쓴다.
+
+### Contract
+
+- table 노드 목록이 바뀌어 `get_document_node`·`query_document_nodes`·`apply_document_commands` 설명의 공유 catalog 해시와
+  도구 계약 해시가 바뀐다(추가만, 인자·출력 스키마는 그대로). 계약을 다시 얼리는 일(생성 문서, identity, delta, 플러그인 참조)은
+  다음 발행 트레인에서 한다.
 
 ## [8.0.2] - 2026-11-28
 
