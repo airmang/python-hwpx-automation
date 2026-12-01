@@ -12,7 +12,7 @@
  "canonical": {
   "pythonFiles": 2,
   "loc": 3334,
-  "manifestSha256": "79c0b6d7f22ca5cd28641e51924eb4811d79f0b4493be63a0871bf7748be94c4",
+  "manifestSha256": "0dd6a4be9199e0183ea793580f20eb208b932984639193d833aebea94635f024",
   "nomenclatureRefrozenFrom": {
    "loc": 2833,
    "manifestSha256": "ba65da4b137cc6b9737b3a44f9a84fbdd04787454f47fa7d8ab3a86533f75e3a",
