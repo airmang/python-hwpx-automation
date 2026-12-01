@@ -7,7 +7,7 @@ results are compact JSON, no edit result carries the document body, and no tool
 needs a long argument: a long Markdown body is staged in chunks with
 ``stage_text`` and handed to ``create_from_markdown`` by its draft id.
 ``read_outline`` does carry text: the first 200 characters of each paragraph
-and table cell, unmasked, so a short document comes back whole.
+and table cell, unmasked unless ``mask=true``, so a short document comes back whole.
 
 This profile is a separate surface with its own frozen contract
 (:data:`MINIMAL_TOOL_NAMES`); it does not change the canonical tool contract
@@ -72,13 +72,14 @@ def build_minimal_server(package_version: str) -> FastMCP:
 
     server = FastMCP("python-hwpx-automation-minimal", instructions=MINIMAL_INSTRUCTIONS)
 
-    @server.tool(description="Short id-tagged list of the document's paragraphs and table cells. If complete is false, call again with after=nextAfter.")
+    @server.tool(description="Short id-tagged list of the document's paragraphs and table cells (text as written; mask=true masks ID, phone, e-mail and card numbers). If complete is false, call again with after=nextAfter.")
     def read_outline(
         path: str,
         max_chars: Annotated[int, Field(ge=500, le=50_000)] = 6000,
         after: str | None = None,
+        mask: bool = False,
     ) -> dict[str, Any]:
-        return compact.read_outline(path, max_chars=max_chars, after=after)
+        return compact.read_outline(path, max_chars=max_chars, after=after, mask=mask)
 
     @server.tool(description="Replace paragraph text by id ({id: new text}). Saves to output (default <name>.edited.hwpx). Formatting kept except ids in rewritten. overflow: cells the text may not fit.")
     def apply_text_changes(path: str, changes: dict[str, str], output: str | None = None) -> dict[str, Any]:

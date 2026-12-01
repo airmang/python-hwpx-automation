@@ -59,10 +59,51 @@ __all__ = [
     "scrub_exception_message",
 ]
 
-_RRN_RE = re.compile(r"(?<!\d)(?P<front>\d{6})-?(?P<gender>[1-4])(?P<rear>\d{6})(?!\d)")
-_PHONE_RE = re.compile(
-    r"(?<!\d)(?P<prefix>010|011|016|017|018|019)-?(?P<middle>\d{3,4})-?(?P<last>\d{4})(?!\d)"
+#: Between the groups of a number: nothing, a hyphen (or a dash or a dot) with optional spaces
+#: around it, or one space. Detection runs on :func:`_detection_text`, where full-width digits and
+#: dashes are already their ASCII forms.
+_SEP = r"(?:[ \t]*[-.][ \t]*|[ \t])?"
+# 주민등록번호, and 외국인등록번호 whose 7th digit is 5-8: the same shape.
+_RRN_RE = re.compile(
+    r"(?<!\d)(?P<front>\d{6})[ \t]*-?[ \t]*(?P<gender>[1-8])(?P<rear>\d{6})(?!\d)"
 )
+_PHONE_RE = re.compile(
+    r"(?<![\d+])(?:\+82[ \t-]?(?P<intl>1[016789])|\(?(?P<prefix>01[016789])\)?)"
+    + _SEP
+    + r"(?P<middle>\d{3,4})"
+    + _SEP
+    + r"(?P<last>\d{4})(?!\d)"
+)
+#: Full-width digits, hyphen-like dashes and the full-width @ as their ASCII forms, one character
+#: for one character, so a span found in the translated text is the same span of the original.
+_DETECTION_TRANSLATION = str.maketrans(
+    {
+        **{chr(0xFF10 + digit): str(digit) for digit in range(10)},
+        "\u2010": "-",
+        "\u2011": "-",
+        "\u2012": "-",
+        "\u2013": "-",
+        "\u2014": "-",
+        "\u2212": "-",
+        "\uff0d": "-",
+        "\uff0e": ".",
+        "\uff20": "@",
+        "\u3000": " ",
+    }
+)
+
+
+def _phone_prefix(match: re.Match[str]) -> str:
+    """The part of a phone number a masked value keeps: ``010`` or ``+82-10``."""
+
+    international = match.group("intl")
+    return f"+82-{international}" if international else str(match.group("prefix"))
+
+
+def _detection_text(text: str) -> str:
+    """*text* with full-width digits, dashes and ``＠`` as ASCII, same length (see above)."""
+
+    return text.translate(_DETECTION_TRANSLATION)
 _EMAIL_RE = re.compile(
     r"(?<![A-Za-z0-9.!#$%&'*+/=?^_`{|}~-])"
     r"(?P<local>[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+)"
@@ -71,7 +112,7 @@ _EMAIL_RE = re.compile(
     r"(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)+)"
     r"(?![A-Za-z0-9-])"
 )
-_CARD_RE = re.compile(r"(?<!\d)(?:\d{4}[- ]?){3}\d{4}(?!\d)")
+_CARD_RE = re.compile(r"(?<!\d)(?:\d{4}[- .]?){3}\d{4}(?!\d)")
 
 _ACCOUNT_RE = re.compile(
     r"(?:계좌(?:번호)?|통장(?:번호)?)[^\d\n]{0,12}(?P<value>\d[\d-]{8,20}\d)"
@@ -149,15 +190,17 @@ def detect_pii(text: str, policy: PIIPolicy = DEFAULT_POLICY) -> list[PIISpan]:
         return spans
 
     if policy.machine_enabled:
-        for match in _RRN_RE.finditer(text):
-            spans.append(_span("rrn", match.start(), match.end(), match.group(0), "high"))
-        for match in _PHONE_RE.finditer(text):
-            spans.append(_span("phone", match.start(), match.end(), match.group(0), "high"))
-        for match in _EMAIL_RE.finditer(text):
-            spans.append(_span("email", match.start(), match.end(), match.group(0), "high"))
-        for match in _CARD_RE.finditer(text):
-            value = match.group(0)
-            if _luhn_valid(_digits(value)):
+        # Matched on the ASCII form; the value reported is the original text at that span.
+        ascii_text = _detection_text(text)
+        for match in _RRN_RE.finditer(ascii_text):
+            spans.append(_span("rrn", match.start(), match.end(), text[match.start() : match.end()], "high"))
+        for match in _PHONE_RE.finditer(ascii_text):
+            spans.append(_span("phone", match.start(), match.end(), text[match.start() : match.end()], "high"))
+        for match in _EMAIL_RE.finditer(ascii_text):
+            spans.append(_span("email", match.start(), match.end(), text[match.start() : match.end()], "high"))
+        for match in _CARD_RE.finditer(ascii_text):
+            value = text[match.start() : match.end()]
+            if _luhn_valid(_digits(match.group(0))):
                 spans.append(_span("card", match.start(), match.end(), value, "high"))
 
     if policy.contextual_enabled:
@@ -192,17 +235,18 @@ def mask_value(value: str, pii_type: str, policy: PIIPolicy = DEFAULT_POLICY) ->
     """Mask a single known PII value."""
 
     normalized_type = _normalize_type(pii_type)
+    value = _detection_text(value)
     if normalized_type == "rrn":
         match = _RRN_RE.fullmatch(value)
         if match:
             return f"{match.group('front')}-{match.group('gender')}{policy.mask_char * 6}"
         digits = _digits(value)
-        if len(digits) == 13 and digits[6] in "1234":
+        if len(digits) == 13 and digits[6] in "12345678":
             return f"{digits[:6]}-{digits[6]}{policy.mask_char * 6}"
     if normalized_type == "phone":
         match = _PHONE_RE.fullmatch(value)
         if match:
-            return f"{match.group('prefix')}-{policy.mask_char * 4}-{policy.mask_char * 4}"
+            return f"{_phone_prefix(match)}-{policy.mask_char * 4}-{policy.mask_char * 4}"
     if normalized_type == "email":
         match = _EMAIL_RE.fullmatch(value)
         if match:

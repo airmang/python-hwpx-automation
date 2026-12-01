@@ -134,7 +134,8 @@ class HwpxMarkdownConverter:
 #: 글을 담는 자리의 종류. 종류 이름은 ``metadata["left_out"]``의 키이자 계약이다.
 #: 문단은 가장 가까운 담는 자리(머리말·꼬리말, 메모, 각주·미주, 글상자, 캡션, 표 칸)의 것으로
 #: 센다. 표 칸 안 각주는 각주로, 글상자 안 표는 표로 한 번만 센다. 메모 필드(같은 메모가
-#: 구역의 메모 목록에도 있다)와 숨은 설명의 문단은 따로 세지 않는다.
+#: 구역의 메모 목록에도 있다)의 문단은 따로 세지 않는다. 숨은 설명(``hp:hiddenComment``)은
+#: 한/글이 보이거나 인쇄하지 않는 글이지만 문서의 글이므로 ``hidden_comment``로 센다.
 #: 글을 속성에 담는 조각(``run.content``) → (종류, 속성 이름).
 _ATTRIBUTE_TEXT: dict[str, tuple[str, str]] = {
     "compose": ("composed_character", "composeText"),
@@ -158,6 +159,7 @@ _KIND_LABELS: dict[str, str] = {
     "master_page": "바탕쪽",
     "caption": "캡션",
     "table": "표",
+    "hidden_comment": "숨은 설명",
 }
 #: Markdown이 글 사이에 끼우는 표시: 링크 주소, HTML 태그(문서 글의 ``<``는 ``&lt;``로 나간다).
 _LINK_TARGET = re.compile(r"\]\([^)\s]*\)")
@@ -219,6 +221,14 @@ def _caption_of(obj: Any) -> Any:
     return caption if caption is not None and hasattr(caption, "paragraphs") else None
 
 
+def _in_memo_field(element: Any) -> bool:
+    """Whether the paragraph *element* sits in a memo field (``hp:fieldBegin`` > ``hp:subList``)."""
+
+    parent = element.getparent()
+    holder = parent.getparent() if parent is not None else None
+    return holder is not None and isinstance(holder.tag, str) and holder.tag.endswith("}fieldBegin")
+
+
 def _candidates(doc: HwpxDocument) -> Iterator[tuple[str, list[str]]]:
     """``(종류, 그 자리가 담은 글 조각들)``을 낸다(구역의 글, 바탕쪽 밖).
 
@@ -236,6 +246,11 @@ def _candidates(doc: HwpxDocument) -> Iterator[tuple[str, list[str]]]:
         group = section.memo_group
         for memo in group.memos if group is not None else ():
             yield "memo", _paragraph_texts(memo.paragraphs)
+        # python-hwpx 7은 메모를 메모 필드(hp:fieldBegin 안)에만 쓴다: 구역의 메모 목록에 없는 메모도 센다.
+        # 같은 메모가 두 곳에 다 있으면 record()가 한 번만 센다.
+        for place in doc.text.iter_paragraphs(where="memo"):
+            if place.section is section and _in_memo_field(place.paragraph.element):
+                yield "memo", _paragraph_texts([place.paragraph])
         for block in section.blocks:
             if hasattr(block, "rows"):  # 구역에 바로 놓인 표(문단 밖, 한/글이 아닌 프로그램이 쓴다)
                 # 칸 문단을 hp:subList 없이 칸에 바로 두는 일이 많아 칸 글은 table_grid_text로 읽는다.
@@ -260,6 +275,9 @@ def _candidates(doc: HwpxDocument) -> Iterator[tuple[str, list[str]]]:
         caption = _caption_of(obj)
         if caption is not None:
             yield "caption", _paragraph_texts(caption.paragraphs)
+    for place in doc.text.iter_paragraphs(where="hidden_comment"):
+        if place.section is not None:
+            yield "hidden_comment", _paragraph_texts([place.paragraph])
     for place in doc.text.iter_paragraphs():
         if place.section is None:
             continue
@@ -335,9 +353,9 @@ def _left_out_content(doc: HwpxDocument, markdown: str) -> dict[str, dict[str, i
         missing = [piece for piece in pieces if _squash(piece) and not present(_squash(piece))]
         if not missing:
             return
-        # 머리말·꼬리말은 구역 설정과 본문 컨트롤에 같은 내용이 두 번 저장된다.
+        # 머리말·꼬리말은 구역 설정과 본문 컨트롤에, 메모는 메모 목록과 메모 필드에 같은 내용이 두 번 저장된다.
         key = (kind, tuple(missing))
-        if kind in ("header", "footer") and key in seen:
+        if kind in ("header", "footer", "memo") and key in seen:
             return
         seen.add(key)
         entry = found.setdefault(kind, {"count": 0, "chars": 0})
@@ -354,6 +372,23 @@ def _left_out_content(doc: HwpxDocument, markdown: str) -> dict[str, dict[str, i
     if deleted:
         found["tracked_deletion"] = {"count": deleted, "chars": 0}
     return found
+
+
+def left_out_report(doc: HwpxDocument, text: str) -> dict[str, Any]:
+    """What of *doc* is not in *text* (an export of it: Markdown, HTML or JSON strings joined).
+
+    ``left_out`` counts the left-out places by kind (the keys of ``metadata["left_out"]`` of an
+    ingest result), ``lossiness`` is ``low``/``medium``/``high`` as for ingest, and ``warnings``
+    says the same in words. The counts are a lower bound (see :func:`_left_out_content`).
+    """
+
+    left_out = _left_out_content(doc, text)
+    return {
+        "left_out": {kind: entry["count"] for kind, entry in left_out.items()},
+        "left_out_chars": {kind: entry["chars"] for kind, entry in left_out.items()},
+        "lossiness": _lossiness(left_out, text),
+        "warnings": _left_out_warnings(left_out),
+    }
 
 
 def _left_out_warnings(left_out: dict[str, dict[str, int]]) -> list[str]:

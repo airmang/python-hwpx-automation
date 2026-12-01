@@ -23,13 +23,16 @@ from ..core.content import (
     get_paragraph_text_from_doc,
     get_table_data,
     get_table_map_in_doc,
+    table_grid_data,
 )
 from ..core.document import open_doc
 from ..core.formatting import (
     outline_style_levels,
 )
-from ..core.search import find_in_doc
+from ..core.locations import located_paragraph_elements, text_scope
+from ..core.search import find_in_doc, search_scope
 from ..ingest import DocumentIngestError, DocumentIngestor
+from ..ingest.hwpx_converter import left_out_report
 from ..network_policy import NetworkPolicy, NetworkPolicyError, open_url
 from ..office.compliance import DEFAULT_POLICY, detect_pii, mask_pii, mask_value
 from ..runtime_services import RUNTIME_SERVICES
@@ -150,6 +153,47 @@ def _deep_mask_pii(obj: Any, mask: bool = True) -> Any:
     return obj
 
 
+#: Result keys that hold identifiers, not document text: never masked (a masked revision would
+#: no longer match ``expected_revision``).
+_UNMASKED_KEYS = frozenset(
+    {
+        "document_revision",
+        "documentRevision",
+        "revision",
+        "expected_revision",
+        "anchor_id",
+        "anchorId",
+        "filename",
+        "filePath",
+        "file_path",
+        "backup",
+        "path",
+        "nodeId",
+        "node_id",
+    }
+)
+
+
+def mask_read_result(result: Any, mask: bool) -> Any:
+    """The one masking step of the read tools' ``mask`` argument (#248).
+
+    With *mask* every string value of *result* goes through the same detector as the extract
+    tools (:func:`_deep_mask_pii`: a paragraph's runs are masked as one text), except the
+    identifier keys in :data:`_UNMASKED_KEYS`. Without it *result* is returned as it is.
+    """
+
+    if not mask:
+        return result
+    if isinstance(result, dict):
+        return {
+            key: value if key in _UNMASKED_KEYS else mask_read_result(value, True)
+            for key, value in result.items()
+        }
+    if isinstance(result, list):
+        return [mask_read_result(item, True) for item in result]
+    return _deep_mask_pii(result, True)
+
+
 def _normalize_output_mode(output: str | None) -> str:
     value = (output or "full").strip().lower()
     if value not in _OUTPUT_MODES:
@@ -248,10 +292,9 @@ def _open_hwpx_from_payload(hwpx_base64: str | None, url: str | None):
 
 
 def _table_rows(table: Any) -> list[list[str]]:
-    rows: list[list[str]] = []
-    for row in getattr(table, "rows", []):
-        rows.append([(cell.text or "") for cell in getattr(row, "cells", [])])
-    return rows
+    """The table on its logical grid: a merged cell's text at its first place, the places it covers empty."""
+
+    return table_grid_data(table)["data"]
 
 
 def _table_to_markdown(rows: list[list[str]]) -> str:
@@ -730,6 +773,39 @@ def _build_conversion_meta(
     }
 
 
+_TAG = re.compile(r"<[^>]+>")
+
+
+def _strings(value: Any) -> list[str]:
+    """Every string value in a JSON-able structure, in order (keys left out)."""
+
+    if isinstance(value, str):
+        return [value]
+    if isinstance(value, dict):
+        return [text for item in value.values() for text in _strings(item)]
+    if isinstance(value, list):
+        return [text for item in value for text in _strings(item)]
+    return []
+
+
+def _with_left_out(meta: dict[str, Any], doc: Any, exported_text: str) -> dict[str, Any]:
+    """Add to *meta* what of *doc* the export left out, as ``document_to_markdown`` reports it.
+
+    *exported_text* is the export before masking (a masked value would read as left out).
+    ``left_out`` counts places by kind (``header``, ``footer``, ``footnote``, ``memo``, ``text_box``,
+    ``table`` for a table inside a cell, ``hidden_comment``, ...), ``lossiness`` is ``low`` only
+    when nothing was left out, and ``left_out_warnings`` says it in words.
+    """
+
+    report = left_out_report(doc, exported_text)
+    meta["document_section_count"] = len(getattr(doc, "sections", []) or [])
+    meta["left_out"] = report["left_out"]
+    meta["left_out_chars"] = report["left_out_chars"]
+    meta["lossiness"] = report["lossiness"]
+    meta["left_out_warnings"] = report["warnings"]
+    return meta
+
+
 def _ingest_local_document(filename: str):
     if DocumentIngestor is None:
         raise RuntimeError("installed python-hwpx does not provide document ingest")
@@ -856,15 +932,35 @@ def get_document_info(filename: str) -> dict:
 def get_document_text(
     filename: str, max_chars: int | None = None, mask: bool = True
 ) -> dict:
-    """문서 전체 텍스트를 조회합니다. (기본: 기계검증 PII 마스킹 ON — `mask=False`로 원본)"""
+    """본문 문단과 본문 표의 칸 글을 조회합니다. (기본: 기계검증 PII 마스킹 ON — `mask=False`로 원본)
+
+    싣는 자리는 `scanned`, 글이 있는데 싣지 않은 자리(머리말·꼬리말·각주·미주·메모·글상자·캡션·
+    숨은 설명·본문 밖 표, 문서 정보·미리 보기 글)는 `notScanned`에 글자 수와 함께 적습니다.
+    모든 자리의 글은 document_to_markdown으로 읽습니다."""
     path = resolve_path(filename)
     doc = open_doc(path)
     text = _mask_pii_text(collect_full_text(doc), mask)
-    return _with_document_state(truncate_response(text, max_chars=max_chars), path)
+    result = truncate_response(text, max_chars=max_chars)
+    result.update(_body_and_cells_scope(doc))
+    return _with_document_state(result, path)
 
 
-def get_document_outline(filename: str) -> dict:
-    """문단 기준 제목/개요 구조를 조회합니다."""
+def _body_and_cells_scope(doc: Any) -> dict[str, Any]:
+    """``scanned``/``notScanned`` of a read that covers the body paragraphs and body table cells."""
+
+    return text_scope(doc, read_elements=located_paragraph_elements(doc))
+
+
+def _body_scope(doc: Any) -> dict[str, Any]:
+    """``scanned``/``notScanned`` of a read that covers the body paragraphs only."""
+
+    return text_scope(doc, read=("body",))
+
+
+def get_document_outline(filename: str, mask: bool = False) -> dict:
+    """본문 문단 기준 제목/개요 구조를 조회합니다(`scanned`: body, 나머지 자리는 `notScanned`).
+
+    mask=True면 결과 글의 개인정보(기계세트: 주민등록번호·휴대폰·이메일·카드)를 가립니다(기본 False: 원문이 이 도구의 계약)."""
     path = resolve_path(filename)
     doc = open_doc(path)
     outline: list[dict] = []
@@ -880,7 +976,9 @@ def get_document_outline(filename: str) -> dict:
                     "paragraph_index": index,
                 }
             )
-    return _with_document_state({"outline": outline}, path)
+    return _with_document_state(
+        mask_read_result({"outline": outline, **_body_scope(doc)}, mask), path
+    )
 
 
 def _summary_table_map(path) -> dict:
@@ -897,13 +995,16 @@ def get_document_map(
     filename: str,
     max_preview_chars: int = 80,
     detail: str = "full",
+    mask: bool = False,
 ) -> dict:
     """문서 개요, 표, 양식 필드, 앵커를 한 번에 조회합니다.
 
     detail="summary" (FR-006): 표는 셀 덤프 없이 표당 {tableIndex, rows, cols,
     merges, heading, firstRow} 요약만 반환 — 37표 양식도 토큰한도 내 1콜. 헤딩은
     apply_table_ops/fill_cells의 tableAnchor로 그대로 쓸 수 있는 텍스트.
-    detail="full"(기본)은 종전대로 셀 단위 표 지도를 반환한다."""
+    detail="full"(기본)은 종전대로 셀 단위 표 지도를 반환한다.
+    본문 문단과 본문 표를 싣고(`scanned`), 글이 있는데 싣지 않은 자리는 `notScanned`에 적는다.
+    mask=True면 결과 글의 개인정보(기계세트: 주민등록번호·휴대폰·이메일·카드)를 가립니다(기본 False: 원문이 이 도구의 계약)."""
     path = resolve_path(filename)
     doc = open_doc(path)
     model = _build_read_model(doc)
@@ -984,8 +1085,9 @@ def get_document_map(
             "list_form_fields",
             "hwpx_extract_json",
         ],
+        **_body_and_cells_scope(doc),
     }
-    result = _with_document_state(result, path)
+    result = _with_document_state(mask_read_result(result, mask), path)
     return bound_document_summary(result) if summary_mode else result
 
 
@@ -1004,12 +1106,17 @@ def hwpx_to_markdown(
 
     doc, source_meta = _open_hwpx_from_payload(hwpx_base64, url)
     model = _build_read_model(doc)
-    markdown = _mask_pii_text(_render_markdown(model), mask)
+    rendered = _render_markdown(model)
+    markdown = _mask_pii_text(rendered, mask)
     markdown = _append_notes_markdown(markdown, model.get("notes", []), mask)
 
     result: dict[str, Any] = {
         "markdown": markdown,
-        "meta": _build_conversion_meta(model, source_meta),
+        "meta": _with_left_out(
+            _build_conversion_meta(model, source_meta),
+            doc,
+            _append_notes_markdown(rendered, model.get("notes", []), False),
+        ),
     }
     if mode == "chunks":
         result["chunks"] = _deep_mask_pii(
@@ -1067,25 +1174,34 @@ def hwpx_to_html(
     output: str = "full",
     chunk_strategy: str = "section",
     max_chars_per_chunk: int | None = None,
+    mask: bool = True,
 ) -> dict:
-    """HWPX payload 또는 URL을 HTML로 변환합니다."""
+    """HWPX payload 또는 URL을 HTML로 변환합니다. (기본: 기계검증 PII 마스킹 ON — `mask=False`로 원본)
+
+    hwpx_to_markdown과 같은 자리를 싣고, 싣지 않은 자리는 meta.left_out에 셉니다."""
     mode = _normalize_output_mode(output)
     strategy = _normalize_chunk_strategy(chunk_strategy)
     chunk_size = _resolve_chunk_size(max_chars_per_chunk)
 
     doc, source_meta = _open_hwpx_from_payload(hwpx_base64, url)
     model = _build_read_model(doc)
+    rendered = _render_html(model)
     payload: dict[str, Any] = {
-        "html": _render_html(model),
-        "meta": _build_conversion_meta(model, source_meta),
+        "html": _mask_pii_text(rendered, mask),
+        "meta": _with_left_out(
+            _build_conversion_meta(model, source_meta), doc, html.unescape(_TAG.sub(" ", rendered))
+        ),
     }
     payload["meta"]["image_policy"] = "omitted"
 
     if mode == "chunks":
-        payload["chunks"] = _html_chunks(
-            model,
-            chunk_strategy=strategy,
-            max_chars_per_chunk=chunk_size,
+        payload["chunks"] = _deep_mask_pii(
+            _html_chunks(
+                model,
+                chunk_strategy=strategy,
+                max_chars_per_chunk=chunk_size,
+            ),
+            mask,
         )
         payload["meta"]["chunk_strategy"] = strategy
         payload["meta"]["max_chars_per_chunk"] = chunk_size
@@ -1108,20 +1224,20 @@ def hwpx_extract_json(
 
     doc, source_meta = _open_hwpx_from_payload(hwpx_base64, url)
     model = _build_read_model(doc, format_detail=bool(format_detail))
-    doc_payload = _deep_mask_pii(
-        {
-            "title": model["title"],
-            "toc": model["toc"],
-            "sections": model["sections"],
-            "tables": model["tables"],
-            "figures": model["figures"],
-            "notes": model.get("notes", []),
-        },
-        mask,
-    )
+    raw_payload = {
+        "title": model["title"],
+        "toc": model["toc"],
+        "sections": model["sections"],
+        "tables": model["tables"],
+        "figures": model["figures"],
+        "notes": model.get("notes", []),
+    }
+    doc_payload = _deep_mask_pii(raw_payload, mask)
     result: dict[str, Any] = {
         "doc": doc_payload,
-        "meta": _build_conversion_meta(model, source_meta),
+        "meta": _with_left_out(
+            _build_conversion_meta(model, source_meta), doc, "\n".join(_strings(raw_payload))
+        ),
     }
     if format_detail:
         result["meta"]["format_detail"] = True
@@ -1191,8 +1307,9 @@ def get_paragraph_text(
     filename: str,
     paragraph_index: int | None = None,
     location: dict[str, Any] | None = None,
+    mask: bool = False,
 ) -> dict:
-    """본문 문단 또는 표 셀 문단 텍스트를 조회합니다."""
+    """본문 문단 또는 표 셀 문단 텍스트를 조회합니다. mask=True면 결과 글의 개인정보(기계세트: 주민등록번호·휴대폰·이메일·카드)를 가립니다(기본 False: 원문이 이 도구의 계약)."""
     path = resolve_path(filename)
     doc = open_doc(path)
     result = get_paragraph_text_from_doc(
@@ -1200,12 +1317,12 @@ def get_paragraph_text(
     )
     if result["location"].get("kind") == "body_paragraph":
         result["paragraph_index"] = result["location"]["paragraph_index"]
-    return _with_document_state(result, path)
+    return _with_document_state(mask_read_result(result, mask), path)
 
 
-def get_location_text(filename: str, location: dict[str, Any]) -> dict:
-    """get_table_map/find_text가 반환한 location으로 텍스트를 조회합니다."""
-    return get_paragraph_text(filename, location=location)
+def get_location_text(filename: str, location: dict[str, Any], mask: bool = False) -> dict:
+    """get_table_map/find_text가 반환한 location으로 텍스트를 조회합니다. mask=True면 결과 글의 개인정보(기계세트: 주민등록번호·휴대폰·이메일·카드)를 가립니다(기본 False: 원문이 이 도구의 계약)."""
+    return get_paragraph_text(filename, location=location, mask=mask)
 
 
 def get_paragraphs_text(
@@ -1213,8 +1330,11 @@ def get_paragraphs_text(
     start_index: int = 0,
     end_index: int = None,
     max_chars: int | None = None,
+    mask: bool = False,
 ) -> dict:
-    """문단 범위 텍스트를 조회합니다."""
+    """본문 문단 범위의 텍스트를 조회합니다(표 칸·머리말·각주 등은 싣지 않음: `notScanned`).
+
+    mask=True면 결과 글의 개인정보(기계세트: 주민등록번호·휴대폰·이메일·카드)를 가립니다(기본 False: 원문이 이 도구의 계약)."""
     path = resolve_path(filename)
     doc = open_doc(path)
     if max_chars is None:
@@ -1236,40 +1356,54 @@ def get_paragraphs_text(
             break
         picked.append({"index": index, "text": text})
         used = next_size
-    return _with_document_state({"paragraphs": picked, "truncated": truncated}, path)
+    return _with_document_state(
+        mask_read_result({"paragraphs": picked, "truncated": truncated, **_body_scope(doc)}, mask),
+        path,
+    )
 
 
 def find_text(
-    filename: str, text_to_find: str, match_case: bool = True, max_results: int = 50
+    filename: str,
+    text_to_find: str,
+    match_case: bool = True,
+    max_results: int = 50,
+    mask: bool = False,
 ) -> dict:
-    """문서에서 텍스트를 검색합니다. 원본은 수정하지 않습니다."""
+    """문서에서 텍스트를 검색합니다. 원본은 수정하지 않습니다.
+
+    본문 문단과 본문 표의 칸(칸 안 표 포함)을 찾습니다(`scanned`). 머리말·꼬리말·각주·미주·
+    메모·글상자·캡션·숨은 설명·본문 밖 표, 문서 정보·미리 보기 글은 찾지 않고, 그 자리에 있는
+    일치 수를 `notScanned[].matches`와 `outOfScopeMatches`로 알립니다.
+    mask=True면 결과 글의 개인정보(기계세트: 주민등록번호·휴대폰·이메일·카드)를 가립니다(기본 False: 원문이 이 도구의 계약). 가려도 location·anchor는 그대로입니다."""
     path = resolve_path(filename)
     doc = open_doc(path)
-    return _with_document_state(
-        find_in_doc(
-            doc,
-            text_to_find=text_to_find,
-            match_case=match_case,
-            max_results=max_results,
-        ),
-        path,
+    result = find_in_doc(
+        doc,
+        text_to_find=text_to_find,
+        match_case=match_case,
+        max_results=max_results,
     )
+    result.update(search_scope(doc, text_to_find, match_case))
+    return _with_document_state(mask_read_result(result, mask), path)
 
 
-def get_table_text(filename: str, table_index: int = 0) -> dict:
-    """표 셀 텍스트를 2D 배열로 조회합니다."""
+def get_table_text(filename: str, table_index: int = 0, mask: bool = False) -> dict:
+    """표 칸 텍스트를 논리 격자(rows × cols) 2D 배열로 조회합니다.
+
+    병합 칸의 글은 시작 자리 data[row][col]에만 있고 덮인 자리는 빈 글이며, 병합은
+    merged[{row, col, row_span, col_span}]에 적습니다. 행마다 길이가 cols로 같습니다.
+    mask=True면 결과 글의 개인정보(기계세트: 주민등록번호·휴대폰·이메일·카드)를 가립니다(기본 False: 원문이 이 도구의 계약)."""
     path = resolve_path(filename)
     doc = open_doc(path)
     result = get_table_data(doc, table_index)
-    return _with_document_state(
-        {
-            "table_index": table_index,
-            "rows": result["rows"],
-            "cols": result["cols"],
-            "data": result["data"],
-        },
-        path,
-    )
+    payload = {
+        "table_index": table_index,
+        "rows": result["rows"],
+        "cols": result["cols"],
+        "data": result["data"],
+        "merged": result["merged"],
+    }
+    return _with_document_state(mask_read_result(payload, mask), path)
 
 
 def get_table_map(
@@ -1278,6 +1412,7 @@ def get_table_map(
     table_index: int = None,
     text_preview_chars: int = 80,
     max_chars: int = 60000,
+    mask: bool = False,
 ) -> dict:
     """문서 내 표 위치, 크기, 칸 요약을 조회합니다.
 
@@ -1290,16 +1425,20 @@ def get_table_map(
     table_index로 표 하나만 다시 조회하세요.
 
     detail="full"은 이전 형태입니다: 논리 격자의 모든 자리마다 칸 글·문단·위치를
-    싣습니다(병합 칸은 덮는 자리 수만큼 되풀이되어 응답이 매우 커질 수 있음)."""
+    싣습니다(병합 칸은 덮는 자리 수만큼 되풀이되어 응답이 매우 커질 수 있음).
+    mask=True면 결과 글의 개인정보(기계세트: 주민등록번호·휴대폰·이메일·카드)를 가립니다(기본 False: 원문이 이 도구의 계약)."""
     path = resolve_path(filename)
     doc = open_doc(path)
     return _with_document_state(
-        get_table_map_in_doc(
-            doc,
-            detail=detail,
-            table_index=table_index,
-            text_preview_chars=text_preview_chars,
-            max_chars=max_chars,
+        mask_read_result(
+            get_table_map_in_doc(
+                doc,
+                detail=detail,
+                table_index=table_index,
+                text_preview_chars=text_preview_chars,
+                max_chars=max_chars,
+            ),
+            mask,
         ),
         path,
     )
@@ -1330,35 +1469,53 @@ def package_parts(filename: str) -> dict:
     return RUNTIME_SERVICES.ops.package_parts(path)
 
 
-def package_get_xml(filename: str, part_name: str, max_chars: int = 5000) -> dict:
-    """[고급] 특정 패키지 파트의 XML을 조회합니다."""
+def package_get_xml(
+    filename: str, part_name: str, max_chars: int = 5000, mask: bool = False
+) -> dict:
+    """[고급] 특정 패키지 파트의 XML을 조회합니다. mask=True면 결과 글의 개인정보(기계세트: 주민등록번호·휴대폰·이메일·카드)를 가립니다(기본 False: 원문이 이 도구의 계약). 가리면 숫자 속성 값도 가려질 수 있습니다."""
     path = resolve_path(filename)
     result = RUNTIME_SERVICES.ops.package_get_xml(path, part_name)
-    return truncate_response(result.get("xmlString", ""), max_chars=max_chars)
+    return mask_read_result(
+        truncate_response(result.get("xmlString", ""), max_chars=max_chars), mask
+    )
 
 
-def package_get_text(filename: str, part_name: str, max_chars: int = 5000) -> dict:
-    """[고급] 특정 패키지 파트의 텍스트를 조회합니다."""
+def package_get_text(
+    filename: str, part_name: str, max_chars: int = 5000, mask: bool = False
+) -> dict:
+    """[고급] 특정 패키지 파트의 텍스트를 조회합니다. mask=True면 결과 글의 개인정보(기계세트: 주민등록번호·휴대폰·이메일·카드)를 가립니다(기본 False: 원문이 이 도구의 계약)."""
     path = resolve_path(filename)
     result = RUNTIME_SERVICES.ops.package_get_text(path, part_name)
-    return truncate_response(result.get("text", ""), max_chars=max_chars)
+    return mask_read_result(
+        truncate_response(result.get("text", ""), max_chars=max_chars), mask
+    )
 
 
-def object_find_by_tag(filename: str, tag_name: str, max_results: int = 20) -> dict:
-    """[고급] 문서 XML에서 태그를 검색합니다."""
+def object_find_by_tag(
+    filename: str, tag_name: str, max_results: int = 20, mask: bool = False
+) -> dict:
+    """[고급] 문서 XML에서 태그를 검색합니다. mask=True면 결과 글의 개인정보(기계세트: 주민등록번호·휴대폰·이메일·카드)를 가립니다(기본 False: 원문이 이 도구의 계약)."""
     path = resolve_path(filename)
-    return RUNTIME_SERVICES.ops.object_find_by_tag(
-        path, tag_name, max_results=max_results
+    return mask_read_result(
+        RUNTIME_SERVICES.ops.object_find_by_tag(path, tag_name, max_results=max_results),
+        mask,
     )
 
 
 def object_find_by_attr(
-    filename: str, attr_name: str, attr_value: str = None, max_results: int = 20
+    filename: str,
+    attr_name: str,
+    attr_value: str = None,
+    max_results: int = 20,
+    mask: bool = False,
 ) -> dict:
-    """[고급] 문서 XML에서 속성을 검색합니다."""
+    """[고급] 문서 XML에서 속성을 검색합니다. mask=True면 결과 글의 개인정보(기계세트: 주민등록번호·휴대폰·이메일·카드)를 가립니다(기본 False: 원문이 이 도구의 계약)."""
     path = resolve_path(filename)
-    return RUNTIME_SERVICES.ops.object_find_by_attr(
-        path, None, attr_name, attr_value, max_results=max_results
+    return mask_read_result(
+        RUNTIME_SERVICES.ops.object_find_by_attr(
+            path, None, attr_name, attr_value, max_results=max_results
+        ),
+        mask,
     )
 
 
