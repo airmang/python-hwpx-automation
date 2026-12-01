@@ -231,14 +231,14 @@ def test_source_core_floor_7_delta_is_the_recorded_predecessor() -> None:
     assert delta["target"]["skillRequiredToolCount"] == 29
 
 
-def test_8_0_0_delta_matches_live_contract() -> None:
+def test_8_0_0_delta_is_the_recorded_predecessor() -> None:
+    """The 8.0 agent-command v2 delta is history now; the 8.1 result-meaning delta builds on it."""
+
     delta = _load(V8_DELTA)
-    contract = _load("tool-contract.generated.json")
     assert delta["releaseStatus"] == "unreleased-source"
     assert delta["baseline"]["contractHash"] == CORE_FLOOR_7_HASH
-    assert delta["target"]["contractHash"] == contract["contractHash"] == contract_hash()
-    assert contract_hash() == RELEASED_CONTRACT_HASH == V8_HASH
-    assert contract["minPythonHwpx"] == delta["floors"]["minPythonHwpx"] == "7.0.0"
+    assert delta["target"]["contractHash"] == V8_HASH
+    assert delta["floors"]["minPythonHwpx"] == "7.0.0"
     assert delta["target"]["defaultToolCount"] == 128
     assert delta["target"]["advancedToolCount"] == 136
     assert delta["target"]["skillRequiredToolCount"] == 29
@@ -266,10 +266,40 @@ def _without_delta(payload: dict, name: str) -> dict:
     return restored
 
 
-def _before_v8() -> dict:
-    """The live payload with the 8.0 agent-command v2 delta undone."""
+V81_DELTA = "tool-contract-delta-8.1.0.json"
+V81_HASH = "ef2f5a9eab7871ca"
 
-    return _without_delta(contract_payload(), V8_DELTA)
+
+def test_8_1_0_delta_matches_live_contract() -> None:
+    delta = _load(V81_DELTA)
+    contract = _load("tool-contract.generated.json")
+    assert delta["releaseStatus"] == "unreleased-source"
+    assert delta["baseline"]["contractHash"] == V8_HASH
+    assert delta["target"]["contractHash"] == contract["contractHash"] == contract_hash()
+    assert contract_hash() == RELEASED_CONTRACT_HASH == V81_HASH
+    assert contract["minPythonHwpx"] == delta["floors"]["minPythonHwpx"] == "7.0.0"
+    assert delta["target"]["defaultToolCount"] == 128
+    assert delta["target"]["advancedToolCount"] == 136
+    assert delta["target"]["skillRequiredToolCount"] == 29
+    assert delta["delta"]["addedTools"] == delta["delta"]["removedTools"] == []
+    # Per-tool notes also name tools whose schema stayed the same but whose result meaning changed.
+    assert delta["changes"] and all({"tool", "kind", "change", "issue"} <= set(c) for c in delta["changes"])
+
+
+def _before_v81() -> dict:
+    """The live payload with the 8.1 result-meaning, scope and masking delta undone."""
+
+    return _without_delta(contract_payload(), V81_DELTA)
+
+
+def test_8_1_0_delta_changes_only_its_listed_tools() -> None:
+    assert _payload_hash(_before_v81()) == V8_HASH
+
+
+def _before_v8() -> dict:
+    """The live payload with the 8.1 and 8.0 agent-command v2 deltas undone."""
+
+    return _without_delta(_before_v81(), V8_DELTA)
 
 
 def test_8_0_0_delta_changes_only_its_listed_tools() -> None:

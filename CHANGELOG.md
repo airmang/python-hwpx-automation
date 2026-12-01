@@ -104,9 +104,13 @@
 
 ### Contract
 
-- table 노드 목록이 바뀌어 `get_document_node`·`query_document_nodes`·`apply_document_commands` 설명의 공유 catalog 해시와
-  도구 계약 해시가 바뀐다(추가만, 인자·출력 스키마는 그대로). 계약을 다시 얼리는 일(생성 문서, identity, delta, 플러그인 참조)은
-  다음 발행 트레인에서 한다.
+- 도구 계약을 `c895883d5f4350ae`에서 `ef2f5a9eab7871ca`로 다시 얼렸다(`docs/tool-contract-delta-8.1.0.json`). 도구 이름·수
+  (기본 128, 고급 136, skill-required 29)와 하한(core 7.0.0)은 그대로다. 입력 스키마가 바뀐 도구 21개(`mask` 추가),
+  출력 스키마가 바뀐 도구 6개, 설명이 바뀐 도구 29개이고, delta의 `changes`에 도구마다 무엇이 바뀌었는지(스키마는 같고 결과의
+  뜻만 바뀐 도구 포함) 적었다. table 노드 목록이 바뀌어 `get_document_node`·`query_document_nodes`·`apply_document_commands`
+  설명의 공유 catalog 해시도 바뀌었다(#264).
+- `identity.json`은 아직 공개되지 않은 8.1.0 후보(`unreleased-candidate`, core 7.0.3 위)다. 공개 좌표 7.0.3 / 8.0.2 / 8.0.2는
+  그대로다. 플러그인 참조 사본은 플러그인 발행 때 맞춘다.
 
 ## [8.0.2] - 2026-11-28
 

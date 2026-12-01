@@ -170,9 +170,9 @@ def test_release_contract_versions_counts_and_hash_are_exact() -> None:
     assert len(expected_tool_names(advanced=False)) == 128
     assert len(expected_tool_names(advanced=True)) == 136
     assert len(skill_required_tool_names()) == 29
-    # 8.0 (agent-command v2, blueprint v2): docs/tool-contract-delta-8.0.0.json.
-    assert RELEASED_CONTRACT_HASH == "c895883d5f4350ae"
-    assert contract_hash() == RELEASED_CONTRACT_HASH == "c895883d5f4350ae"
+    # 8.1 (one result meaning, read scope, masking, table page flow): docs/tool-contract-delta-8.1.0.json.
+    assert RELEASED_CONTRACT_HASH == "ef2f5a9eab7871ca"
+    assert contract_hash() == RELEASED_CONTRACT_HASH == "ef2f5a9eab7871ca"
     assert REMOVED_PRACTICE_TOOLS.isdisjoint(expected_tool_names(advanced=True))
 
 
@@ -459,7 +459,7 @@ def test_recovered_tool_schemas_preserve_public_argument_names() -> None:
         "run_render",
         "expected_pages",
     } == set(canonical["score_form_fill"].input_schema["properties"])
-    assert {"filename", "blank_path"} == inputs["inspect_fill_residue"]
+    assert {"filename", "blank_path", "mask"} == inputs["inspect_fill_residue"]
     assert {
         "filename",
         "review_md",
@@ -487,6 +487,7 @@ def test_recovered_tool_schemas_preserve_public_argument_names() -> None:
         "depth",
         "child_limit",
         "expected_revision",
+        "mask",
     } == inputs["get_document_node"]
     assert {
         "filename",
@@ -495,6 +496,7 @@ def test_recovered_tool_schemas_preserve_public_argument_names() -> None:
         "node_depth",
         "child_limit",
         "expected_revision",
+        "mask",
     } == inputs["query_document_nodes"]
     assert {
         "filename",

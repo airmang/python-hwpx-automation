@@ -2,7 +2,7 @@
 
 > Python 자동화와 선택 MCP 어댑터로 여는 한글(HWPX) 문서 워크플로
 >
-> 릴리스 상태: `released` — 8.0.2 공개 발행과 실제 marketplace 설치를 관찰했습니다.
+> 릴리스 상태: `unreleased-candidate` — 아직 공개되지 않은 8.1.0 source candidate의 계약은 `ef2f5a9eab7871ca`입니다.
 > 현재 공개 트레인은 `python-hwpx 7.0.3 → python-hwpx-automation 8.0.2 → hwpx-plugin 8.0.2`입니다.
 > 현재 공개 계약은 `c895883d5f4350ae`입니다. 이 작업에는 `python-hwpx >= 7.0.3`이 필요합니다.
 

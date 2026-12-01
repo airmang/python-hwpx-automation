@@ -1,0 +1,5060 @@
+{
+  "schemaVersion": "hwpx.tool-contract-delta/v1",
+  "release": "8.1.0",
+  "releaseStatus": "unreleased-source",
+  "baseline": {
+    "contractHash": "c895883d5f4350ae",
+    "defaultToolCount": 128,
+    "advancedToolCount": 136
+  },
+  "target": {
+    "release": "8.1.0",
+    "contractHash": "ef2f5a9eab7871ca",
+    "defaultToolCount": 128,
+    "advancedToolCount": 136,
+    "skillRequiredToolCount": 29
+  },
+  "delta": {
+    "addedTools": [],
+    "removedTools": [],
+    "promotedTools": [],
+    "profileMoves": [],
+    "changedInputSchemas": [
+      "doc_diff",
+      "find_cell_by_label",
+      "find_text",
+      "get_document_map",
+      "get_document_node",
+      "get_document_outline",
+      "get_location_text",
+      "get_paragraph_text",
+      "get_paragraphs_text",
+      "get_table_map",
+      "get_table_text",
+      "hwpx_to_html",
+      "inspect_fill_residue",
+      "inspect_official_document_style",
+      "list_form_fields",
+      "object_find_by_attr",
+      "object_find_by_tag",
+      "package_get_text",
+      "package_get_xml",
+      "query_document_nodes",
+      "scan_form_guidance"
+    ],
+    "changedOutputSchemas": [
+      "analyze_form_fill",
+      "apply_body_ops",
+      "apply_evalplan_fill",
+      "apply_form_fill",
+      "apply_table_ops",
+      "verify_form_fill"
+    ],
+    "changedDescriptions": [
+      "apply_document_commands",
+      "batch_replace",
+      "check_seal_compliance",
+      "doc_diff",
+      "find_cell_by_label",
+      "find_text",
+      "get_document_map",
+      "get_document_node",
+      "get_document_outline",
+      "get_document_text",
+      "get_location_text",
+      "get_paragraph_text",
+      "get_paragraphs_text",
+      "get_table_map",
+      "get_table_text",
+      "hwpx_to_html",
+      "inspect_fill_residue",
+      "inspect_official_document_style",
+      "object_find_by_attr",
+      "object_find_by_tag",
+      "package_get_text",
+      "package_get_xml",
+      "query_document_nodes",
+      "scan_form_guidance",
+      "scan_personal_info",
+      "search_and_replace",
+      "verify_form_fill",
+      "verify_question_splits",
+      "verify_toc"
+    ]
+  },
+  "changedTools": [
+    "analyze_form_fill",
+    "apply_body_ops",
+    "apply_document_commands",
+    "apply_evalplan_fill",
+    "apply_form_fill",
+    "apply_table_ops",
+    "batch_replace",
+    "check_seal_compliance",
+    "doc_diff",
+    "find_cell_by_label",
+    "find_text",
+    "get_document_map",
+    "get_document_node",
+    "get_document_outline",
+    "get_document_text",
+    "get_location_text",
+    "get_paragraph_text",
+    "get_paragraphs_text",
+    "get_table_map",
+    "get_table_text",
+    "hwpx_to_html",
+    "inspect_fill_residue",
+    "inspect_official_document_style",
+    "list_form_fields",
+    "object_find_by_attr",
+    "object_find_by_tag",
+    "package_get_text",
+    "package_get_xml",
+    "query_document_nodes",
+    "scan_form_guidance",
+    "scan_personal_info",
+    "search_and_replace",
+    "verify_form_fill",
+    "verify_question_splits",
+    "verify_toc"
+  ],
+  "floors": {
+    "minPythonHwpx": "7.0.0",
+    "minAutomationVersion": "7.2.0",
+    "minMcpVersion": "7.2.0",
+    "minSkillVersion": "2.0.0"
+  },
+  "note": "Tool results say one thing and only what was looked at (hwpx-automation 8.1, python-hwpx#834 promises 2-3). ok means the call finished the asked work; verify_/inspect_/check_ tools answer with status verified|failed|unverified and null verdict fields when nothing was measured; ok:false reports become MCP errors with refusalCode/failedStepId in details; dry_run gives the same verdict as the real call (#244, #246). Read, find and check tools report scanned/notScanned places and outOfScopeMatches; get_table_text returns the logical grid with merged[]; doc_diff compares off-body paragraphs (#245). Text-returning read tools take one mask argument and hwpx_to_html masks by default (docs/masking-contract.md, #248). The table node reads and sets page-boundary placement and tables Hancom would cut at a page end are flowed on save (#264). Tool names, counts, profiles and floors are unchanged. 'changes' lists per-tool notes, including tools whose result meaning changed without a schema change.",
+  "changes": [
+    {
+      "tool": "find_text",
+      "kind": "description",
+      "change": "본 자리(본문 문단·본문 표 칸)와 범위 밖 일치 수를 알린다는 문장 추가",
+      "issue": 245
+    },
+    {
+      "tool": "find_text",
+      "kind": "output",
+      "change": "scanned[], notScanned[{place,label,paragraphs,chars,matches}], outOfScopeMatches 추가",
+      "issue": 245
+    },
+    {
+      "tool": "search_and_replace",
+      "kind": "description",
+      "change": "find_text와 같은 자리만 바꾸고 범위 밖 남은 수를 알린다는 문장 추가",
+      "issue": 245
+    },
+    {
+      "tool": "search_and_replace",
+      "kind": "output",
+      "change": "scanned[], notScanned[...matches], outOfScopeMatches 추가(바꾸기 전에 센 범위 밖 수)",
+      "issue": 245
+    },
+    {
+      "tool": "batch_replace",
+      "kind": "description",
+      "change": "규칙마다 범위 밖 남은 수를 알린다는 문장 추가",
+      "issue": 245
+    },
+    {
+      "tool": "batch_replace",
+      "kind": "output",
+      "change": "results[].outOfScopeMatches, scanned[], notScanned[], outOfScopeMatches(합) 추가",
+      "issue": 245
+    },
+    {
+      "tool": "apply_edits",
+      "kind": "output",
+      "change": "replace_text 연산 결과에 outOfScopeMatches, batch_replace 연산 결과의 results[]에 outOfScopeMatches 추가",
+      "issue": 245
+    },
+    {
+      "tool": "get_document_text",
+      "kind": "description",
+      "change": "'문서 전체 텍스트' -> '본문 문단과 본문 표의 칸 글', scanned/notScanned 안내 추가",
+      "issue": 245
+    },
+    {
+      "tool": "get_document_text",
+      "kind": "output",
+      "change": "scanned[], notScanned[{place,label,paragraphs,chars}] 추가",
+      "issue": 245
+    },
+    {
+      "tool": "get_document_map",
+      "kind": "description",
+      "change": "scanned/notScanned 안내와 mask 문장 추가",
+      "issue": 245
+    },
+    {
+      "tool": "get_document_map",
+      "kind": "output",
+      "change": "scanned[], notScanned[] 추가; anchors.tables[].cols가 논리 격자 열 수",
+      "issue": 245
+    },
+    {
+      "tool": "get_document_outline",
+      "kind": "description",
+      "change": "본문 문단 기준·scanned/notScanned 안내 추가",
+      "issue": 245
+    },
+    {
+      "tool": "get_document_outline",
+      "kind": "output",
+      "change": "scanned[], notScanned[] 추가",
+      "issue": 245
+    },
+    {
+      "tool": "get_paragraphs_text",
+      "kind": "description",
+      "change": "본문 문단만 싣는다는 문장 추가",
+      "issue": 245
+    },
+    {
+      "tool": "get_paragraphs_text",
+      "kind": "output",
+      "change": "scanned[], notScanned[] 추가",
+      "issue": 245
+    },
+    {
+      "tool": "get_table_text",
+      "kind": "description",
+      "change": "논리 격자(rows x cols), 병합 칸은 시작 자리에만 글, merged[] 안내",
+      "issue": 245
+    },
+    {
+      "tool": "get_table_text",
+      "kind": "output",
+      "change": "data가 논리 격자(행마다 길이 cols; 병합으로 덮인 자리는 빈 글), cols가 논리 열 수, merged[{row,col,row_span,col_span}] 추가 (병합 표에서 값의 뜻이 바뀜)",
+      "issue": 245
+    },
+    {
+      "tool": "hwpx_to_markdown",
+      "kind": "output",
+      "change": "meta.left_out, meta.left_out_chars, meta.lossiness, meta.left_out_warnings, meta.document_section_count 추가; 병합 표가 논리 격자로 나옴",
+      "issue": 245
+    },
+    {
+      "tool": "hwpx_to_html",
+      "kind": "output",
+      "change": "meta.left_out, meta.left_out_chars, meta.lossiness, meta.left_out_warnings, meta.document_section_count 추가; 병합 표가 논리 격자로 나옴",
+      "issue": 245
+    },
+    {
+      "tool": "hwpx_extract_json",
+      "kind": "output",
+      "change": "meta.left_out, meta.left_out_chars, meta.lossiness, meta.left_out_warnings, meta.document_section_count 추가; tables[].data/cols가 논리 격자",
+      "issue": 245
+    },
+    {
+      "tool": "document_to_markdown",
+      "kind": "output",
+      "change": "meta.left_out·lossiness가 숨은 설명(hidden_comment)과 메모 필드의 메모를 센다(값의 뜻 정정)",
+      "issue": 245
+    },
+    {
+      "tool": "document_extract_json",
+      "kind": "output",
+      "change": "meta.left_out·lossiness가 숨은 설명(hidden_comment)과 메모 필드의 메모를 센다(값의 뜻 정정)",
+      "issue": 245
+    },
+    {
+      "tool": "doc_diff",
+      "kind": "description",
+      "change": "두 문서일 때 본문 밖 자리 비교(placeChanges)·summary.identical·scanned/notScanned 안내, mask 문장 추가",
+      "issue": 245
+    },
+    {
+      "tool": "doc_diff",
+      "kind": "output",
+      "change": "placeChanges{counts,changes[{tag,where,old_text,new_text}]}, summary.identical, scanned[], notScanned[] 추가",
+      "issue": 245
+    },
+    {
+      "tool": "inspect_fill_residue",
+      "kind": "description",
+      "change": "보는 자리 목록(scanned/notScanned) 안내와 mask 문장 추가",
+      "issue": 245
+    },
+    {
+      "tool": "inspect_fill_residue",
+      "kind": "output",
+      "change": "scanned[], notScanned[{place,reason}] 추가; 머리말·꼬리말·각주·미주·메모·바탕쪽·숨은 설명의 자리표시 잔존이 errors에 들어 ok가 false가 될 수 있음; stats.paragraphs가 그 문단도 셈",
+      "issue": 245
+    },
+    {
+      "tool": "get_document_outline",
+      "kind": "arg",
+      "change": "mask: bool = False 추가",
+      "issue": 248
+    },
+    {
+      "tool": "get_document_map",
+      "kind": "arg",
+      "change": "mask: bool = False 추가",
+      "issue": 248
+    },
+    {
+      "tool": "get_paragraph_text",
+      "kind": "arg",
+      "change": "mask: bool = False 추가",
+      "issue": 248
+    },
+    {
+      "tool": "get_paragraph_text",
+      "kind": "description",
+      "change": "mask 문장 추가",
+      "issue": 248
+    },
+    {
+      "tool": "get_paragraphs_text",
+      "kind": "arg",
+      "change": "mask: bool = False 추가",
+      "issue": 248
+    },
+    {
+      "tool": "get_location_text",
+      "kind": "arg",
+      "change": "mask: bool = False 추가",
+      "issue": 248
+    },
+    {
+      "tool": "get_location_text",
+      "kind": "description",
+      "change": "mask 문장 추가",
+      "issue": 248
+    },
+    {
+      "tool": "get_table_text",
+      "kind": "arg",
+      "change": "mask: bool = False 추가",
+      "issue": 248
+    },
+    {
+      "tool": "get_table_map",
+      "kind": "arg",
+      "change": "mask: bool = False 추가",
+      "issue": 248
+    },
+    {
+      "tool": "get_table_map",
+      "kind": "description",
+      "change": "mask 문장 추가",
+      "issue": 248
+    },
+    {
+      "tool": "find_text",
+      "kind": "arg",
+      "change": "mask: bool = False 추가 (가려도 location·anchor 유지)",
+      "issue": 248
+    },
+    {
+      "tool": "find_cell_by_label",
+      "kind": "arg",
+      "change": "mask: bool = False 추가",
+      "issue": 248
+    },
+    {
+      "tool": "find_cell_by_label",
+      "kind": "description",
+      "change": "mask 문장 추가",
+      "issue": 248
+    },
+    {
+      "tool": "get_document_node",
+      "kind": "arg",
+      "change": "mask: bool = False 추가",
+      "issue": 248
+    },
+    {
+      "tool": "get_document_node",
+      "kind": "description",
+      "change": "mask 문장 추가",
+      "issue": 248
+    },
+    {
+      "tool": "query_document_nodes",
+      "kind": "arg",
+      "change": "mask: bool = False 추가",
+      "issue": 248
+    },
+    {
+      "tool": "query_document_nodes",
+      "kind": "description",
+      "change": "mask 문장 추가",
+      "issue": 248
+    },
+    {
+      "tool": "doc_diff",
+      "kind": "arg",
+      "change": "mask: bool = False 추가",
+      "issue": 248
+    },
+    {
+      "tool": "scan_form_guidance",
+      "kind": "arg",
+      "change": "mask: bool = False 추가",
+      "issue": 248
+    },
+    {
+      "tool": "scan_form_guidance",
+      "kind": "description",
+      "change": "mask 문장 추가",
+      "issue": 248
+    },
+    {
+      "tool": "list_form_fields",
+      "kind": "arg",
+      "change": "mask: bool = False 추가",
+      "issue": 248
+    },
+    {
+      "tool": "inspect_fill_residue",
+      "kind": "arg",
+      "change": "mask: bool = False 추가",
+      "issue": 248
+    },
+    {
+      "tool": "inspect_official_document_style",
+      "kind": "arg",
+      "change": "mask: bool = False 추가",
+      "issue": 248
+    },
+    {
+      "tool": "inspect_official_document_style",
+      "kind": "description",
+      "change": "mask 문장 추가",
+      "issue": 248
+    },
+    {
+      "tool": "package_get_text",
+      "kind": "arg",
+      "change": "mask: bool = False 추가",
+      "issue": 248
+    },
+    {
+      "tool": "package_get_text",
+      "kind": "description",
+      "change": "mask 문장 추가",
+      "issue": 248
+    },
+    {
+      "tool": "package_get_xml",
+      "kind": "arg",
+      "change": "mask: bool = False 추가",
+      "issue": 248
+    },
+    {
+      "tool": "package_get_xml",
+      "kind": "description",
+      "change": "mask 문장 추가(숫자 속성 값도 가려질 수 있음)",
+      "issue": 248
+    },
+    {
+      "tool": "object_find_by_tag",
+      "kind": "arg",
+      "change": "mask: bool = False 추가",
+      "issue": 248
+    },
+    {
+      "tool": "object_find_by_tag",
+      "kind": "description",
+      "change": "mask 문장 추가",
+      "issue": 248
+    },
+    {
+      "tool": "object_find_by_attr",
+      "kind": "arg",
+      "change": "mask: bool = False 추가",
+      "issue": 248
+    },
+    {
+      "tool": "object_find_by_attr",
+      "kind": "description",
+      "change": "mask 문장 추가",
+      "issue": 248
+    },
+    {
+      "tool": "hwpx_to_html",
+      "kind": "arg",
+      "change": "mask: bool = True 추가 (기본으로 가림: hwpx_to_markdown과 같음)",
+      "issue": 248
+    },
+    {
+      "tool": "hwpx_to_html",
+      "kind": "description",
+      "change": "기본 PII 마스킹 ON, left_out 안내 추가",
+      "issue": 248
+    },
+    {
+      "tool": "hwpx_to_html",
+      "kind": "output",
+      "change": "html·chunks의 기계세트 개인정보가 기본으로 가려짐 (기본 출력의 뜻이 바뀜)",
+      "issue": 248
+    },
+    {
+      "tool": "scan_personal_info",
+      "kind": "description",
+      "change": "'마스킹은 fill/merge/extract 도구의 mask 기본 ON' -> 읽기 도구의 mask 인자·폼필/메일머지에는 없음으로 정정",
+      "issue": 248
+    },
+    {
+      "tool": "scan_personal_info",
+      "kind": "output",
+      "change": "note 문장이 넓어진 탐지 형식을 적음; 탐지 형식이 넓어져 total·byType 값이 늘 수 있음",
+      "issue": 248
+    },
+    {
+      "tool": "*mask/scan 전체",
+      "kind": "output",
+      "change": "detect_pii가 점·공백 구분 휴대폰, (010)·+82, 전각 숫자·줄표·＠, 공백 낀 주민번호, 외국인등록번호(5~8), 점 구분 카드도 잡음 -> 가림·scan_personal_info 결과 값이 바뀔 수 있음",
+      "issue": 248
+    },
+    {
+      "tool": "read_outline (minimal profile)",
+      "kind": "arg",
+      "change": "mask: bool = False 추가 (minimal 프로필 계약, MINIMAL_TOOL_NAMES 이름은 그대로)",
+      "issue": 248
+    },
+    {
+      "tool": "read_outline (minimal profile)",
+      "kind": "description",
+      "change": "'text as written; mask=true masks ID, phone, e-mail and card numbers' 추가",
+      "issue": 248
+    },
+    {
+      "tool": "read_outline (minimal profile)",
+      "kind": "output",
+      "change": "masked: bool 추가",
+      "issue": 248
+    },
+    {
+      "tool": "*",
+      "kind": "output",
+      "change": "MCP 호출 관문이 호출 동안 python-hwpx·automation이 낸 UserWarning·RuntimeWarning을 결과 warnings(문자열 목록, \"<종류>: <메시지>\", 절대 경로는 <path>)에 더한다. 결과의 warnings가 문자열 목록이 아니면 coreWarnings. 오류로 끝난 호출은 ErrorData.data.warnings. 형식이 닫힌 출력 모델의 warnings가 null이면 결과에서 뺀다.",
+      "issue": "python-hwpx-automation#244"
+    },
+    {
+      "tool": "*",
+      "kind": "output",
+      "change": "도구가 낸 ok:false 보고를 MCP 오류로 바꿀 때 error.details에 refusalCode·reason·failedStepId·stepError(op·code·type·message·suggestion)·errors(앞 5개)·planValidation·nextAction·nextTool·handoffStatus를 싣는다(절대 경로는 <path>). 문서 에이전트 오류의 target·recoverability는 그대로.",
+      "issue": "python-hwpx-automation#246"
+    },
+    {
+      "tool": "apply_table_ops",
+      "kind": "output",
+      "change": "출력 모델(_SpecializedFormOutput)과 verificationReceipt(FormVerificationReceipt)에 선택 필드 warnings: list[str] | null 추가.",
+      "issue": "python-hwpx-automation#244"
+    },
+    {
+      "tool": "apply_body_ops",
+      "kind": "output",
+      "change": "출력 모델(_SpecializedFormOutput)과 verificationReceipt(FormVerificationReceipt)에 선택 필드 warnings: list[str] | null 추가.",
+      "issue": "python-hwpx-automation#244"
+    },
+    {
+      "tool": "apply_evalplan_fill",
+      "kind": "output",
+      "change": "출력 모델(_SpecializedFormOutput)과 verificationReceipt(FormVerificationReceipt)에 선택 필드 warnings: list[str] | null 추가.",
+      "issue": "python-hwpx-automation#244"
+    },
+    {
+      "tool": "analyze_form_fill",
+      "kind": "output",
+      "change": "CanonicalMixedFormAnalysisOutput에 선택 필드 warnings 추가.",
+      "issue": "python-hwpx-automation#244"
+    },
+    {
+      "tool": "apply_form_fill",
+      "kind": "output",
+      "change": "CanonicalMixedFormApplyOutput과 FormVerificationReceipt에 선택 필드 warnings 추가.",
+      "issue": "python-hwpx-automation#244"
+    },
+    {
+      "tool": "verify_form_fill",
+      "kind": "output",
+      "change": "LegacyFormFillVerifyOutput에 필수 status(verified|failed|unverified) 추가, FormVerificationReceipt에 선택 warnings 추가. 옛 경로(filename/before_path): ok는 늘 true(호출이 판정을 냄), 렌더가 없으면 status=unverified이고 overflowDetected·overlapDetected·pageCountChanged는 null(전에는 ok:true·false), 렌더가 넘침을 찾으면 status=failed 결과(전에는 ok:false → MCP 오류).",
+      "issue": "python-hwpx-automation#244"
+    },
+    {
+      "tool": "verify_form_fill",
+      "kind": "description",
+      "change": "설명 끝에 '판정은 status(verified|failed|unverified)로 답하고, 렌더하지 못해 잴 수 없던 값은 null입니다.' 추가.",
+      "issue": "python-hwpx-automation#244"
+    },
+    {
+      "tool": "verify_toc",
+      "kind": "output",
+      "change": "status 추가(verdict verified→verified, stale·stale_detected_structurally→failed, unverified→unverified). ok는 늘 true(전에는 unverified도 ok:true, stale은 ok:false → MCP 오류). 렌더하지 않으면 toc_correctness_ratio·crossref_correctness_ratio는 null.",
+      "issue": "python-hwpx-automation#244"
+    },
+    {
+      "tool": "verify_toc",
+      "kind": "description",
+      "change": "설명 끝에 status 문장 추가.",
+      "issue": "python-hwpx-automation#244"
+    },
+    {
+      "tool": "verify_toc",
+      "kind": "output",
+      "change": "HWPX가 아닌 파일 거부에 errorCode HWPX_PACKAGE_REQUIRED(전에는 TOOL_EXECUTION_FAILED). add_toc·add_cross_reference도 같은 가드.",
+      "issue": "python-hwpx-automation#246"
+    },
+    {
+      "tool": "verify_question_splits",
+      "kind": "output",
+      "change": "status 추가. 렌더 없음·렌더가 PDF를 못 냄·텍스트 층에 문항 없음은 ok:true·status unverified·splits null(전에는 PDF 실패가 ok:false → MCP 오류). 잘린 문항 0이면 verified, 있으면 failed. 잘못된 marker_regex는 INVALID_ARGUMENT 오류(전에는 TOOL_EXECUTION_FAILED).",
+      "issue": "python-hwpx-automation#244"
+    },
+    {
+      "tool": "verify_question_splits",
+      "kind": "description",
+      "change": "설명 끝에 status 문장 추가.",
+      "issue": "python-hwpx-automation#244"
+    },
+    {
+      "tool": "check_seal_compliance",
+      "kind": "output",
+      "change": "status 추가, ok는 늘 true. 오라클 없음: status unverified, anchorFound·centered·offsetPt·occludedGlyphs null(전에는 ok:false → MCP 오류). 렌더에 직인 없음·어긋남: status failed 결과(전에는 ok:false → MCP 오류). 규칙대로: verified.",
+      "issue": "python-hwpx-automation#244"
+    },
+    {
+      "tool": "check_seal_compliance",
+      "kind": "description",
+      "change": "설명 끝에 status 문장 추가.",
+      "issue": "python-hwpx-automation#244"
+    },
+    {
+      "tool": "place_seal",
+      "kind": "output",
+      "change": "sealVerdict(재검증)가 check_seal_compliance와 같은 status·ok 규칙을 따른다.",
+      "issue": "python-hwpx-automation#244"
+    },
+    {
+      "tool": "inspect_fill_residue",
+      "kind": "output",
+      "change": "ok는 늘 true, 잔존이 있으면 status failed 결과(전에는 ok:false → MCP 오류), 없으면 verified.",
+      "issue": "python-hwpx-automation#244"
+    },
+    {
+      "tool": "inspect_fill_residue",
+      "kind": "description",
+      "change": "설명 끝에 '잔존이 있으면 status=failed입니다.' 추가.",
+      "issue": "python-hwpx-automation#244"
+    },
+    {
+      "tool": "inspect_document_quality",
+      "kind": "output",
+      "change": "ok:true와 status 추가: pass false→failed, pass true이나 visual_review_required이고 렌더 안 함→unverified, 그 밖→verified.",
+      "issue": "python-hwpx-automation#244"
+    },
+    {
+      "tool": "inspect_document_authoring_quality",
+      "kind": "output",
+      "change": "ok:true와 status 추가(inspect_document_quality와 같은 규칙).",
+      "issue": "python-hwpx-automation#244"
+    },
+    {
+      "tool": "inspect_operating_plan_quality",
+      "kind": "output",
+      "change": "ok:true와 status 추가(같은 규칙). 보고의 원래 status 낱말(ready·needs_revision)은 qualityStatus로 옮김.",
+      "issue": "python-hwpx-automation#244"
+    },
+    {
+      "tool": "inspect_official_document_style",
+      "kind": "output",
+      "change": "ok:true와 status 추가(같은 규칙).",
+      "issue": "python-hwpx-automation#244"
+    },
+    {
+      "tool": "inspect_reference_consistency",
+      "kind": "output",
+      "change": "ok:true와 status 추가(같은 규칙).",
+      "issue": "python-hwpx-automation#244"
+    },
+    {
+      "tool": "inspect_mail_merge_placeholders",
+      "kind": "output",
+      "change": "ok:true와 status verified 추가(통과·실패가 아닌 목록).",
+      "issue": "python-hwpx-automation#244"
+    },
+    {
+      "tool": "<일반 편집 도구 36개: 길 A·A' 저장>",
+      "kind": "output",
+      "change": "verificationReport.ok는 열기 안전+필수 부분만(자리표시 꼴 글·의심 글 모양은 warnings만, 전에는 ok:false), verificationReport.status(verified|failed) 추가, summary에 경고가 있으면 'verification passed with warnings: …'. verificationReport.mutationReport(python-hwpx 저장 영수증: actualMode·changedParts·preservation·verification·unverified·notices, path·quality 뺌) 추가. dry_run 결과의 verificationReport에도 mutationReport.",
+      "issue": "python-hwpx-automation#244"
+    },
+    {
+      "tool": "create_document_from_plan",
+      "kind": "output",
+      "change": "비 .hwpx 출력·계획 검증 실패 거부가 ok:false·errorCode INVALID_ARGUMENT → MCP 오류(details.reason·planValidation·nextAction·nextTool·handoffStatus). 직접 호출 결과에는 created:false가 그대로 있다. 성공 결과 verification.mutationReport 추가.",
+      "issue": "python-hwpx-automation#244"
+    },
+    {
+      "tool": "create_government_report_document",
+      "kind": "output",
+      "change": "create_document_from_plan과 같은 거부 규칙(같은 구현).",
+      "issue": "python-hwpx-automation#244"
+    },
+    {
+      "tool": "create_comparison_table_document",
+      "kind": "output",
+      "change": "계획 검증 실패 거부가 ok:false·errorCode INVALID_ARGUMENT → MCP 오류(details.planValidation). 성공 결과 verification.mutationReport 추가.",
+      "issue": "python-hwpx-automation#244"
+    },
+    {
+      "tool": "create_proposal_document",
+      "kind": "output",
+      "change": "verification.mutationReport 추가(생성 저장 길).",
+      "issue": "python-hwpx-automation#244"
+    },
+    {
+      "tool": "<dry_run 있는 쓰기 도구 41개>",
+      "kind": "output",
+      "change": "dry_run이 실제 실행과 같은 판정: 쓰기 능력 확인, 읽기 전용 대상 PERMISSION_DENIED, 관문 거부는 dry_run에서도 같은 오류(VISUAL_COMPLETE_FAILED 등; 전에는 wouldSave:false 결과), 아직 없는 폴더 안의 새 출력은 성공(document_revision null; 전에는 DOCUMENT_NOT_FOUND). 미리보기 임시 파일은 대상 폴더가 아니라 개인 임시 폴더에 둔다.",
+      "issue": "python-hwpx-automation#246"
+    },
+    {
+      "tool": "<쓰기 도구 전체: 일반 저장·바이트 보존 길>",
+      "kind": "output",
+      "change": "읽기 전용 표시가 된 대상 파일은 쓰기 전에 PERMISSION_DENIED로 거부(복구 사본·.bak 없음). Windows에서는 전에도 게시 도중 실패했고, 이제 모든 플랫폼에서 미리 거부.",
+      "issue": "python-hwpx-automation#246"
+    },
+    {
+      "tool": "<expected_revision 가드가 있는 도구>",
+      "kind": "output",
+      "change": "판이 다르면 errorCode stale_revision(전에는 TOOL_EXECUTION_FAILED). details.reason·nextTool 실림.",
+      "issue": "python-hwpx-automation#246"
+    },
+    {
+      "tool": "apply_document_commands",
+      "kind": "output",
+      "change": "dry_run도 이미 있는 출력(overwrite=false)을 invariant_violation으로 거부(전에는 ok:true). 없는 입력 문서는 not_found(전에는 verification_failed). hwpx CLI --dry-run도 같다.",
+      "issue": "python-hwpx-automation#246"
+    },
+    {
+      "tool": "replay_document_blueprint",
+      "kind": "output",
+      "change": "request.dryRun도 이미 있는 출력(overwrite=false)을 identity_collision으로 거부.",
+      "issue": "python-hwpx-automation#246"
+    },
+    {
+      "tool": "analyze_form_fill",
+      "kind": "output",
+      "change": "옛 경로 분석이 apply_form_fill과 같이 이미 있는 .hwp 대상(HWP_OVERWRITE_EXISTING)과 원본 제자리 대상을 거부.",
+      "issue": "python-hwpx-automation#246"
+    }
+  ],
+  "previous": {
+    "tools": {
+      "get_document_node": {
+        "description": "Get one bounded HWPX semantic node by canonical path. Shared catalog sha256:3dd487702f775ce6fb0ab72b39f33ea47f9ab5bd39d164c268a7b8b9c265d372.\n\nHWPX agent document interface v2\n\ndocument\n  readable: title, author, sectionCount, paragraphCount, tableCount\n  editable: -\n  operations: add\nsection\n  readable: index, partId, paragraphCount, pageWidthMm, pageHeightMm\n  editable: -\n  operations: add\nparagraph\n  readable: text, style, alignment, breakBefore, keepWithNext, lineSpacingPercent\n  editable: text, style, alignment, breakBefore, keepWithNext, lineSpacingPercent\n  operations: set, add, remove, move, copy\nrun\n  readable: text, bold, italic, underline, fontName, fontSizePt, color\n  editable: text, bold, italic, underline, fontName, fontSizePt, color\n  operations: set\ntext\n  readable: text, start, end, runs\n  editable: text, bold, italic, underline, fontName, fontSizePt, color\n  operations: set, add, remove, move, copy\ntable\n  readable: rowCount, columnCount, caption, widthMm, alignment\n  editable: caption, alignment\n  operations: set, add, remove, move, copy\nrow\n  readable: index, cellCount, heightMm\n  editable: heightMm\n  operations: set, add, remove, move, copy\ncell\n  readable: text, row, column, rowSpan, columnSpan, verticalAlignment, backgroundColor\n  editable: text, verticalAlignment, backgroundColor\n  operations: set\nform-field\n  readable: name, value, fieldType, readOnly\n  editable: value, readOnly\n  operations: set\npicture\n  readable: name, altText, widthMm, heightMm, mediaType\n  editable: altText\n  operations: set, remove, move, copy\nmemo\n  readable: text, author\n  editable: text\n  operations: set, remove, copy\nfootnote\n  readable: text\n  editable: text\n  operations: set, add, remove, move, copy\nendnote\n  readable: text\n  editable: text\n  operations: set, add, remove, move, copy\nshape\n  readable: shapeType, name, altText, xMm, yMm, widthMm, heightMm\n  editable: altText\n  operations: set, remove, move, copy\nunsupported\n  readable: localName, reason\n  editable: -\n  operations: -",
+        "signature": "(filename: 'str', path: 'str' = '/', depth: 'AgentViewDepth' = 1, child_limit: 'AgentChildLimit' = 50, expected_revision: 'AgentRevision' = None) -> 'dict'",
+        "inputSchema": {
+          "additionalProperties": false,
+          "properties": {
+            "child_limit": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Child Limit",
+              "type": "integer"
+            },
+            "depth": {
+              "default": 1,
+              "maximum": 8,
+              "minimum": 0,
+              "title": "Depth",
+              "type": "integer"
+            },
+            "expected_revision": {
+              "anyOf": [
+                {
+                  "pattern": "^sha256:[a-f0-9]{64}$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Expected Revision"
+            },
+            "filename": {
+              "title": "Filename",
+              "type": "string"
+            },
+            "path": {
+              "default": "/",
+              "title": "Path",
+              "type": "string"
+            }
+          },
+          "required": [
+            "filename"
+          ],
+          "title": "get_document_nodeArguments",
+          "type": "object"
+        }
+      },
+      "query_document_nodes": {
+        "description": "Query bounded semantic nodes with selector v1 and return canonical paths. Examples: paragraph[style=\"개요 1\"]:contains(\"평가\"), section > paragraph[type=\"normal\"], table[id=\"123\"] > row > cell. Shared catalog sha256:3dd487702f775ce6fb0ab72b39f33ea47f9ab5bd39d164c268a7b8b9c265d372.",
+        "signature": "(filename: 'str', selector: 'AgentSelector', limit: 'AgentQueryLimit' = 20, node_depth: 'AgentViewDepth' = 0, child_limit: 'AgentChildLimit' = 20, expected_revision: 'AgentRevision' = None) -> 'dict'",
+        "inputSchema": {
+          "additionalProperties": false,
+          "properties": {
+            "child_limit": {
+              "default": 20,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Child Limit",
+              "type": "integer"
+            },
+            "expected_revision": {
+              "anyOf": [
+                {
+                  "pattern": "^sha256:[a-f0-9]{64}$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Expected Revision"
+            },
+            "filename": {
+              "title": "Filename",
+              "type": "string"
+            },
+            "limit": {
+              "default": 20,
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            },
+            "node_depth": {
+              "default": 0,
+              "maximum": 8,
+              "minimum": 0,
+              "title": "Node Depth",
+              "type": "integer"
+            },
+            "selector": {
+              "maxLength": 512,
+              "minLength": 1,
+              "title": "Selector",
+              "type": "string"
+            }
+          },
+          "required": [
+            "filename",
+            "selector"
+          ],
+          "title": "query_document_nodesArguments",
+          "type": "object"
+        }
+      },
+      "apply_document_commands": {
+        "description": "Apply one heterogeneous atomic HWPX command batch using only the shared set/add/remove/move/copy union; all commands commit once or roll back. Shared catalog sha256:3dd487702f775ce6fb0ab72b39f33ea47f9ab5bd39d164c268a7b8b9c265d372."
+      },
+      "get_document_text": {
+        "description": "문서 전체 텍스트를 조회합니다. (기본: 기계검증 PII 마스킹 ON — `mask=False`로 원본)"
+      },
+      "get_document_outline": {
+        "description": "문단 기준 제목/개요 구조를 조회합니다.",
+        "signature": "(filename: 'str') -> 'dict'",
+        "inputSchema": {
+          "additionalProperties": false,
+          "properties": {
+            "filename": {
+              "title": "Filename",
+              "type": "string"
+            }
+          },
+          "required": [
+            "filename"
+          ],
+          "title": "get_document_outlineArguments",
+          "type": "object"
+        }
+      },
+      "get_document_map": {
+        "description": "문서 개요, 표, 양식 필드, 앵커를 한 번에 조회합니다.\n\ndetail=\"summary\" (FR-006): 표는 셀 덤프 없이 표당 {tableIndex, rows, cols,\nmerges, heading, firstRow} 요약만 반환 — 37표 양식도 토큰한도 내 1콜. 헤딩은\napply_table_ops/fill_cells의 tableAnchor로 그대로 쓸 수 있는 텍스트.\ndetail=\"full\"(기본)은 종전대로 셀 단위 표 지도를 반환한다.",
+        "signature": "(filename: 'str', max_preview_chars: 'int' = 80, detail: 'str' = 'full') -> 'dict'",
+        "inputSchema": {
+          "additionalProperties": false,
+          "properties": {
+            "detail": {
+              "default": "full",
+              "title": "Detail",
+              "type": "string"
+            },
+            "filename": {
+              "title": "Filename",
+              "type": "string"
+            },
+            "max_preview_chars": {
+              "default": 80,
+              "title": "Max Preview Chars",
+              "type": "integer"
+            }
+          },
+          "required": [
+            "filename"
+          ],
+          "title": "get_document_mapArguments",
+          "type": "object"
+        }
+      },
+      "get_paragraph_text": {
+        "description": "본문 문단 또는 표 셀 문단 텍스트를 조회합니다.",
+        "signature": "(filename: 'str', paragraph_index: 'int | None' = None, location: 'dict[str, Any] | None' = None) -> 'dict'",
+        "inputSchema": {
+          "additionalProperties": false,
+          "properties": {
+            "filename": {
+              "title": "Filename",
+              "type": "string"
+            },
+            "location": {
+              "anyOf": [
+                {
+                  "additionalProperties": true,
+                  "properties": {},
+                  "type": "object"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Location"
+            },
+            "paragraph_index": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Paragraph Index"
+            }
+          },
+          "required": [
+            "filename"
+          ],
+          "title": "get_paragraph_textArguments",
+          "type": "object"
+        }
+      },
+      "get_paragraphs_text": {
+        "description": "문단 범위 텍스트를 조회합니다.",
+        "signature": "(filename: 'str', start_index: 'int' = 0, end_index: 'int' = None, max_chars: 'int | None' = None) -> 'dict'",
+        "inputSchema": {
+          "additionalProperties": false,
+          "properties": {
+            "end_index": {
+              "default": null,
+              "title": "End Index",
+              "type": "integer"
+            },
+            "filename": {
+              "title": "Filename",
+              "type": "string"
+            },
+            "max_chars": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Max Chars"
+            },
+            "start_index": {
+              "default": 0,
+              "title": "Start Index",
+              "type": "integer"
+            }
+          },
+          "required": [
+            "filename"
+          ],
+          "title": "get_paragraphs_textArguments",
+          "type": "object"
+        }
+      },
+      "get_location_text": {
+        "description": "get_table_map/find_text가 반환한 location으로 텍스트를 조회합니다.",
+        "signature": "(filename: 'str', location: 'dict[str, Any]') -> 'dict'",
+        "inputSchema": {
+          "additionalProperties": false,
+          "properties": {
+            "filename": {
+              "title": "Filename",
+              "type": "string"
+            },
+            "location": {
+              "additionalProperties": true,
+              "properties": {},
+              "title": "Location",
+              "type": "object"
+            }
+          },
+          "required": [
+            "filename",
+            "location"
+          ],
+          "title": "get_location_textArguments",
+          "type": "object"
+        }
+      },
+      "get_table_text": {
+        "description": "표 셀 텍스트를 2D 배열로 조회합니다.",
+        "signature": "(filename: 'str', table_index: 'int' = 0) -> 'dict'",
+        "inputSchema": {
+          "additionalProperties": false,
+          "properties": {
+            "filename": {
+              "title": "Filename",
+              "type": "string"
+            },
+            "table_index": {
+              "default": 0,
+              "title": "Table Index",
+              "type": "integer"
+            }
+          },
+          "required": [
+            "filename"
+          ],
+          "title": "get_table_textArguments",
+          "type": "object"
+        }
+      },
+      "get_table_map": {
+        "description": "문서 내 표 위치, 크기, 칸 요약을 조회합니다.\n\n기본(detail=\"compact\")은 실제 칸만 한 번씩 싣습니다. 병합 칸은 시작 자리\n(row, col)에 row_span/col_span 숫자로 적고, 칸 글은 text_preview_chars자까지만\n싣습니다(잘리면 text_length에 전체 길이). 칸·칸 문단의 location은 응답의\ncell_location·cell_paragraph_location 틀에 table_index, row, col을 넣어\n만듭니다. 응답 전체가\nmax_chars자를 넘으면 남은 칸을 빼고 cells_omitted·truncated로 알리니,\ntable_index로 표 하나만 다시 조회하세요.\n\ndetail=\"full\"은 이전 형태입니다: 논리 격자의 모든 자리마다 칸 글·문단·위치를\n싣습니다(병합 칸은 덮는 자리 수만큼 되풀이되어 응답이 매우 커질 수 있음).",
+        "signature": "(filename: 'str', detail: 'str' = 'compact', table_index: 'int' = None, text_preview_chars: 'int' = 80, max_chars: 'int' = 60000) -> 'dict'",
+        "inputSchema": {
+          "additionalProperties": false,
+          "properties": {
+            "detail": {
+              "default": "compact",
+              "title": "Detail",
+              "type": "string"
+            },
+            "filename": {
+              "title": "Filename",
+              "type": "string"
+            },
+            "max_chars": {
+              "default": 60000,
+              "title": "Max Chars",
+              "type": "integer"
+            },
+            "table_index": {
+              "default": null,
+              "title": "Table Index",
+              "type": "integer"
+            },
+            "text_preview_chars": {
+              "default": 80,
+              "title": "Text Preview Chars",
+              "type": "integer"
+            }
+          },
+          "required": [
+            "filename"
+          ],
+          "title": "get_table_mapArguments",
+          "type": "object"
+        }
+      },
+      "find_text": {
+        "description": "문서에서 텍스트를 검색합니다. 원본은 수정하지 않습니다.",
+        "signature": "(filename: 'str', text_to_find: 'str', match_case: 'bool' = True, max_results: 'int' = 50) -> 'dict'",
+        "inputSchema": {
+          "additionalProperties": false,
+          "properties": {
+            "filename": {
+              "title": "Filename",
+              "type": "string"
+            },
+            "match_case": {
+              "default": true,
+              "title": "Match Case",
+              "type": "boolean"
+            },
+            "max_results": {
+              "default": 50,
+              "title": "Max Results",
+              "type": "integer"
+            },
+            "text_to_find": {
+              "title": "Text To Find",
+              "type": "string"
+            }
+          },
+          "required": [
+            "filename",
+            "text_to_find"
+          ],
+          "title": "find_textArguments",
+          "type": "object"
+        }
+      },
+      "hwpx_to_html": {
+        "description": "HWPX payload 또는 URL을 HTML로 변환합니다.",
+        "signature": "(hwpx_base64: 'str | None' = None, url: 'str | None' = None, output: 'str' = 'full', chunk_strategy: 'str' = 'section', max_chars_per_chunk: 'int | None' = None) -> 'dict'",
+        "inputSchema": {
+          "additionalProperties": false,
+          "properties": {
+            "chunk_strategy": {
+              "default": "section",
+              "title": "Chunk Strategy",
+              "type": "string"
+            },
+            "hwpx_base64": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Hwpx Base64"
+            },
+            "max_chars_per_chunk": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Max Chars Per Chunk"
+            },
+            "output": {
+              "default": "full",
+              "title": "Output",
+              "type": "string"
+            },
+            "url": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Url"
+            }
+          },
+          "required": [],
+          "title": "hwpx_to_htmlArguments",
+          "type": "object"
+        }
+      },
+      "scan_form_guidance": {
+        "description": "처음 보는 양식의 색 범례·삭제/수정 후보·빈 셀·질문을 비변형 정찰합니다.",
+        "signature": "(filename: 'str', max_items: 'int' = 60) -> 'dict'",
+        "inputSchema": {
+          "additionalProperties": false,
+          "properties": {
+            "filename": {
+              "title": "Filename",
+              "type": "string"
+            },
+            "max_items": {
+              "default": 60,
+              "title": "Max Items",
+              "type": "integer"
+            }
+          },
+          "required": [
+            "filename"
+          ],
+          "title": "scan_form_guidanceArguments",
+          "type": "object"
+        }
+      },
+      "apply_table_ops": {
+        "outputSchema": {
+          "$defs": {
+            "FormVerificationReceipt": {
+              "additionalProperties": false,
+              "description": "Closed top-level public receipt envelope for form mutations/verifiers.",
+              "properties": {
+                "bytePreservation": {
+                  "additionalProperties": true,
+                  "title": "Bytepreservation",
+                  "type": "object",
+                  "properties": {}
+                },
+                "committed": {
+                  "title": "Committed",
+                  "type": "boolean"
+                },
+                "domain": {
+                  "additionalProperties": true,
+                  "title": "Domain",
+                  "type": "object",
+                  "properties": {}
+                },
+                "dryRun": {
+                  "title": "Dryrun",
+                  "type": "boolean"
+                },
+                "error": {
+                  "anyOf": [
+                    {
+                      "additionalProperties": true,
+                      "type": "object",
+                      "properties": {}
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "title": "Error"
+                },
+                "expectedTargets": {
+                  "items": {
+                    "additionalProperties": true,
+                    "type": "object",
+                    "properties": {}
+                  },
+                  "title": "Expectedtargets",
+                  "type": "array"
+                },
+                "idempotency": {
+                  "additionalProperties": true,
+                  "title": "Idempotency",
+                  "type": "object",
+                  "properties": {}
+                },
+                "memberDiff": {
+                  "additionalProperties": true,
+                  "title": "Memberdiff",
+                  "type": "object",
+                  "properties": {}
+                },
+                "ok": {
+                  "title": "Ok",
+                  "type": "boolean"
+                },
+                "openSafety": {
+                  "additionalProperties": true,
+                  "title": "Opensafety",
+                  "type": "object",
+                  "properties": {}
+                },
+                "operation": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "default": null,
+                  "title": "Operation"
+                },
+                "output": {
+                  "$ref": "#/$defs/_ReceiptOutput"
+                },
+                "package": {
+                  "additionalProperties": true,
+                  "title": "Package",
+                  "type": "object",
+                  "properties": {}
+                },
+                "phase": {
+                  "enum": [
+                    "apply",
+                    "verify",
+                    "domain-apply"
+                  ],
+                  "title": "Phase",
+                  "type": "string"
+                },
+                "plan": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/$defs/_ReceiptPlanSummary"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "realHancom": {
+                  "additionalProperties": true,
+                  "title": "Realhancom",
+                  "type": "object",
+                  "properties": {}
+                },
+                "reopen": {
+                  "additionalProperties": true,
+                  "title": "Reopen",
+                  "type": "object",
+                  "properties": {}
+                },
+                "resolutions": {
+                  "items": {
+                    "additionalProperties": true,
+                    "type": "object",
+                    "properties": {}
+                  },
+                  "title": "Resolutions",
+                  "type": "array"
+                },
+                "rollbackPreservation": {
+                  "anyOf": [
+                    {
+                      "additionalProperties": true,
+                      "type": "object",
+                      "properties": {}
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "default": null,
+                  "title": "Rollbackpreservation"
+                },
+                "rolledBack": {
+                  "title": "Rolledback",
+                  "type": "boolean"
+                },
+                "savePipeline": {
+                  "additionalProperties": true,
+                  "title": "Savepipeline",
+                  "type": "object",
+                  "properties": {}
+                },
+                "schemaVersion": {
+                  "const": "hwpx.form-verification-receipt/v1",
+                  "title": "Schemaversion",
+                  "type": "string"
+                },
+                "semanticDiff": {
+                  "additionalProperties": true,
+                  "title": "Semanticdiff",
+                  "type": "object",
+                  "properties": {}
+                },
+                "source": {
+                  "$ref": "#/$defs/_ReceiptFile"
+                },
+                "sourcePreservation": {
+                  "additionalProperties": true,
+                  "title": "Sourcepreservation",
+                  "type": "object",
+                  "properties": {}
+                },
+                "status": {
+                  "enum": [
+                    "committed",
+                    "dry-run",
+                    "failed",
+                    "replayed",
+                    "rolled-back",
+                    "structurally-verified",
+                    "verified"
+                  ],
+                  "title": "Status",
+                  "type": "string"
+                },
+                "valueVerification": {
+                  "$ref": "#/$defs/_ReceiptValueVerification"
+                }
+              },
+              "required": [
+                "schemaVersion",
+                "phase",
+                "status",
+                "ok",
+                "dryRun",
+                "committed",
+                "rolledBack",
+                "plan",
+                "source",
+                "output",
+                "sourcePreservation",
+                "resolutions",
+                "expectedTargets",
+                "valueVerification",
+                "package",
+                "reopen",
+                "openSafety",
+                "semanticDiff",
+                "memberDiff",
+                "bytePreservation",
+                "idempotency",
+                "savePipeline",
+                "domain",
+                "realHancom",
+                "error"
+              ],
+              "title": "FormVerificationReceipt",
+              "type": "object"
+            },
+            "_ReceiptFile": {
+              "additionalProperties": false,
+              "properties": {
+                "filename": {
+                  "title": "Filename",
+                  "type": "string"
+                },
+                "revision": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "title": "Revision"
+                }
+              },
+              "required": [
+                "filename",
+                "revision"
+              ],
+              "title": "_ReceiptFile",
+              "type": "object"
+            },
+            "_ReceiptOutput": {
+              "additionalProperties": false,
+              "properties": {
+                "exists": {
+                  "title": "Exists",
+                  "type": "boolean"
+                },
+                "expectedRevision": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "title": "Expectedrevision"
+                },
+                "filename": {
+                  "title": "Filename",
+                  "type": "string"
+                },
+                "revision": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "title": "Revision"
+                },
+                "revisionMatched": {
+                  "anyOf": [
+                    {
+                      "type": "boolean"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "title": "Revisionmatched"
+                }
+              },
+              "required": [
+                "filename",
+                "revision",
+                "exists",
+                "expectedRevision",
+                "revisionMatched"
+              ],
+              "title": "_ReceiptOutput",
+              "type": "object"
+            },
+            "_ReceiptPlanSummary": {
+              "additionalProperties": false,
+              "properties": {
+                "inputRevision": {
+                  "pattern": "^sha256:[0-9a-f]{64}$",
+                  "title": "Inputrevision",
+                  "type": "string"
+                },
+                "planHash": {
+                  "pattern": "^sha256:[0-9a-f]{64}$",
+                  "title": "Planhash",
+                  "type": "string"
+                },
+                "requestHash": {
+                  "pattern": "^sha256:[0-9a-f]{64}$",
+                  "title": "Requesthash",
+                  "type": "string"
+                },
+                "schemaVersion": {
+                  "const": "hwpx.mixed-form-compiled-plan/v1",
+                  "title": "Schemaversion",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "schemaVersion",
+                "planHash",
+                "requestHash",
+                "inputRevision"
+              ],
+              "title": "_ReceiptPlanSummary",
+              "type": "object"
+            },
+            "_ReceiptValueVerification": {
+              "additionalProperties": false,
+              "properties": {
+                "checkCount": {
+                  "minimum": 0,
+                  "title": "Checkcount",
+                  "type": "integer"
+                },
+                "checks": {
+                  "items": {
+                    "additionalProperties": true,
+                    "type": "object",
+                    "properties": {}
+                  },
+                  "title": "Checks",
+                  "type": "array"
+                },
+                "matchedCount": {
+                  "minimum": 0,
+                  "title": "Matchedcount",
+                  "type": "integer"
+                },
+                "ok": {
+                  "anyOf": [
+                    {
+                      "type": "boolean"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "title": "Ok"
+                },
+                "status": {
+                  "enum": [
+                    "checked",
+                    "deferred"
+                  ],
+                  "title": "Status",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "ok",
+                "status",
+                "matchedCount",
+                "checkCount",
+                "checks"
+              ],
+              "title": "_ReceiptValueVerification",
+              "type": "object"
+            },
+            "_SpecializedCompatibility": {
+              "additionalProperties": false,
+              "properties": {
+                "canonicalReceipt": {
+                  "const": "hwpx.form-verification-receipt/v1",
+                  "title": "Canonicalreceipt",
+                  "type": "string"
+                },
+                "status": {
+                  "enum": [
+                    "specialized-semantics-preserved",
+                    "specialized-verification-failed",
+                    "rolled-back"
+                  ],
+                  "title": "Status",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "status",
+                "canonicalReceipt"
+              ],
+              "title": "_SpecializedCompatibility",
+              "type": "object"
+            }
+          },
+          "additionalProperties": false,
+          "properties": {
+            "applied": {
+              "items": {
+                "additionalProperties": true,
+                "type": "object",
+                "properties": {}
+              },
+              "title": "Applied",
+              "type": "array"
+            },
+            "byteIdentical": {
+              "title": "Byteidentical",
+              "type": "boolean"
+            },
+            "changedParts": {
+              "items": {
+                "type": "string"
+              },
+              "title": "Changedparts",
+              "type": "array"
+            },
+            "compatibility": {
+              "$ref": "#/$defs/_SpecializedCompatibility"
+            },
+            "documentRevision": {
+              "anyOf": [
+                {
+                  "pattern": "^sha256:[0-9a-f]{64}$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Documentrevision"
+            },
+            "dryRun": {
+              "title": "Dryrun",
+              "type": "boolean"
+            },
+            "error": {
+              "anyOf": [
+                {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "properties": {}
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Error"
+            },
+            "ok": {
+              "title": "Ok",
+              "type": "boolean"
+            },
+            "openSafety": {
+              "anyOf": [
+                {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "properties": {}
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Opensafety"
+            },
+            "outputPath": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Outputpath"
+            },
+            "renderVerdict": {
+              "anyOf": [
+                {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "properties": {}
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Renderverdict"
+            },
+            "rolledBack": {
+              "title": "Rolledback",
+              "type": "boolean"
+            },
+            "skipped": {
+              "items": {},
+              "title": "Skipped",
+              "type": "array"
+            },
+            "transcript": {
+              "anyOf": [
+                {
+                  "items": {},
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Transcript"
+            },
+            "verificationReceipt": {
+              "$ref": "#/$defs/FormVerificationReceipt"
+            },
+            "verificationReport": {
+              "anyOf": [
+                {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "properties": {}
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Verificationreport"
+            },
+            "zipMethod": {
+              "title": "Zipmethod",
+              "type": "string"
+            }
+          },
+          "required": [
+            "ok",
+            "dryRun",
+            "outputPath",
+            "changedParts",
+            "byteIdentical",
+            "skipped",
+            "rolledBack",
+            "verificationReceipt",
+            "compatibility",
+            "applied",
+            "zipMethod"
+          ],
+          "title": "ApplyTableOpsOutput",
+          "type": "object"
+        }
+      },
+      "apply_body_ops": {
+        "outputSchema": {
+          "$defs": {
+            "FormVerificationReceipt": {
+              "additionalProperties": false,
+              "description": "Closed top-level public receipt envelope for form mutations/verifiers.",
+              "properties": {
+                "bytePreservation": {
+                  "additionalProperties": true,
+                  "title": "Bytepreservation",
+                  "type": "object",
+                  "properties": {}
+                },
+                "committed": {
+                  "title": "Committed",
+                  "type": "boolean"
+                },
+                "domain": {
+                  "additionalProperties": true,
+                  "title": "Domain",
+                  "type": "object",
+                  "properties": {}
+                },
+                "dryRun": {
+                  "title": "Dryrun",
+                  "type": "boolean"
+                },
+                "error": {
+                  "anyOf": [
+                    {
+                      "additionalProperties": true,
+                      "type": "object",
+                      "properties": {}
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "title": "Error"
+                },
+                "expectedTargets": {
+                  "items": {
+                    "additionalProperties": true,
+                    "type": "object",
+                    "properties": {}
+                  },
+                  "title": "Expectedtargets",
+                  "type": "array"
+                },
+                "idempotency": {
+                  "additionalProperties": true,
+                  "title": "Idempotency",
+                  "type": "object",
+                  "properties": {}
+                },
+                "memberDiff": {
+                  "additionalProperties": true,
+                  "title": "Memberdiff",
+                  "type": "object",
+                  "properties": {}
+                },
+                "ok": {
+                  "title": "Ok",
+                  "type": "boolean"
+                },
+                "openSafety": {
+                  "additionalProperties": true,
+                  "title": "Opensafety",
+                  "type": "object",
+                  "properties": {}
+                },
+                "operation": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "default": null,
+                  "title": "Operation"
+                },
+                "output": {
+                  "$ref": "#/$defs/_ReceiptOutput"
+                },
+                "package": {
+                  "additionalProperties": true,
+                  "title": "Package",
+                  "type": "object",
+                  "properties": {}
+                },
+                "phase": {
+                  "enum": [
+                    "apply",
+                    "verify",
+                    "domain-apply"
+                  ],
+                  "title": "Phase",
+                  "type": "string"
+                },
+                "plan": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/$defs/_ReceiptPlanSummary"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "realHancom": {
+                  "additionalProperties": true,
+                  "title": "Realhancom",
+                  "type": "object",
+                  "properties": {}
+                },
+                "reopen": {
+                  "additionalProperties": true,
+                  "title": "Reopen",
+                  "type": "object",
+                  "properties": {}
+                },
+                "resolutions": {
+                  "items": {
+                    "additionalProperties": true,
+                    "type": "object",
+                    "properties": {}
+                  },
+                  "title": "Resolutions",
+                  "type": "array"
+                },
+                "rollbackPreservation": {
+                  "anyOf": [
+                    {
+                      "additionalProperties": true,
+                      "type": "object",
+                      "properties": {}
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "default": null,
+                  "title": "Rollbackpreservation"
+                },
+                "rolledBack": {
+                  "title": "Rolledback",
+                  "type": "boolean"
+                },
+                "savePipeline": {
+                  "additionalProperties": true,
+                  "title": "Savepipeline",
+                  "type": "object",
+                  "properties": {}
+                },
+                "schemaVersion": {
+                  "const": "hwpx.form-verification-receipt/v1",
+                  "title": "Schemaversion",
+                  "type": "string"
+                },
+                "semanticDiff": {
+                  "additionalProperties": true,
+                  "title": "Semanticdiff",
+                  "type": "object",
+                  "properties": {}
+                },
+                "source": {
+                  "$ref": "#/$defs/_ReceiptFile"
+                },
+                "sourcePreservation": {
+                  "additionalProperties": true,
+                  "title": "Sourcepreservation",
+                  "type": "object",
+                  "properties": {}
+                },
+                "status": {
+                  "enum": [
+                    "committed",
+                    "dry-run",
+                    "failed",
+                    "replayed",
+                    "rolled-back",
+                    "structurally-verified",
+                    "verified"
+                  ],
+                  "title": "Status",
+                  "type": "string"
+                },
+                "valueVerification": {
+                  "$ref": "#/$defs/_ReceiptValueVerification"
+                }
+              },
+              "required": [
+                "schemaVersion",
+                "phase",
+                "status",
+                "ok",
+                "dryRun",
+                "committed",
+                "rolledBack",
+                "plan",
+                "source",
+                "output",
+                "sourcePreservation",
+                "resolutions",
+                "expectedTargets",
+                "valueVerification",
+                "package",
+                "reopen",
+                "openSafety",
+                "semanticDiff",
+                "memberDiff",
+                "bytePreservation",
+                "idempotency",
+                "savePipeline",
+                "domain",
+                "realHancom",
+                "error"
+              ],
+              "title": "FormVerificationReceipt",
+              "type": "object"
+            },
+            "_ReceiptFile": {
+              "additionalProperties": false,
+              "properties": {
+                "filename": {
+                  "title": "Filename",
+                  "type": "string"
+                },
+                "revision": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "title": "Revision"
+                }
+              },
+              "required": [
+                "filename",
+                "revision"
+              ],
+              "title": "_ReceiptFile",
+              "type": "object"
+            },
+            "_ReceiptOutput": {
+              "additionalProperties": false,
+              "properties": {
+                "exists": {
+                  "title": "Exists",
+                  "type": "boolean"
+                },
+                "expectedRevision": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "title": "Expectedrevision"
+                },
+                "filename": {
+                  "title": "Filename",
+                  "type": "string"
+                },
+                "revision": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "title": "Revision"
+                },
+                "revisionMatched": {
+                  "anyOf": [
+                    {
+                      "type": "boolean"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "title": "Revisionmatched"
+                }
+              },
+              "required": [
+                "filename",
+                "revision",
+                "exists",
+                "expectedRevision",
+                "revisionMatched"
+              ],
+              "title": "_ReceiptOutput",
+              "type": "object"
+            },
+            "_ReceiptPlanSummary": {
+              "additionalProperties": false,
+              "properties": {
+                "inputRevision": {
+                  "pattern": "^sha256:[0-9a-f]{64}$",
+                  "title": "Inputrevision",
+                  "type": "string"
+                },
+                "planHash": {
+                  "pattern": "^sha256:[0-9a-f]{64}$",
+                  "title": "Planhash",
+                  "type": "string"
+                },
+                "requestHash": {
+                  "pattern": "^sha256:[0-9a-f]{64}$",
+                  "title": "Requesthash",
+                  "type": "string"
+                },
+                "schemaVersion": {
+                  "const": "hwpx.mixed-form-compiled-plan/v1",
+                  "title": "Schemaversion",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "schemaVersion",
+                "planHash",
+                "requestHash",
+                "inputRevision"
+              ],
+              "title": "_ReceiptPlanSummary",
+              "type": "object"
+            },
+            "_ReceiptValueVerification": {
+              "additionalProperties": false,
+              "properties": {
+                "checkCount": {
+                  "minimum": 0,
+                  "title": "Checkcount",
+                  "type": "integer"
+                },
+                "checks": {
+                  "items": {
+                    "additionalProperties": true,
+                    "type": "object",
+                    "properties": {}
+                  },
+                  "title": "Checks",
+                  "type": "array"
+                },
+                "matchedCount": {
+                  "minimum": 0,
+                  "title": "Matchedcount",
+                  "type": "integer"
+                },
+                "ok": {
+                  "anyOf": [
+                    {
+                      "type": "boolean"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "title": "Ok"
+                },
+                "status": {
+                  "enum": [
+                    "checked",
+                    "deferred"
+                  ],
+                  "title": "Status",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "ok",
+                "status",
+                "matchedCount",
+                "checkCount",
+                "checks"
+              ],
+              "title": "_ReceiptValueVerification",
+              "type": "object"
+            },
+            "_SpecializedCompatibility": {
+              "additionalProperties": false,
+              "properties": {
+                "canonicalReceipt": {
+                  "const": "hwpx.form-verification-receipt/v1",
+                  "title": "Canonicalreceipt",
+                  "type": "string"
+                },
+                "status": {
+                  "enum": [
+                    "specialized-semantics-preserved",
+                    "specialized-verification-failed",
+                    "rolled-back"
+                  ],
+                  "title": "Status",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "status",
+                "canonicalReceipt"
+              ],
+              "title": "_SpecializedCompatibility",
+              "type": "object"
+            }
+          },
+          "additionalProperties": false,
+          "properties": {
+            "byteIdentical": {
+              "title": "Byteidentical",
+              "type": "boolean"
+            },
+            "changedParts": {
+              "items": {
+                "type": "string"
+              },
+              "title": "Changedparts",
+              "type": "array"
+            },
+            "compatibility": {
+              "$ref": "#/$defs/_SpecializedCompatibility"
+            },
+            "documentRevision": {
+              "anyOf": [
+                {
+                  "pattern": "^sha256:[0-9a-f]{64}$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Documentrevision"
+            },
+            "dryRun": {
+              "title": "Dryrun",
+              "type": "boolean"
+            },
+            "error": {
+              "anyOf": [
+                {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "properties": {}
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Error"
+            },
+            "ok": {
+              "title": "Ok",
+              "type": "boolean"
+            },
+            "openSafety": {
+              "anyOf": [
+                {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "properties": {}
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Opensafety"
+            },
+            "outputPath": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Outputpath"
+            },
+            "renderVerdict": {
+              "anyOf": [
+                {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "properties": {}
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Renderverdict"
+            },
+            "rolledBack": {
+              "title": "Rolledback",
+              "type": "boolean"
+            },
+            "skipped": {
+              "items": {},
+              "title": "Skipped",
+              "type": "array"
+            },
+            "transcript": {
+              "items": {},
+              "title": "Transcript",
+              "type": "array"
+            },
+            "verificationReceipt": {
+              "$ref": "#/$defs/FormVerificationReceipt"
+            },
+            "verificationReport": {
+              "anyOf": [
+                {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "properties": {}
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Verificationreport"
+            }
+          },
+          "required": [
+            "ok",
+            "dryRun",
+            "outputPath",
+            "changedParts",
+            "byteIdentical",
+            "skipped",
+            "rolledBack",
+            "verificationReceipt",
+            "compatibility",
+            "transcript"
+          ],
+          "title": "ApplyBodyOpsOutput",
+          "type": "object"
+        }
+      },
+      "inspect_fill_residue": {
+        "description": "채움본의 삭제색 안내문·미수정 샘플·placeholder 잔존을 검사합니다.",
+        "signature": "(filename: 'str', blank_path: 'str | None' = None) -> 'dict'",
+        "inputSchema": {
+          "additionalProperties": false,
+          "properties": {
+            "blank_path": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Blank Path"
+            },
+            "filename": {
+              "title": "Filename",
+              "type": "string"
+            }
+          },
+          "required": [
+            "filename"
+          ],
+          "title": "inspect_fill_residueArguments",
+          "type": "object"
+        }
+      },
+      "verify_form_fill": {
+        "description": "Compiled mixed-form 결과를 검증합니다. filename/before_path는 렌더 호환 경로입니다.",
+        "outputSchema": {
+          "$defs": {
+            "FormVerificationReceipt": {
+              "additionalProperties": false,
+              "description": "Closed top-level public receipt envelope for form mutations/verifiers.",
+              "properties": {
+                "bytePreservation": {
+                  "additionalProperties": true,
+                  "title": "Bytepreservation",
+                  "type": "object",
+                  "properties": {}
+                },
+                "committed": {
+                  "title": "Committed",
+                  "type": "boolean"
+                },
+                "domain": {
+                  "additionalProperties": true,
+                  "title": "Domain",
+                  "type": "object",
+                  "properties": {}
+                },
+                "dryRun": {
+                  "title": "Dryrun",
+                  "type": "boolean"
+                },
+                "error": {
+                  "anyOf": [
+                    {
+                      "additionalProperties": true,
+                      "type": "object",
+                      "properties": {}
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "title": "Error"
+                },
+                "expectedTargets": {
+                  "items": {
+                    "additionalProperties": true,
+                    "type": "object",
+                    "properties": {}
+                  },
+                  "title": "Expectedtargets",
+                  "type": "array"
+                },
+                "idempotency": {
+                  "additionalProperties": true,
+                  "title": "Idempotency",
+                  "type": "object",
+                  "properties": {}
+                },
+                "memberDiff": {
+                  "additionalProperties": true,
+                  "title": "Memberdiff",
+                  "type": "object",
+                  "properties": {}
+                },
+                "ok": {
+                  "title": "Ok",
+                  "type": "boolean"
+                },
+                "openSafety": {
+                  "additionalProperties": true,
+                  "title": "Opensafety",
+                  "type": "object",
+                  "properties": {}
+                },
+                "operation": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "default": null,
+                  "title": "Operation"
+                },
+                "output": {
+                  "$ref": "#/$defs/_ReceiptOutput"
+                },
+                "package": {
+                  "additionalProperties": true,
+                  "title": "Package",
+                  "type": "object",
+                  "properties": {}
+                },
+                "phase": {
+                  "enum": [
+                    "apply",
+                    "verify",
+                    "domain-apply"
+                  ],
+                  "title": "Phase",
+                  "type": "string"
+                },
+                "plan": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/$defs/_ReceiptPlanSummary"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "realHancom": {
+                  "additionalProperties": true,
+                  "title": "Realhancom",
+                  "type": "object",
+                  "properties": {}
+                },
+                "reopen": {
+                  "additionalProperties": true,
+                  "title": "Reopen",
+                  "type": "object",
+                  "properties": {}
+                },
+                "resolutions": {
+                  "items": {
+                    "additionalProperties": true,
+                    "type": "object",
+                    "properties": {}
+                  },
+                  "title": "Resolutions",
+                  "type": "array"
+                },
+                "rollbackPreservation": {
+                  "anyOf": [
+                    {
+                      "additionalProperties": true,
+                      "type": "object",
+                      "properties": {}
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "default": null,
+                  "title": "Rollbackpreservation"
+                },
+                "rolledBack": {
+                  "title": "Rolledback",
+                  "type": "boolean"
+                },
+                "savePipeline": {
+                  "additionalProperties": true,
+                  "title": "Savepipeline",
+                  "type": "object",
+                  "properties": {}
+                },
+                "schemaVersion": {
+                  "const": "hwpx.form-verification-receipt/v1",
+                  "title": "Schemaversion",
+                  "type": "string"
+                },
+                "semanticDiff": {
+                  "additionalProperties": true,
+                  "title": "Semanticdiff",
+                  "type": "object",
+                  "properties": {}
+                },
+                "source": {
+                  "$ref": "#/$defs/_ReceiptFile"
+                },
+                "sourcePreservation": {
+                  "additionalProperties": true,
+                  "title": "Sourcepreservation",
+                  "type": "object",
+                  "properties": {}
+                },
+                "status": {
+                  "enum": [
+                    "committed",
+                    "dry-run",
+                    "failed",
+                    "replayed",
+                    "rolled-back",
+                    "structurally-verified",
+                    "verified"
+                  ],
+                  "title": "Status",
+                  "type": "string"
+                },
+                "valueVerification": {
+                  "$ref": "#/$defs/_ReceiptValueVerification"
+                }
+              },
+              "required": [
+                "schemaVersion",
+                "phase",
+                "status",
+                "ok",
+                "dryRun",
+                "committed",
+                "rolledBack",
+                "plan",
+                "source",
+                "output",
+                "sourcePreservation",
+                "resolutions",
+                "expectedTargets",
+                "valueVerification",
+                "package",
+                "reopen",
+                "openSafety",
+                "semanticDiff",
+                "memberDiff",
+                "bytePreservation",
+                "idempotency",
+                "savePipeline",
+                "domain",
+                "realHancom",
+                "error"
+              ],
+              "title": "FormVerificationReceipt",
+              "type": "object"
+            },
+            "LegacyFormFillVerifyOutput": {
+              "additionalProperties": true,
+              "properties": {
+                "compatibility": {
+                  "$ref": "#/$defs/_LegacyRenderCompatibility"
+                },
+                "ok": {
+                  "title": "Ok",
+                  "type": "boolean"
+                },
+                "renderChecked": {
+                  "title": "Renderchecked",
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "renderChecked",
+                "ok",
+                "compatibility"
+              ],
+              "title": "LegacyFormFillVerifyOutput",
+              "type": "object"
+            },
+            "_LegacyRenderCompatibility": {
+              "additionalProperties": false,
+              "properties": {
+                "canonicalInput": {
+                  "const": "plan: hwpx.mixed-form-compiled-plan/v1",
+                  "title": "Canonicalinput",
+                  "type": "string"
+                },
+                "status": {
+                  "const": "retained-render-verifier",
+                  "title": "Status",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "status",
+                "canonicalInput"
+              ],
+              "title": "_LegacyRenderCompatibility",
+              "type": "object"
+            },
+            "_ReceiptFile": {
+              "additionalProperties": false,
+              "properties": {
+                "filename": {
+                  "title": "Filename",
+                  "type": "string"
+                },
+                "revision": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "title": "Revision"
+                }
+              },
+              "required": [
+                "filename",
+                "revision"
+              ],
+              "title": "_ReceiptFile",
+              "type": "object"
+            },
+            "_ReceiptOutput": {
+              "additionalProperties": false,
+              "properties": {
+                "exists": {
+                  "title": "Exists",
+                  "type": "boolean"
+                },
+                "expectedRevision": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "title": "Expectedrevision"
+                },
+                "filename": {
+                  "title": "Filename",
+                  "type": "string"
+                },
+                "revision": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "title": "Revision"
+                },
+                "revisionMatched": {
+                  "anyOf": [
+                    {
+                      "type": "boolean"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "title": "Revisionmatched"
+                }
+              },
+              "required": [
+                "filename",
+                "revision",
+                "exists",
+                "expectedRevision",
+                "revisionMatched"
+              ],
+              "title": "_ReceiptOutput",
+              "type": "object"
+            },
+            "_ReceiptPlanSummary": {
+              "additionalProperties": false,
+              "properties": {
+                "inputRevision": {
+                  "pattern": "^sha256:[0-9a-f]{64}$",
+                  "title": "Inputrevision",
+                  "type": "string"
+                },
+                "planHash": {
+                  "pattern": "^sha256:[0-9a-f]{64}$",
+                  "title": "Planhash",
+                  "type": "string"
+                },
+                "requestHash": {
+                  "pattern": "^sha256:[0-9a-f]{64}$",
+                  "title": "Requesthash",
+                  "type": "string"
+                },
+                "schemaVersion": {
+                  "const": "hwpx.mixed-form-compiled-plan/v1",
+                  "title": "Schemaversion",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "schemaVersion",
+                "planHash",
+                "requestHash",
+                "inputRevision"
+              ],
+              "title": "_ReceiptPlanSummary",
+              "type": "object"
+            },
+            "_ReceiptValueVerification": {
+              "additionalProperties": false,
+              "properties": {
+                "checkCount": {
+                  "minimum": 0,
+                  "title": "Checkcount",
+                  "type": "integer"
+                },
+                "checks": {
+                  "items": {
+                    "additionalProperties": true,
+                    "type": "object",
+                    "properties": {}
+                  },
+                  "title": "Checks",
+                  "type": "array"
+                },
+                "matchedCount": {
+                  "minimum": 0,
+                  "title": "Matchedcount",
+                  "type": "integer"
+                },
+                "ok": {
+                  "anyOf": [
+                    {
+                      "type": "boolean"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "title": "Ok"
+                },
+                "status": {
+                  "enum": [
+                    "checked",
+                    "deferred"
+                  ],
+                  "title": "Status",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "ok",
+                "status",
+                "matchedCount",
+                "checkCount",
+                "checks"
+              ],
+              "title": "_ReceiptValueVerification",
+              "type": "object"
+            }
+          },
+          "anyOf": [
+            {
+              "$ref": "#/$defs/FormVerificationReceipt"
+            },
+            {
+              "$ref": "#/$defs/LegacyFormFillVerifyOutput"
+            }
+          ],
+          "description": "Canonical receipt or the retained two-file render verifier response.",
+          "title": "VerifyFormFillOutput",
+          "type": "object"
+        }
+      },
+      "list_form_fields": {
+        "signature": "(filename: 'str') -> 'dict'",
+        "inputSchema": {
+          "additionalProperties": false,
+          "properties": {
+            "filename": {
+              "title": "Filename",
+              "type": "string"
+            }
+          },
+          "required": [
+            "filename"
+          ],
+          "title": "list_form_fieldsArguments",
+          "type": "object"
+        }
+      },
+      "find_cell_by_label": {
+        "description": "양식 문서에서 라벨 기준 인접 셀 후보를 조회합니다. direction: right 또는 down.",
+        "signature": "(filename: 'str', label_text: 'str', direction: 'str' = 'right') -> 'dict'",
+        "inputSchema": {
+          "additionalProperties": false,
+          "properties": {
+            "direction": {
+              "default": "right",
+              "title": "Direction",
+              "type": "string"
+            },
+            "filename": {
+              "title": "Filename",
+              "type": "string"
+            },
+            "label_text": {
+              "title": "Label Text",
+              "type": "string"
+            }
+          },
+          "required": [
+            "filename",
+            "label_text"
+          ],
+          "title": "find_cell_by_labelArguments",
+          "type": "object"
+        }
+      },
+      "analyze_form_fill": {
+        "outputSchema": {
+          "$defs": {
+            "CanonicalMixedFormAnalysisOutput": {
+              "additionalProperties": false,
+              "properties": {
+                "compiledPlan": {
+                  "$ref": "#/$defs/MixedFormCompiledPlanInput"
+                },
+                "mutated": {
+                  "const": false,
+                  "title": "Mutated",
+                  "type": "boolean"
+                },
+                "nextTool": {
+                  "const": "apply_form_fill",
+                  "title": "Nexttool",
+                  "type": "string"
+                },
+                "openSafety": {
+                  "additionalProperties": true,
+                  "title": "Opensafety",
+                  "type": "object",
+                  "properties": {}
+                },
+                "output": {
+                  "$ref": "#/$defs/_AnalysisOutputRef"
+                },
+                "planHash": {
+                  "pattern": "^sha256:[0-9a-f]{64}$",
+                  "title": "Planhash",
+                  "type": "string"
+                },
+                "requestHash": {
+                  "pattern": "^sha256:[0-9a-f]{64}$",
+                  "title": "Requesthash",
+                  "type": "string"
+                },
+                "resolutions": {
+                  "items": {
+                    "$ref": "#/$defs/MixedFormResolution"
+                  },
+                  "title": "Resolutions",
+                  "type": "array"
+                },
+                "schemaVersion": {
+                  "const": "hwpx.mixed-form-analysis/v1",
+                  "title": "Schemaversion",
+                  "type": "string"
+                },
+                "source": {
+                  "$ref": "#/$defs/_AnalysisSource"
+                }
+              },
+              "required": [
+                "schemaVersion",
+                "mutated",
+                "source",
+                "output",
+                "compiledPlan",
+                "planHash",
+                "requestHash",
+                "resolutions",
+                "openSafety",
+                "nextTool"
+              ],
+              "title": "CanonicalMixedFormAnalysisOutput",
+              "type": "object"
+            },
+            "LegacyFormFillAnalysisOutput": {
+              "additionalProperties": true,
+              "properties": {
+                "compatibility": {
+                  "$ref": "#/$defs/_LegacyFormFillCompatibility"
+                },
+                "mutated": {
+                  "const": false,
+                  "title": "Mutated",
+                  "type": "boolean"
+                },
+                "plan_id": {
+                  "minLength": 1,
+                  "title": "Plan Id",
+                  "type": "string"
+                },
+                "schemaVersion": {
+                  "const": "hwpx.formfill.v1",
+                  "title": "Schemaversion",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "schemaVersion",
+                "plan_id",
+                "mutated",
+                "compatibility"
+              ],
+              "title": "LegacyFormFillAnalysisOutput",
+              "type": "object"
+            },
+            "MixedFormCompiledPlanInput": {
+              "additionalProperties": false,
+              "description": "Detached, revision-bound plan returned by ``analyze_form_fill``.",
+              "properties": {
+                "batch": {
+                  "$ref": "#/$defs/_CompiledBatch"
+                },
+                "inputRevision": {
+                  "pattern": "^sha256:[0-9a-f]{64}$",
+                  "title": "Inputrevision",
+                  "type": "string"
+                },
+                "planHash": {
+                  "pattern": "^sha256:[0-9a-f]{64}$",
+                  "title": "Planhash",
+                  "type": "string"
+                },
+                "requestHash": {
+                  "pattern": "^sha256:[0-9a-f]{64}$",
+                  "title": "Requesthash",
+                  "type": "string"
+                },
+                "resolutions": {
+                  "items": {
+                    "$ref": "#/$defs/MixedFormResolution"
+                  },
+                  "maxItems": 100,
+                  "minItems": 1,
+                  "title": "Resolutions",
+                  "type": "array"
+                },
+                "schemaVersion": {
+                  "const": "hwpx.mixed-form-compiled-plan/v1",
+                  "title": "Schemaversion",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "schemaVersion",
+                "inputRevision",
+                "requestHash",
+                "resolutions",
+                "batch",
+                "planHash"
+              ],
+              "title": "MixedFormCompiledPlanInput",
+              "type": "object"
+            },
+            "MixedFormQuality": {
+              "additionalProperties": false,
+              "properties": {
+                "layoutLint": {
+                  "enum": [
+                    "off",
+                    "warn",
+                    "strict"
+                  ],
+                  "title": "Layoutlint",
+                  "type": "string"
+                },
+                "mode": {
+                  "enum": [
+                    "transparent",
+                    "strict"
+                  ],
+                  "title": "Mode",
+                  "type": "string"
+                },
+                "overflowPolicy": {
+                  "enum": [
+                    "fail",
+                    "warn",
+                    "truncate"
+                  ],
+                  "title": "Overflowpolicy",
+                  "type": "string"
+                },
+                "preserveUnmodifiedParts": {
+                  "title": "Preserveunmodifiedparts",
+                  "type": "boolean"
+                },
+                "renderCheck": {
+                  "enum": [
+                    "off",
+                    "auto",
+                    "required"
+                  ],
+                  "title": "Rendercheck",
+                  "type": "string"
+                },
+                "requireReferenceIntegrity": {
+                  "title": "Requirereferenceintegrity",
+                  "type": "boolean"
+                },
+                "xsdMode": {
+                  "enum": [
+                    "off",
+                    "lint"
+                  ],
+                  "title": "Xsdmode",
+                  "type": "string"
+                }
+              },
+              "title": "MixedFormQuality",
+              "type": "object"
+            },
+            "MixedFormResolution": {
+              "additionalProperties": false,
+              "properties": {
+                "locatorKind": {
+                  "enum": [
+                    "nativeField",
+                    "labelCell",
+                    "canonicalPath",
+                    "bodyAnchor"
+                  ],
+                  "title": "Locatorkind",
+                  "type": "string"
+                },
+                "logicalColumn": {
+                  "anyOf": [
+                    {
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "title": "Logicalcolumn"
+                },
+                "logicalRow": {
+                  "anyOf": [
+                    {
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "title": "Logicalrow"
+                },
+                "nodeKind": {
+                  "enum": [
+                    "paragraph",
+                    "run",
+                    "cell",
+                    "form-field"
+                  ],
+                  "title": "Nodekind",
+                  "type": "string"
+                },
+                "operationId": {
+                  "pattern": "^[A-Za-z][A-Za-z0-9_-]{0,31}$",
+                  "title": "Operationid",
+                  "type": "string"
+                },
+                "path": {
+                  "minLength": 1,
+                  "title": "Path",
+                  "type": "string"
+                },
+                "physicalColumn": {
+                  "anyOf": [
+                    {
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "title": "Physicalcolumn"
+                },
+                "physicalRow": {
+                  "anyOf": [
+                    {
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "title": "Physicalrow"
+                },
+                "section": {
+                  "anyOf": [
+                    {
+                      "minimum": 1,
+                      "type": "integer"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "title": "Section"
+                },
+                "stability": {
+                  "enum": [
+                    "native",
+                    "derived",
+                    "positional"
+                  ],
+                  "title": "Stability",
+                  "type": "string"
+                },
+                "tableIndex": {
+                  "anyOf": [
+                    {
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "title": "Tableindex"
+                }
+              },
+              "required": [
+                "operationId",
+                "locatorKind",
+                "path",
+                "nodeKind",
+                "stability",
+                "section",
+                "tableIndex",
+                "logicalRow",
+                "logicalColumn",
+                "physicalRow",
+                "physicalColumn"
+              ],
+              "title": "MixedFormResolution",
+              "type": "object"
+            },
+            "_AnalysisOutputRef": {
+              "additionalProperties": false,
+              "properties": {
+                "filename": {
+                  "title": "Filename",
+                  "type": "string"
+                },
+                "unchangedAfterAnalysis": {
+                  "const": true,
+                  "title": "Unchangedafteranalysis",
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "filename",
+                "unchangedAfterAnalysis"
+              ],
+              "title": "_AnalysisOutputRef",
+              "type": "object"
+            },
+            "_AnalysisSource": {
+              "additionalProperties": false,
+              "properties": {
+                "filename": {
+                  "title": "Filename",
+                  "type": "string"
+                },
+                "revision": {
+                  "pattern": "^sha256:[0-9a-f]{64}$",
+                  "title": "Revision",
+                  "type": "string"
+                },
+                "unchangedAfterAnalysis": {
+                  "const": true,
+                  "title": "Unchangedafteranalysis",
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "filename",
+                "revision",
+                "unchangedAfterAnalysis"
+              ],
+              "title": "_AnalysisSource",
+              "type": "object"
+            },
+            "_CompiledBatch": {
+              "additionalProperties": false,
+              "properties": {
+                "commands": {
+                  "items": {
+                    "$ref": "#/$defs/_CompiledSetCommand"
+                  },
+                  "maxItems": 100,
+                  "minItems": 1,
+                  "title": "Commands",
+                  "type": "array"
+                },
+                "dryRun": {
+                  "title": "Dryrun",
+                  "type": "boolean"
+                },
+                "expectedRevision": {
+                  "pattern": "^sha256:[0-9a-f]{64}$",
+                  "title": "Expectedrevision",
+                  "type": "string"
+                },
+                "idempotencyKey": {
+                  "anyOf": [
+                    {
+                      "maxLength": 128,
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "title": "Idempotencykey"
+                },
+                "input": {
+                  "$ref": "#/$defs/_FilenameRef"
+                },
+                "output": {
+                  "$ref": "#/$defs/_OutputRef"
+                },
+                "quality": {
+                  "anyOf": [
+                    {
+                      "enum": [
+                        "transparent",
+                        "strict"
+                      ],
+                      "type": "string"
+                    },
+                    {
+                      "$ref": "#/$defs/MixedFormQuality"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "title": "Quality"
+                },
+                "schemaVersion": {
+                  "enum": [
+                    "hwpx.agent-batch/v1",
+                    "hwpx.agent-batch/v2"
+                  ],
+                  "title": "Schemaversion",
+                  "type": "string"
+                },
+                "verificationRequirements": {
+                  "items": {
+                    "enum": [
+                      "package",
+                      "reopen",
+                      "openSafety",
+                      "semanticDiff",
+                      "bytePreservation",
+                      "domain",
+                      "realHancom"
+                    ],
+                    "type": "string"
+                  },
+                  "title": "Verificationrequirements",
+                  "type": "array",
+                  "uniqueItems": true
+                }
+              },
+              "required": [
+                "schemaVersion",
+                "input",
+                "output",
+                "commands",
+                "expectedRevision",
+                "idempotencyKey",
+                "dryRun",
+                "quality",
+                "verificationRequirements"
+              ],
+              "title": "_CompiledBatch",
+              "type": "object"
+            },
+            "_CompiledSetCommand": {
+              "additionalProperties": false,
+              "properties": {
+                "commandId": {
+                  "pattern": "^[A-Za-z][A-Za-z0-9_-]{0,31}$",
+                  "title": "Commandid",
+                  "type": "string"
+                },
+                "op": {
+                  "const": "set",
+                  "title": "Op",
+                  "type": "string"
+                },
+                "path": {
+                  "minLength": 1,
+                  "title": "Path",
+                  "type": "string"
+                },
+                "properties": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/$defs/_TextSetProperties"
+                    },
+                    {
+                      "$ref": "#/$defs/_ValueSetProperties"
+                    }
+                  ],
+                  "title": "Properties"
+                }
+              },
+              "required": [
+                "commandId",
+                "op",
+                "path",
+                "properties"
+              ],
+              "title": "_CompiledSetCommand",
+              "type": "object"
+            },
+            "_FilenameRef": {
+              "additionalProperties": false,
+              "properties": {
+                "filename": {
+                  "minLength": 1,
+                  "title": "Filename",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "filename"
+              ],
+              "title": "_FilenameRef",
+              "type": "object"
+            },
+            "_LegacyFormFillCompatibility": {
+              "additionalProperties": false,
+              "properties": {
+                "canonicalInput": {
+                  "minLength": 1,
+                  "title": "Canonicalinput",
+                  "type": "string"
+                },
+                "schemaVersion": {
+                  "const": "hwpx.formfill.v1",
+                  "title": "Schemaversion",
+                  "type": "string"
+                },
+                "status": {
+                  "const": "retained",
+                  "title": "Status",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "schemaVersion",
+                "status",
+                "canonicalInput"
+              ],
+              "title": "_LegacyFormFillCompatibility",
+              "type": "object"
+            },
+            "_OutputRef": {
+              "additionalProperties": false,
+              "properties": {
+                "filename": {
+                  "minLength": 1,
+                  "title": "Filename",
+                  "type": "string"
+                },
+                "overwrite": {
+                  "title": "Overwrite",
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "filename",
+                "overwrite"
+              ],
+              "title": "_OutputRef",
+              "type": "object"
+            },
+            "_TextSetProperties": {
+              "additionalProperties": false,
+              "properties": {
+                "text": {
+                  "maxLength": 4096,
+                  "title": "Text",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "text"
+              ],
+              "title": "_TextSetProperties",
+              "type": "object"
+            },
+            "_ValueSetProperties": {
+              "additionalProperties": false,
+              "properties": {
+                "value": {
+                  "maxLength": 4096,
+                  "title": "Value",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "value"
+              ],
+              "title": "_ValueSetProperties",
+              "type": "object"
+            }
+          },
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CanonicalMixedFormAnalysisOutput"
+            },
+            {
+              "$ref": "#/$defs/LegacyFormFillAnalysisOutput"
+            }
+          ],
+          "description": "Canonical analysis or the retained ``hwpx.formfill.v1`` response.",
+          "title": "AnalyzeFormFillOutput",
+          "type": "object"
+        }
+      },
+      "apply_form_fill": {
+        "outputSchema": {
+          "$defs": {
+            "CanonicalMixedFormApplyOutput": {
+              "additionalProperties": false,
+              "properties": {
+                "commandResults": {
+                  "items": {
+                    "$ref": "#/$defs/_PublicCommandResult"
+                  },
+                  "title": "Commandresults",
+                  "type": "array"
+                },
+                "documentRevision": {
+                  "anyOf": [
+                    {
+                      "pattern": "^sha256:[0-9a-f]{64}$",
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "title": "Documentrevision"
+                },
+                "dryRun": {
+                  "title": "Dryrun",
+                  "type": "boolean"
+                },
+                "error": {
+                  "anyOf": [
+                    {
+                      "additionalProperties": true,
+                      "type": "object",
+                      "properties": {}
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "default": null,
+                  "title": "Error"
+                },
+                "inputRevision": {
+                  "pattern": "^sha256:[0-9a-f]{64}$",
+                  "title": "Inputrevision",
+                  "type": "string"
+                },
+                "ok": {
+                  "title": "Ok",
+                  "type": "boolean"
+                },
+                "openSafety": {
+                  "additionalProperties": true,
+                  "title": "Opensafety",
+                  "type": "object",
+                  "properties": {}
+                },
+                "output": {
+                  "$ref": "#/$defs/_AgentOutputRef"
+                },
+                "planHash": {
+                  "pattern": "^sha256:[0-9a-f]{64}$",
+                  "title": "Planhash",
+                  "type": "string"
+                },
+                "requestHash": {
+                  "pattern": "^sha256:[0-9a-f]{64}$",
+                  "title": "Requesthash",
+                  "type": "string"
+                },
+                "resolutions": {
+                  "items": {
+                    "$ref": "#/$defs/MixedFormResolution"
+                  },
+                  "title": "Resolutions",
+                  "type": "array"
+                },
+                "rolledBack": {
+                  "title": "Rolledback",
+                  "type": "boolean"
+                },
+                "schemaVersion": {
+                  "const": "hwpx.agent-batch-result/v1",
+                  "title": "Schemaversion",
+                  "type": "string"
+                },
+                "semanticDiff": {
+                  "additionalProperties": true,
+                  "title": "Semanticdiff",
+                  "type": "object",
+                  "properties": {}
+                },
+                "verificationReceipt": {
+                  "$ref": "#/$defs/FormVerificationReceipt"
+                },
+                "verificationReport": {
+                  "additionalProperties": true,
+                  "title": "Verificationreport",
+                  "type": "object",
+                  "properties": {}
+                }
+              },
+              "required": [
+                "schemaVersion",
+                "ok",
+                "rolledBack",
+                "dryRun",
+                "inputRevision",
+                "documentRevision",
+                "output",
+                "commandResults",
+                "semanticDiff",
+                "verificationReport",
+                "planHash",
+                "requestHash",
+                "resolutions",
+                "verificationReceipt",
+                "openSafety"
+              ],
+              "title": "CanonicalMixedFormApplyOutput",
+              "type": "object"
+            },
+            "FormVerificationReceipt": {
+              "additionalProperties": false,
+              "description": "Closed top-level public receipt envelope for form mutations/verifiers.",
+              "properties": {
+                "bytePreservation": {
+                  "additionalProperties": true,
+                  "title": "Bytepreservation",
+                  "type": "object",
+                  "properties": {}
+                },
+                "committed": {
+                  "title": "Committed",
+                  "type": "boolean"
+                },
+                "domain": {
+                  "additionalProperties": true,
+                  "title": "Domain",
+                  "type": "object",
+                  "properties": {}
+                },
+                "dryRun": {
+                  "title": "Dryrun",
+                  "type": "boolean"
+                },
+                "error": {
+                  "anyOf": [
+                    {
+                      "additionalProperties": true,
+                      "type": "object",
+                      "properties": {}
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "title": "Error"
+                },
+                "expectedTargets": {
+                  "items": {
+                    "additionalProperties": true,
+                    "type": "object",
+                    "properties": {}
+                  },
+                  "title": "Expectedtargets",
+                  "type": "array"
+                },
+                "idempotency": {
+                  "additionalProperties": true,
+                  "title": "Idempotency",
+                  "type": "object",
+                  "properties": {}
+                },
+                "memberDiff": {
+                  "additionalProperties": true,
+                  "title": "Memberdiff",
+                  "type": "object",
+                  "properties": {}
+                },
+                "ok": {
+                  "title": "Ok",
+                  "type": "boolean"
+                },
+                "openSafety": {
+                  "additionalProperties": true,
+                  "title": "Opensafety",
+                  "type": "object",
+                  "properties": {}
+                },
+                "operation": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "default": null,
+                  "title": "Operation"
+                },
+                "output": {
+                  "$ref": "#/$defs/_ReceiptOutput"
+                },
+                "package": {
+                  "additionalProperties": true,
+                  "title": "Package",
+                  "type": "object",
+                  "properties": {}
+                },
+                "phase": {
+                  "enum": [
+                    "apply",
+                    "verify",
+                    "domain-apply"
+                  ],
+                  "title": "Phase",
+                  "type": "string"
+                },
+                "plan": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/$defs/_ReceiptPlanSummary"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "realHancom": {
+                  "additionalProperties": true,
+                  "title": "Realhancom",
+                  "type": "object",
+                  "properties": {}
+                },
+                "reopen": {
+                  "additionalProperties": true,
+                  "title": "Reopen",
+                  "type": "object",
+                  "properties": {}
+                },
+                "resolutions": {
+                  "items": {
+                    "additionalProperties": true,
+                    "type": "object",
+                    "properties": {}
+                  },
+                  "title": "Resolutions",
+                  "type": "array"
+                },
+                "rollbackPreservation": {
+                  "anyOf": [
+                    {
+                      "additionalProperties": true,
+                      "type": "object",
+                      "properties": {}
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "default": null,
+                  "title": "Rollbackpreservation"
+                },
+                "rolledBack": {
+                  "title": "Rolledback",
+                  "type": "boolean"
+                },
+                "savePipeline": {
+                  "additionalProperties": true,
+                  "title": "Savepipeline",
+                  "type": "object",
+                  "properties": {}
+                },
+                "schemaVersion": {
+                  "const": "hwpx.form-verification-receipt/v1",
+                  "title": "Schemaversion",
+                  "type": "string"
+                },
+                "semanticDiff": {
+                  "additionalProperties": true,
+                  "title": "Semanticdiff",
+                  "type": "object",
+                  "properties": {}
+                },
+                "source": {
+                  "$ref": "#/$defs/_ReceiptFile"
+                },
+                "sourcePreservation": {
+                  "additionalProperties": true,
+                  "title": "Sourcepreservation",
+                  "type": "object",
+                  "properties": {}
+                },
+                "status": {
+                  "enum": [
+                    "committed",
+                    "dry-run",
+                    "failed",
+                    "replayed",
+                    "rolled-back",
+                    "structurally-verified",
+                    "verified"
+                  ],
+                  "title": "Status",
+                  "type": "string"
+                },
+                "valueVerification": {
+                  "$ref": "#/$defs/_ReceiptValueVerification"
+                }
+              },
+              "required": [
+                "schemaVersion",
+                "phase",
+                "status",
+                "ok",
+                "dryRun",
+                "committed",
+                "rolledBack",
+                "plan",
+                "source",
+                "output",
+                "sourcePreservation",
+                "resolutions",
+                "expectedTargets",
+                "valueVerification",
+                "package",
+                "reopen",
+                "openSafety",
+                "semanticDiff",
+                "memberDiff",
+                "bytePreservation",
+                "idempotency",
+                "savePipeline",
+                "domain",
+                "realHancom",
+                "error"
+              ],
+              "title": "FormVerificationReceipt",
+              "type": "object"
+            },
+            "LegacyFormFillApplyOutput": {
+              "additionalProperties": true,
+              "properties": {
+                "compatibility": {
+                  "$ref": "#/$defs/_LegacyFormFillCompatibility"
+                },
+                "handoff_status": {
+                  "enum": [
+                    "ready",
+                    "blocked"
+                  ],
+                  "title": "Handoff Status",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "handoff_status",
+                "compatibility"
+              ],
+              "title": "LegacyFormFillApplyOutput",
+              "type": "object"
+            },
+            "MixedFormResolution": {
+              "additionalProperties": false,
+              "properties": {
+                "locatorKind": {
+                  "enum": [
+                    "nativeField",
+                    "labelCell",
+                    "canonicalPath",
+                    "bodyAnchor"
+                  ],
+                  "title": "Locatorkind",
+                  "type": "string"
+                },
+                "logicalColumn": {
+                  "anyOf": [
+                    {
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "title": "Logicalcolumn"
+                },
+                "logicalRow": {
+                  "anyOf": [
+                    {
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "title": "Logicalrow"
+                },
+                "nodeKind": {
+                  "enum": [
+                    "paragraph",
+                    "run",
+                    "cell",
+                    "form-field"
+                  ],
+                  "title": "Nodekind",
+                  "type": "string"
+                },
+                "operationId": {
+                  "pattern": "^[A-Za-z][A-Za-z0-9_-]{0,31}$",
+                  "title": "Operationid",
+                  "type": "string"
+                },
+                "path": {
+                  "minLength": 1,
+                  "title": "Path",
+                  "type": "string"
+                },
+                "physicalColumn": {
+                  "anyOf": [
+                    {
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "title": "Physicalcolumn"
+                },
+                "physicalRow": {
+                  "anyOf": [
+                    {
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "title": "Physicalrow"
+                },
+                "section": {
+                  "anyOf": [
+                    {
+                      "minimum": 1,
+                      "type": "integer"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "title": "Section"
+                },
+                "stability": {
+                  "enum": [
+                    "native",
+                    "derived",
+                    "positional"
+                  ],
+                  "title": "Stability",
+                  "type": "string"
+                },
+                "tableIndex": {
+                  "anyOf": [
+                    {
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "title": "Tableindex"
+                }
+              },
+              "required": [
+                "operationId",
+                "locatorKind",
+                "path",
+                "nodeKind",
+                "stability",
+                "section",
+                "tableIndex",
+                "logicalRow",
+                "logicalColumn",
+                "physicalRow",
+                "physicalColumn"
+              ],
+              "title": "MixedFormResolution",
+              "type": "object"
+            },
+            "_AgentOutputRef": {
+              "additionalProperties": false,
+              "properties": {
+                "filename": {
+                  "title": "Filename",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "filename"
+              ],
+              "title": "_AgentOutputRef",
+              "type": "object"
+            },
+            "_LegacyFormFillCompatibility": {
+              "additionalProperties": false,
+              "properties": {
+                "canonicalInput": {
+                  "minLength": 1,
+                  "title": "Canonicalinput",
+                  "type": "string"
+                },
+                "schemaVersion": {
+                  "const": "hwpx.formfill.v1",
+                  "title": "Schemaversion",
+                  "type": "string"
+                },
+                "status": {
+                  "const": "retained",
+                  "title": "Status",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "schemaVersion",
+                "status",
+                "canonicalInput"
+              ],
+              "title": "_LegacyFormFillCompatibility",
+              "type": "object"
+            },
+            "_PublicCommandResult": {
+              "additionalProperties": false,
+              "properties": {
+                "changedPropertyNames": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "title": "Changedpropertynames",
+                  "type": "array"
+                },
+                "commandId": {
+                  "minLength": 1,
+                  "title": "Commandid",
+                  "type": "string"
+                },
+                "generatedIdentityCount": {
+                  "minimum": 0,
+                  "title": "Generatedidentitycount",
+                  "type": "integer"
+                },
+                "ok": {
+                  "title": "Ok",
+                  "type": "boolean"
+                },
+                "op": {
+                  "minLength": 1,
+                  "title": "Op",
+                  "type": "string"
+                },
+                "parentPath": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "default": null,
+                  "title": "Parentpath"
+                },
+                "path": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "default": null,
+                  "title": "Path"
+                },
+                "warningCount": {
+                  "minimum": 0,
+                  "title": "Warningcount",
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "commandId",
+                "op",
+                "ok",
+                "warningCount",
+                "changedPropertyNames",
+                "generatedIdentityCount"
+              ],
+              "title": "_PublicCommandResult",
+              "type": "object"
+            },
+            "_ReceiptFile": {
+              "additionalProperties": false,
+              "properties": {
+                "filename": {
+                  "title": "Filename",
+                  "type": "string"
+                },
+                "revision": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "title": "Revision"
+                }
+              },
+              "required": [
+                "filename",
+                "revision"
+              ],
+              "title": "_ReceiptFile",
+              "type": "object"
+            },
+            "_ReceiptOutput": {
+              "additionalProperties": false,
+              "properties": {
+                "exists": {
+                  "title": "Exists",
+                  "type": "boolean"
+                },
+                "expectedRevision": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "title": "Expectedrevision"
+                },
+                "filename": {
+                  "title": "Filename",
+                  "type": "string"
+                },
+                "revision": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "title": "Revision"
+                },
+                "revisionMatched": {
+                  "anyOf": [
+                    {
+                      "type": "boolean"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "title": "Revisionmatched"
+                }
+              },
+              "required": [
+                "filename",
+                "revision",
+                "exists",
+                "expectedRevision",
+                "revisionMatched"
+              ],
+              "title": "_ReceiptOutput",
+              "type": "object"
+            },
+            "_ReceiptPlanSummary": {
+              "additionalProperties": false,
+              "properties": {
+                "inputRevision": {
+                  "pattern": "^sha256:[0-9a-f]{64}$",
+                  "title": "Inputrevision",
+                  "type": "string"
+                },
+                "planHash": {
+                  "pattern": "^sha256:[0-9a-f]{64}$",
+                  "title": "Planhash",
+                  "type": "string"
+                },
+                "requestHash": {
+                  "pattern": "^sha256:[0-9a-f]{64}$",
+                  "title": "Requesthash",
+                  "type": "string"
+                },
+                "schemaVersion": {
+                  "const": "hwpx.mixed-form-compiled-plan/v1",
+                  "title": "Schemaversion",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "schemaVersion",
+                "planHash",
+                "requestHash",
+                "inputRevision"
+              ],
+              "title": "_ReceiptPlanSummary",
+              "type": "object"
+            },
+            "_ReceiptValueVerification": {
+              "additionalProperties": false,
+              "properties": {
+                "checkCount": {
+                  "minimum": 0,
+                  "title": "Checkcount",
+                  "type": "integer"
+                },
+                "checks": {
+                  "items": {
+                    "additionalProperties": true,
+                    "type": "object",
+                    "properties": {}
+                  },
+                  "title": "Checks",
+                  "type": "array"
+                },
+                "matchedCount": {
+                  "minimum": 0,
+                  "title": "Matchedcount",
+                  "type": "integer"
+                },
+                "ok": {
+                  "anyOf": [
+                    {
+                      "type": "boolean"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "title": "Ok"
+                },
+                "status": {
+                  "enum": [
+                    "checked",
+                    "deferred"
+                  ],
+                  "title": "Status",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "ok",
+                "status",
+                "matchedCount",
+                "checkCount",
+                "checks"
+              ],
+              "title": "_ReceiptValueVerification",
+              "type": "object"
+            }
+          },
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CanonicalMixedFormApplyOutput"
+            },
+            {
+              "$ref": "#/$defs/LegacyFormFillApplyOutput"
+            }
+          ],
+          "description": "Canonical atomic apply or the retained ``hwpx.formfill.v1`` response.",
+          "title": "ApplyFormFillOutput",
+          "type": "object"
+        }
+      },
+      "apply_evalplan_fill": {
+        "outputSchema": {
+          "$defs": {
+            "FormVerificationReceipt": {
+              "additionalProperties": false,
+              "description": "Closed top-level public receipt envelope for form mutations/verifiers.",
+              "properties": {
+                "bytePreservation": {
+                  "additionalProperties": true,
+                  "title": "Bytepreservation",
+                  "type": "object",
+                  "properties": {}
+                },
+                "committed": {
+                  "title": "Committed",
+                  "type": "boolean"
+                },
+                "domain": {
+                  "additionalProperties": true,
+                  "title": "Domain",
+                  "type": "object",
+                  "properties": {}
+                },
+                "dryRun": {
+                  "title": "Dryrun",
+                  "type": "boolean"
+                },
+                "error": {
+                  "anyOf": [
+                    {
+                      "additionalProperties": true,
+                      "type": "object",
+                      "properties": {}
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "title": "Error"
+                },
+                "expectedTargets": {
+                  "items": {
+                    "additionalProperties": true,
+                    "type": "object",
+                    "properties": {}
+                  },
+                  "title": "Expectedtargets",
+                  "type": "array"
+                },
+                "idempotency": {
+                  "additionalProperties": true,
+                  "title": "Idempotency",
+                  "type": "object",
+                  "properties": {}
+                },
+                "memberDiff": {
+                  "additionalProperties": true,
+                  "title": "Memberdiff",
+                  "type": "object",
+                  "properties": {}
+                },
+                "ok": {
+                  "title": "Ok",
+                  "type": "boolean"
+                },
+                "openSafety": {
+                  "additionalProperties": true,
+                  "title": "Opensafety",
+                  "type": "object",
+                  "properties": {}
+                },
+                "operation": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "default": null,
+                  "title": "Operation"
+                },
+                "output": {
+                  "$ref": "#/$defs/_ReceiptOutput"
+                },
+                "package": {
+                  "additionalProperties": true,
+                  "title": "Package",
+                  "type": "object",
+                  "properties": {}
+                },
+                "phase": {
+                  "enum": [
+                    "apply",
+                    "verify",
+                    "domain-apply"
+                  ],
+                  "title": "Phase",
+                  "type": "string"
+                },
+                "plan": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/$defs/_ReceiptPlanSummary"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "realHancom": {
+                  "additionalProperties": true,
+                  "title": "Realhancom",
+                  "type": "object",
+                  "properties": {}
+                },
+                "reopen": {
+                  "additionalProperties": true,
+                  "title": "Reopen",
+                  "type": "object",
+                  "properties": {}
+                },
+                "resolutions": {
+                  "items": {
+                    "additionalProperties": true,
+                    "type": "object",
+                    "properties": {}
+                  },
+                  "title": "Resolutions",
+                  "type": "array"
+                },
+                "rollbackPreservation": {
+                  "anyOf": [
+                    {
+                      "additionalProperties": true,
+                      "type": "object",
+                      "properties": {}
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "default": null,
+                  "title": "Rollbackpreservation"
+                },
+                "rolledBack": {
+                  "title": "Rolledback",
+                  "type": "boolean"
+                },
+                "savePipeline": {
+                  "additionalProperties": true,
+                  "title": "Savepipeline",
+                  "type": "object",
+                  "properties": {}
+                },
+                "schemaVersion": {
+                  "const": "hwpx.form-verification-receipt/v1",
+                  "title": "Schemaversion",
+                  "type": "string"
+                },
+                "semanticDiff": {
+                  "additionalProperties": true,
+                  "title": "Semanticdiff",
+                  "type": "object",
+                  "properties": {}
+                },
+                "source": {
+                  "$ref": "#/$defs/_ReceiptFile"
+                },
+                "sourcePreservation": {
+                  "additionalProperties": true,
+                  "title": "Sourcepreservation",
+                  "type": "object",
+                  "properties": {}
+                },
+                "status": {
+                  "enum": [
+                    "committed",
+                    "dry-run",
+                    "failed",
+                    "replayed",
+                    "rolled-back",
+                    "structurally-verified",
+                    "verified"
+                  ],
+                  "title": "Status",
+                  "type": "string"
+                },
+                "valueVerification": {
+                  "$ref": "#/$defs/_ReceiptValueVerification"
+                }
+              },
+              "required": [
+                "schemaVersion",
+                "phase",
+                "status",
+                "ok",
+                "dryRun",
+                "committed",
+                "rolledBack",
+                "plan",
+                "source",
+                "output",
+                "sourcePreservation",
+                "resolutions",
+                "expectedTargets",
+                "valueVerification",
+                "package",
+                "reopen",
+                "openSafety",
+                "semanticDiff",
+                "memberDiff",
+                "bytePreservation",
+                "idempotency",
+                "savePipeline",
+                "domain",
+                "realHancom",
+                "error"
+              ],
+              "title": "FormVerificationReceipt",
+              "type": "object"
+            },
+            "_ReceiptFile": {
+              "additionalProperties": false,
+              "properties": {
+                "filename": {
+                  "title": "Filename",
+                  "type": "string"
+                },
+                "revision": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "title": "Revision"
+                }
+              },
+              "required": [
+                "filename",
+                "revision"
+              ],
+              "title": "_ReceiptFile",
+              "type": "object"
+            },
+            "_ReceiptOutput": {
+              "additionalProperties": false,
+              "properties": {
+                "exists": {
+                  "title": "Exists",
+                  "type": "boolean"
+                },
+                "expectedRevision": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "title": "Expectedrevision"
+                },
+                "filename": {
+                  "title": "Filename",
+                  "type": "string"
+                },
+                "revision": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "title": "Revision"
+                },
+                "revisionMatched": {
+                  "anyOf": [
+                    {
+                      "type": "boolean"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "title": "Revisionmatched"
+                }
+              },
+              "required": [
+                "filename",
+                "revision",
+                "exists",
+                "expectedRevision",
+                "revisionMatched"
+              ],
+              "title": "_ReceiptOutput",
+              "type": "object"
+            },
+            "_ReceiptPlanSummary": {
+              "additionalProperties": false,
+              "properties": {
+                "inputRevision": {
+                  "pattern": "^sha256:[0-9a-f]{64}$",
+                  "title": "Inputrevision",
+                  "type": "string"
+                },
+                "planHash": {
+                  "pattern": "^sha256:[0-9a-f]{64}$",
+                  "title": "Planhash",
+                  "type": "string"
+                },
+                "requestHash": {
+                  "pattern": "^sha256:[0-9a-f]{64}$",
+                  "title": "Requesthash",
+                  "type": "string"
+                },
+                "schemaVersion": {
+                  "const": "hwpx.mixed-form-compiled-plan/v1",
+                  "title": "Schemaversion",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "schemaVersion",
+                "planHash",
+                "requestHash",
+                "inputRevision"
+              ],
+              "title": "_ReceiptPlanSummary",
+              "type": "object"
+            },
+            "_ReceiptValueVerification": {
+              "additionalProperties": false,
+              "properties": {
+                "checkCount": {
+                  "minimum": 0,
+                  "title": "Checkcount",
+                  "type": "integer"
+                },
+                "checks": {
+                  "items": {
+                    "additionalProperties": true,
+                    "type": "object",
+                    "properties": {}
+                  },
+                  "title": "Checks",
+                  "type": "array"
+                },
+                "matchedCount": {
+                  "minimum": 0,
+                  "title": "Matchedcount",
+                  "type": "integer"
+                },
+                "ok": {
+                  "anyOf": [
+                    {
+                      "type": "boolean"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "title": "Ok"
+                },
+                "status": {
+                  "enum": [
+                    "checked",
+                    "deferred"
+                  ],
+                  "title": "Status",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "ok",
+                "status",
+                "matchedCount",
+                "checkCount",
+                "checks"
+              ],
+              "title": "_ReceiptValueVerification",
+              "type": "object"
+            },
+            "_SpecializedCompatibility": {
+              "additionalProperties": false,
+              "properties": {
+                "canonicalReceipt": {
+                  "const": "hwpx.form-verification-receipt/v1",
+                  "title": "Canonicalreceipt",
+                  "type": "string"
+                },
+                "status": {
+                  "enum": [
+                    "specialized-semantics-preserved",
+                    "specialized-verification-failed",
+                    "rolled-back"
+                  ],
+                  "title": "Status",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "status",
+                "canonicalReceipt"
+              ],
+              "title": "_SpecializedCompatibility",
+              "type": "object"
+            }
+          },
+          "additionalProperties": false,
+          "properties": {
+            "byteIdentical": {
+              "title": "Byteidentical",
+              "type": "boolean"
+            },
+            "changedParts": {
+              "items": {
+                "type": "string"
+              },
+              "title": "Changedparts",
+              "type": "array"
+            },
+            "compatibility": {
+              "$ref": "#/$defs/_SpecializedCompatibility"
+            },
+            "contentReport": {
+              "additionalProperties": true,
+              "title": "Contentreport",
+              "type": "object",
+              "properties": {}
+            },
+            "documentRevision": {
+              "anyOf": [
+                {
+                  "pattern": "^sha256:[0-9a-f]{64}$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Documentrevision"
+            },
+            "dryRun": {
+              "title": "Dryrun",
+              "type": "boolean"
+            },
+            "error": {
+              "anyOf": [
+                {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "properties": {}
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Error"
+            },
+            "expectedSkeleton": {
+              "title": "Expectedskeleton"
+            },
+            "needsReviewNotes": {
+              "items": {
+                "type": "string"
+              },
+              "title": "Needsreviewnotes",
+              "type": "array"
+            },
+            "ok": {
+              "title": "Ok",
+              "type": "boolean"
+            },
+            "openSafety": {
+              "anyOf": [
+                {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "properties": {}
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Opensafety"
+            },
+            "outputPath": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Outputpath"
+            },
+            "renderVerdict": {
+              "anyOf": [
+                {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "properties": {}
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Renderverdict"
+            },
+            "rolledBack": {
+              "title": "Rolledback",
+              "type": "boolean"
+            },
+            "rubricNeedsReview": {
+              "minimum": 0,
+              "title": "Rubricneedsreview",
+              "type": "integer"
+            },
+            "scorecard": {
+              "anyOf": [
+                {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "properties": {}
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Scorecard"
+            },
+            "skipped": {
+              "items": {},
+              "title": "Skipped",
+              "type": "array"
+            },
+            "transcript": {
+              "items": {},
+              "title": "Transcript",
+              "type": "array"
+            },
+            "verificationReceipt": {
+              "$ref": "#/$defs/FormVerificationReceipt"
+            },
+            "verificationReport": {
+              "anyOf": [
+                {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "properties": {}
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Verificationreport"
+            }
+          },
+          "required": [
+            "ok",
+            "dryRun",
+            "outputPath",
+            "changedParts",
+            "byteIdentical",
+            "skipped",
+            "rolledBack",
+            "verificationReceipt",
+            "compatibility",
+            "transcript",
+            "expectedSkeleton",
+            "contentReport",
+            "rubricNeedsReview",
+            "needsReviewNotes"
+          ],
+          "title": "ApplyEvalplanFillOutput",
+          "type": "object"
+        }
+      },
+      "search_and_replace": {
+        "description": "문서에서 텍스트를 치환합니다. dry_run=True이면 원본을 저장하지 않습니다."
+      },
+      "batch_replace": {
+        "description": "여러 치환 규칙을 순서대로 적용합니다. dry_run=True이면 원본을 저장하지 않습니다."
+      },
+      "verify_toc": {
+        "description": "네이티브 차례/상호참조의 캐시 쪽번호를 검증합니다.\n\nverify_render=True면 실제 한컴 렌더로 캐시 vs 실제 페이지를 대조해\ntoc_correctness_ratio를 산출합니다(오라클 없으면 정직하게 unverified).\nrefresh=True면 검증 전에 한컴을 열어 dirty 필드를 재계산·저장합니다\n(macOS GUI 오라클 필요; dirty 재생성 직후 같은 세션 렌더는 이 한컴\n빌드가 크래시하므로 refresh와 render는 별도 세션으로 수행됩니다)."
+      },
+      "scan_personal_info": {
+        "description": "문서/텍스트의 개인정보(PII)를 탐지하는 read-only 감사 (원본값 미노출).\n\n기계검증 세트(주민등록번호·휴대폰·이메일·카드)는 항상 high-confidence, 맥락형(계좌·주소·이름)은\n라벨 게이트 low-confidence. 반환은 유형별 건수 + **마스킹된 예시만** — 원본 PII는 절대 반환하지 않습니다.\n마스킹은 따로 하지 않고 이 도구는 탐지/감사만 합니다(마스킹은 fill/merge/extract 도구의 `mask` 기본 ON)."
+      },
+      "verify_question_splits": {
+        "description": "한컴 렌더로 시험지 .hwpx의 문항이 단/쪽 경계에서 잘렸는지(문항-split) 검증합니다.\n\n오라클이 없으면 ``renderChecked=false`` 로 정직하게 degrade 합니다(임의 0 금지).\n한컴이 본문을 벡터 커브로 export 해 추출 텍스트에 조판 문항이 0개면(학교 원안지\n양식에서 관측) ``splits=null`` + ``needsReview=true`` 로 보고하고 렌더 이미지 기반\n시각 검증을 요구합니다. ``valid_question_numbers`` 로 측정 대상 문항을 한정하면 양식\nchrome(예: \"2026.\" 연도)이 가짜 문항 블록을 열지 않습니다."
+      },
+      "check_seal_compliance": {
+        "description": "직인이 발신명의 끝글자에 규칙대로 찍혔는지 pass/fail 검사 (FR-003).\n\n한컴으로 렌더해 직인 이미지의 실제 위치를 발신명의 앵커와 비교합니다(중심 tol 이내 +\n의도치 않은 글자 가림 없음). 평가자가 그대로 돌릴 수 있는 차별적 검사 — 잘 찍힌 직인은\npass, 어긋난 직인은 fail. 오라클이 없으면 ``renderChecked=false`` 로 degrade 합니다."
+      },
+      "doc_diff": {
+        "description": "두 문서 또는 문단 목록의 LCS 기반 신구 paragraph diff를 반환합니다.",
+        "signature": "(old_filename: 'str' = None, new_filename: 'str' = None, old_paragraphs: 'list[str]' = None, new_paragraphs: 'list[str]' = None) -> 'dict'",
+        "inputSchema": {
+          "additionalProperties": false,
+          "properties": {
+            "new_filename": {
+              "default": null,
+              "title": "New Filename",
+              "type": "string"
+            },
+            "new_paragraphs": {
+              "default": null,
+              "items": {
+                "type": "string"
+              },
+              "title": "New Paragraphs",
+              "type": "array"
+            },
+            "old_filename": {
+              "default": null,
+              "title": "Old Filename",
+              "type": "string"
+            },
+            "old_paragraphs": {
+              "default": null,
+              "items": {
+                "type": "string"
+              },
+              "title": "Old Paragraphs",
+              "type": "array"
+            }
+          },
+          "required": [],
+          "title": "doc_diffArguments",
+          "type": "object"
+        }
+      },
+      "inspect_official_document_style": {
+        "description": "공문서 작성규정 lint를 실행하고 위반별 수정 제안을 반환합니다.",
+        "signature": "(filename: 'str' = None, paragraphs: 'list[str]' = None, document_plan: 'dict' = None) -> 'dict'",
+        "inputSchema": {
+          "additionalProperties": false,
+          "properties": {
+            "document_plan": {
+              "additionalProperties": true,
+              "default": null,
+              "properties": {},
+              "title": "Document Plan",
+              "type": "object"
+            },
+            "filename": {
+              "default": null,
+              "title": "Filename",
+              "type": "string"
+            },
+            "paragraphs": {
+              "default": null,
+              "items": {
+                "type": "string"
+              },
+              "title": "Paragraphs",
+              "type": "array"
+            }
+          },
+          "required": [],
+          "title": "inspect_official_document_styleArguments",
+          "type": "object"
+        }
+      },
+      "package_get_text": {
+        "description": "[고급] 특정 패키지 파트의 텍스트를 조회합니다.",
+        "signature": "(filename: 'str', part_name: 'str', max_chars: 'int' = 5000) -> 'dict'",
+        "inputSchema": {
+          "additionalProperties": false,
+          "properties": {
+            "filename": {
+              "title": "Filename",
+              "type": "string"
+            },
+            "max_chars": {
+              "default": 5000,
+              "title": "Max Chars",
+              "type": "integer"
+            },
+            "part_name": {
+              "title": "Part Name",
+              "type": "string"
+            }
+          },
+          "required": [
+            "filename",
+            "part_name"
+          ],
+          "title": "package_get_textArguments",
+          "type": "object"
+        }
+      },
+      "package_get_xml": {
+        "description": "[고급] 특정 패키지 파트의 XML을 조회합니다.",
+        "signature": "(filename: 'str', part_name: 'str', max_chars: 'int' = 5000) -> 'dict'",
+        "inputSchema": {
+          "additionalProperties": false,
+          "properties": {
+            "filename": {
+              "title": "Filename",
+              "type": "string"
+            },
+            "max_chars": {
+              "default": 5000,
+              "title": "Max Chars",
+              "type": "integer"
+            },
+            "part_name": {
+              "title": "Part Name",
+              "type": "string"
+            }
+          },
+          "required": [
+            "filename",
+            "part_name"
+          ],
+          "title": "package_get_xmlArguments",
+          "type": "object"
+        }
+      },
+      "object_find_by_attr": {
+        "description": "[고급] 문서 XML에서 속성을 검색합니다.",
+        "signature": "(filename: 'str', attr_name: 'str', attr_value: 'str' = None, max_results: 'int' = 20) -> 'dict'",
+        "inputSchema": {
+          "additionalProperties": false,
+          "properties": {
+            "attr_name": {
+              "title": "Attr Name",
+              "type": "string"
+            },
+            "attr_value": {
+              "default": null,
+              "title": "Attr Value",
+              "type": "string"
+            },
+            "filename": {
+              "title": "Filename",
+              "type": "string"
+            },
+            "max_results": {
+              "default": 20,
+              "title": "Max Results",
+              "type": "integer"
+            }
+          },
+          "required": [
+            "filename",
+            "attr_name"
+          ],
+          "title": "object_find_by_attrArguments",
+          "type": "object"
+        }
+      },
+      "object_find_by_tag": {
+        "description": "[고급] 문서 XML에서 태그를 검색합니다.",
+        "signature": "(filename: 'str', tag_name: 'str', max_results: 'int' = 20) -> 'dict'",
+        "inputSchema": {
+          "additionalProperties": false,
+          "properties": {
+            "filename": {
+              "title": "Filename",
+              "type": "string"
+            },
+            "max_results": {
+              "default": 20,
+              "title": "Max Results",
+              "type": "integer"
+            },
+            "tag_name": {
+              "title": "Tag Name",
+              "type": "string"
+            }
+          },
+          "required": [
+            "filename",
+            "tag_name"
+          ],
+          "title": "object_find_by_tagArguments",
+          "type": "object"
+        }
+      }
+    },
+    "baselineClassification": {}
+  }
+}
