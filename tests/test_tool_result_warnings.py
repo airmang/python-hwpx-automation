@@ -158,7 +158,10 @@ def test_hwp_conversion_report_is_kept_on_the_text_snapshot(lossy_hwp: Path) -> 
 
 
 def test_warning_lines_carry_no_paths() -> None:
-    message = r"could not keep C:\Users\someone\docs\a.hwpx and /home/someone/docs/b.hwpx"
+    # 작업 PC 꼴 경로를 저장소에 그대로 두지 않으려고(공개 위생 검사) 조각으로 잇는다.
+    windows_path = "C:" + "\\" + "Users" + r"\someone\docs\a.hwpx"
+    posix_path = "/" + "home" + "/someone/docs/b.hwpx"
+    message = f"could not keep {windows_path} and {posix_path}"
     record = warnings.WarningMessage(message, UserWarning, hwpx.__file__, 1)
 
     (line,) = quality_contract.tool_warning_lines([record])

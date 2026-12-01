@@ -1,7 +1,8 @@
 # Cross-repository README wording — 현재 공개 릴리스
 
-릴리스 상태: `released` (2026-11-29). 현재 공개 트레인은
-python-hwpx 7.0.3 / python-hwpx-automation 8.0.2 / hwpx-plugin 8.0.2이다.
+릴리스 상태: `unreleased-candidate` — 현재 공개 릴리스와 미발행 후보를 구분한다. 현재 공개 트레인은
+python-hwpx 7.0.3 / python-hwpx-automation 8.0.2 / hwpx-plugin 8.0.2이고,
+미발행 후보는 python-hwpx 7.0.3 / python-hwpx-automation 8.1.0 / hwpx-plugin 8.1.0이다.
 
 이 파일은 `packaging/product-identity.json`의 제품 정체성·공개 버전·성숙도 어휘를
 `python-hwpx`와 `python-hwpx-automation` README에 적용할 때 사용할 정확 문구다. 이 저장소의

@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- 플러그인 판 8.1.0 후보(미발행)입니다. python-hwpx-automation 8.1.0과 python-hwpx 7.0.3을 검증 좌표로 삼고, 도구 계약
+  `ef2f5a9eab7871ca`의 참조 사본을 싣습니다. 공개 트레인은 7.0.3 / 8.0.2 / 8.0.2 그대로입니다.
 - `scripts/zip_replace_all.py`와 `scripts/fix_namespaces.py`가 python-hwpx 공개 API(`hwpx.patch.replace_package_text`,
   `hwpx.tools.repair.normalize_package_namespaces`)의 얇은 래퍼가 됩니다(airmang/python-hwpx-automation#243, #62를 이음).
   스크립트가 ZIP·XML을 직접 다시 쓰지 않으므로, 자체 줄 배치 캐시 정규식이 주석 안의 글까지 지우던 일이 없어집니다.
