@@ -43,6 +43,9 @@ def _error_from_exception(exc: BaseException, *, target: str | None = None) -> A
         code = exc.code
         message = str(exc)
         target = exc.target or target
+    elif isinstance(exc, FileNotFoundError):
+        code = "not_found"  # a document that is not there, said as such (#246)
+        message = "the named document does not exist"
     elif isinstance(exc, (KeyError, IndexError, TypeError, ValueError)):
         code = "invariant_violation"
         message = str(exc) or type(exc).__name__
@@ -248,7 +251,8 @@ def _validate_apply_commands_input(
             target="batch.input.filename",
         )
     _refuse_existing_hwp_output(output_path, target="batch.output.filename")
-    if output_path.exists() and not normalized["output"]["overwrite"] and not normalized["dryRun"]:
+    # A dry run refuses what the real call refuses (#246).
+    if output_path.exists() and not normalized["output"]["overwrite"]:
         raise AgentContractError(
             "invariant_violation", "output exists and overwrite is false", target="batch.output.filename"
         )

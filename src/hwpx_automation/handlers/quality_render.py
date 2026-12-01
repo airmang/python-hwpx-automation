@@ -16,6 +16,7 @@ from hwpx import (
     doc_diff as build_hwpx_doc_diff,
 )
 
+from .. import quality as quality_contract
 from ..configuration import env_float, env_value
 from ..core.document import open_doc
 from ..core.locations import PARAGRAPH_PLACES, PLACE_LABELS
@@ -72,6 +73,26 @@ def _fastmcp_tool_names() -> list[str]:
     return list(snapshot_runtime_tools(RUNTIME_SERVICES.require_mcp()))
 
 
+def _with_inspection_verdict(report: Any) -> Any:
+    """A quality report as a check tool's result (#244): ``status`` is ``failed`` when a check
+    failed (``pass`` false), ``unverified`` when the checks passed but the report still needs a
+    visual review it did not render, else ``verified``. A report's own ``status`` word is kept
+    as ``qualityStatus``."""
+
+    if not isinstance(report, dict):
+        return report
+    payload = dict(report)
+    if "status" in payload:
+        payload["qualityStatus"] = payload.pop("status")
+    passed = payload.get("pass")
+    visual_pending = bool(payload.get("visual_review_required")) and payload.get("render_checked") is not True
+    if passed is False:
+        return quality_contract.with_verdict(payload, measured=True, passed=False)
+    if not isinstance(passed, bool) or visual_pending:
+        return quality_contract.with_verdict(payload, measured=False, passed=None)
+    return quality_contract.with_verdict(payload, measured=True, passed=True)
+
+
 def inspect_document_authoring_quality(
     filename: str,
     document_plan: dict = None,
@@ -80,11 +101,13 @@ def inspect_document_authoring_quality(
 ) -> dict:
     """document-plan 기반 생성물의 reopen/package/schema 품질 근거를 조회합니다."""
     path = resolve_path(filename)
-    return _inspect_authoring_quality(
-        path,
-        document_plan=document_plan,
-        quality_profile=quality_profile,
-        profile=profile,
+    return _with_inspection_verdict(
+        _inspect_authoring_quality(
+            path,
+            document_plan=document_plan,
+            quality_profile=quality_profile,
+            profile=profile,
+        )
     )
 
 
@@ -96,15 +119,15 @@ def inspect_operating_plan_quality(
     """운영 계획서 제출 후보의 file-only 품질 프로필을 반환합니다."""
     path = resolve_path(filename)
     if inspect_operating_plan_document_quality is not None:
-        return inspect_operating_plan_document_quality(
-            path, plan=document_plan, profile=profile
+        return _with_inspection_verdict(
+            inspect_operating_plan_document_quality(path, plan=document_plan, profile=profile)
         )
     report = _inspect_authoring_quality(
         path,
         document_plan=document_plan,
         quality_profile={"name": "operating_plan", **dict(profile or {})},
     )
-    return report.get("profiles", {}).get("operating_plan", report)
+    return _with_inspection_verdict(report.get("profiles", {}).get("operating_plan", report))
 
 
 def inspect_official_document_style(
@@ -120,13 +143,17 @@ def inspect_official_document_style(
         )
     if filename:
         path = resolve_path(filename)
-        return _with_document_state(
-            mask_read_result(inspect_hwpx_official_document_style(path), mask), path
+        return _with_inspection_verdict(
+            _with_document_state(mask_read_result(inspect_hwpx_official_document_style(path), mask), path)
         )
     if document_plan is not None:
-        return mask_read_result(inspect_hwpx_official_document_style(document_plan or {}), mask)
+        return _with_inspection_verdict(
+            mask_read_result(inspect_hwpx_official_document_style(document_plan or {}), mask)
+        )
     if paragraphs is not None:
-        return mask_read_result(inspect_hwpx_official_document_style(paragraphs or []), mask)
+        return _with_inspection_verdict(
+            mask_read_result(inspect_hwpx_official_document_style(paragraphs or []), mask)
+        )
     raise ValueError("filename, document_plan, or paragraphs is required")
 
 
@@ -223,11 +250,13 @@ def inspect_reference_consistency(
     """붙임 참조와 표/그림 번호 연속성의 의미 수준 정합성을 검사합니다."""
     if filename:
         path = resolve_path(filename)
-        return _with_document_state(inspect_hwpx_reference_consistency(path), path)
+        return _with_inspection_verdict(
+            _with_document_state(inspect_hwpx_reference_consistency(path), path)
+        )
     if document_plan is not None:
-        return inspect_hwpx_reference_consistency(document_plan or {})
+        return _with_inspection_verdict(inspect_hwpx_reference_consistency(document_plan or {}))
     if paragraphs is not None:
-        return inspect_hwpx_reference_consistency(paragraphs or [])
+        return _with_inspection_verdict(inspect_hwpx_reference_consistency(paragraphs or []))
     raise ValueError("filename, document_plan, or paragraphs is required")
 
 
@@ -237,8 +266,8 @@ def inspect_document_quality(filename: str, rubric: str = "proposal") -> dict:
         raise ValueError("rubric must be 'proposal'")
     path = resolve_path(filename)
     if inspect_proposal_document_quality is not None:
-        return inspect_proposal_document_quality(path)
-    return _proposal_quality_fallback(path)
+        return _with_inspection_verdict(inspect_proposal_document_quality(path))
+    return _with_inspection_verdict(_proposal_quality_fallback(path))
 
 
 def render_preview(

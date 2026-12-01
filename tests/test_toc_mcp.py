@@ -87,7 +87,8 @@ def test_verify_toc_detects_structural_conflict(tmp_path: Path) -> None:
     report = server.verify_toc(str(src))
     assert report["structural"]["internally_consistent"] is False
     assert report["verdict"] == "stale_detected_structurally"
-    assert report["ok"] is False
+    # 8.1 (#244): a stale TOC is the check's answer (status failed), not a failed call.
+    assert report["ok"] is True and report["status"] == "failed"
 
 
 def test_toc_tools_reject_non_hwpx(tmp_path: Path) -> None:

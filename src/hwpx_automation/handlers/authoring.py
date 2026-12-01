@@ -189,8 +189,11 @@ def _save_generated_document(
     tmp_path = Path(tmp_name)
     try:
         os.close(fd)
-        report = quality_contract.save_through_pipeline(doc, tmp_path, quality=quality)
+        with quality_contract.collect_save_receipts() as receipts:
+            report = quality_contract.save_through_pipeline(doc, tmp_path, quality=quality)
         verification = build_hwpx_verification_report(tmp_path)
+        if receipts:
+            verification["mutationReport"] = quality_contract.mutation_receipt_payload(receipts[-1])
         if not verification["openSafety"]["ok"]:
             raise RuntimeError(
                 "generated HWPX failed open-safety verification: "
@@ -436,6 +439,8 @@ def _create_document_from_plan_impl(
     suffix = Path(filename).suffix.lower()
     if suffix and suffix != ".hwpx":
         return {
+            "ok": False,  # a refusal: the MCP call becomes an error with this code and reason (#244)
+            "errorCode": "INVALID_ARGUMENT",
             "filename": filename,
             "created": False,
             "error": f"unsupported output format {suffix!r}; only .hwpx is supported",
@@ -445,6 +450,8 @@ def _create_document_from_plan_impl(
     validation = validate_hwpx_document_plan(document_plan or {})
     if not validation.ok:
         return {
+            "ok": False,  # a refusal: the MCP call becomes an error with this code and reason (#244)
+            "errorCode": "INVALID_ARGUMENT",
             "filename": filename,
             "created": False,
             "error": "document plan failed validation",
@@ -714,6 +721,8 @@ def create_comparison_table_document(
     validation = validate_hwpx_document_plan(document_plan)
     if not validation.ok:
         return {
+            "ok": False,  # a refusal: the MCP call becomes an error with this code and reason (#244)
+            "errorCode": "INVALID_ARGUMENT",
             "filename": filename,
             "created": False,
             "error": "comparison table plan failed validation",

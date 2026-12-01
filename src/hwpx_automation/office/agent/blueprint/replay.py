@@ -412,7 +412,8 @@ def _replay_load_target(
     output_before = _output_fingerprint(output_path)
     state.output_before = output_before
     _refuse_existing_hwp_output(output_path, target="target.output")
-    if output_before["exists"] and not normalized["target"]["overwrite"] and not normalized["dryRun"]:
+    # A dry run refuses what the real replay refuses (#246).
+    if output_before["exists"] and not normalized["target"]["overwrite"]:
         raise AgentContractError("identity_collision", "replay output already exists", target="target.output")
     if not output_path.parent.exists():
         raise AgentContractError("not_found", "replay output parent does not exist", target="target.output")

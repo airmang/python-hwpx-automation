@@ -18,6 +18,10 @@
   `tablePageFlow.findings`에 표 경로, 하한·쪽 본문 높이(mm), 그대로 보낼 `set` 명령(`suggestedCommand`)을 싣는다.
 - 스킬 안내(`references/api.md`, `workflows-forms.md`): 엔진을 직접 쓰면 칸을 채운 뒤 저장 전에 `fix_page_overflow()`를 부르고,
   잘린 표를 그대로 넘기지 않는다.
+- `tests/test_verdict_tools_without_oracle.py`: 오라클 없이 모든 `verify_*`·`inspect_*`·`check_*`를 MCP 관문으로 돌려 통과로
+  읽히는 미측정이 없음을 본다. `tests/test_tool_result_warnings.py`: python-hwpx의 `warnings.warn` 자리를 모두 세어 그 길을
+  타는 도구(또는 닿지 않는 까닭)와 맞춘다. `tests/test_dry_run_matches_real.py`: dry_run 있는 쓰기 도구 41개와 분석·적용 쌍
+  3개에 같은 입력을 주어 같은 판정, 원본 바이트 동일, 폴더 목록 동일을 본다(남은 어긋남 0).
 
 ### Changed
 
@@ -42,13 +46,29 @@
 - 개인정보 탐지기가 점·공백으로 나눈 휴대폰 번호, `(010)`·`+82-10` 표기, 전각 숫자·줄표, 공백을 낀 주민등록번호,
   외국인등록번호(뒷자리 5~8), 점으로 나눈 카드 번호, 전각 `＠` 이메일도 잡는다(#248). 탐지 형식 표는
   `docs/masking-contract.md`에 있고 시험이 표와 결과를 견준다.
+- 도구 결과의 `ok`는 모든 도구에서 "호출이 요청받은 일을 끝냈다" 하나의 뜻이다(#244, `docs/tool-result-semantics.md`).
+  검사 도구(`verify_*`·`inspect_*`·`check_*`)는 판정을 `status`(`verified`·`failed`·`unverified`)로 답하고 `ok`는 늘 true다.
+  렌더하지 못한 `verify_form_fill`(옛 두 파일 경로)·`verify_toc`·`verify_question_splits`·`check_seal_compliance`는
+  `unverified`이고 잴 수 없던 판정 필드(`overflowDetected` 등)는 null이다(전에는 앞의 셋이 `ok: true`, 직인 검사는 `ok: false`).
+  찾은 문제(직인 어긋남, 낡은 차례, 채움 잔존)는 MCP 오류가 아니라 `status: failed` 결과다. 품질 보고의 원래 `status`
+  낱말(`ready`·`needs_revision`)은 `qualityStatus`로 옮겼다.
+- 편집 결과의 `verificationReport.ok`는 열기 안전 검사와 필수 부분만 본다. 문서에 있던 자리표시 꼴 글(`{{이름}}`, `○○○`)이나
+  의심 글 모양은 `warnings`에만 적는다(전에는 그런 글이 있는 문서의 모든 편집이 `ok: false`였다). `status`가 더해졌다.
+- `dry_run`이 실제 실행과 같은 판정을 낸다(#246): 읽기 전용 대상은 둘 다 `PERMISSION_DENIED`, 저장 관문 거부는 둘 다 같은
+  오류(전에는 dry_run이 `wouldSave: false` 결과), 아직 없는 폴더 안의 새 출력은 둘 다 성공, 이미 있는 출력(overwrite=false)은
+  `apply_document_commands`·`replay_document_blueprint`·`hwpx --dry-run`에서도 거부. 미리보기 임시 파일은 대상 폴더가 아니라
+  개인 임시 폴더에 둔다. 읽기 전용 표시가 된 대상은 실제 쓰기도 모든 플랫폼에서 쓰기 전에 거부한다.
+- 거부가 성공 모양으로 오지 않는다: `create_document_from_plan`·`create_government_report_document`·
+  `create_comparison_table_document`의 거부(비 .hwpx 출력, 계획 검증 실패)는 `INVALID_ARGUMENT` MCP 오류다.
+  `expected_revision`이 다른 거부는 `stale_revision`, TOC 도구의 비 HWPX 거부는 `HWPX_PACKAGE_REQUIRED`,
+  `verify_question_splits`의 잘못된 정규식은 `INVALID_ARGUMENT`이다(전에는 모두 `TOOL_EXECUTION_FAILED`).
+- 도구 계약(설명·출력 스키마)이 바뀐다. 바뀐 도구와 내용은 8.1 delta에 있다.
 
 ### Fixed
 
 - ingest(`document_to_markdown`·`document_extract_json`)의 `left_out`·`lossiness`가 숨은 설명과, python-hwpx 7이 메모
   필드에만 쓰는 메모를 센다. 그런 글이 빠지면 `lossiness: "low"`로 보고하지 않는다(#245).
 - `scan_personal_info`의 설명과 `note`가 탐지 형식과 가림 인자를 사실대로 적는다(#248).
-
 - 문서(.hwpx/.hwp) 바이트를 디스크에 쓰는 곳이 게시 모듈(`hwpx_automation.workspace`의 `publish_document_bytes`·`publish_document_file`)
   하나로 모였다(#241). 이미 있는 `.hwp` 거부, 이미 있는 출력의 `.bak`(지금 규칙 그대로), 원자적 쓰기, 쓴 뒤 검사가 실패하면 되돌리기가
   그 안에 있다. 생성 도구 넷·`add_tracked_edit`·`copy_document`·`mail_merge`·`compose_exam`·`apply_form_fill`(옛 인자)·
@@ -68,6 +88,17 @@
   `normalize_package_namespaces`)의 얇은 래퍼가 되어 ZIP·XML을 직접 다시 쓰지 않는다(#243). `--inplace`·`--backup`·열기 안전 검사는
   그대로이고 `.bak`은 결과가 검사를 통과한 뒤에 만든다. `check_product_boundary.py`와 `tests/test_document_write_sites.py`가
   승인 스크립트의 ZIP 쓰기를 막는다.
+- python-hwpx가 파이썬 경고로만 알리던 것이 도구 결과에 실린다(#244): MCP 호출 관문이 호출 동안의 `UserWarning`·
+  `RuntimeWarning`을 결과 `warnings`(오류면 `data.warnings`)에 더한다. 예: 구역이 둘인 문서의 `set_page_setup`이 마지막 구역만
+  바꿈, 꼬리말을 새로 써서 쪽 번호가 지워짐, `.hwp`를 열 때 옮기지 못한 내용·읽으며 건너뛴 손상 흔적.
+- 편집·생성 도구 결과의 `verificationReport.mutationReport`(생성은 `verification.mutationReport`)에 python-hwpx 저장 영수증
+  (`actualMode`·`changedParts`·`preservation`·`verification`·`unverified`·`notices`)을 싣는다(#244).
+- `.hwp` 읽기가 python-hwpx 변환 보고(`unconverted`·`dropped`·`damaged`)를 버리지 않는다(#244). `.hwp`→`.hwpx` 변환 결과의
+  경고에 손상 흔적(`damaged`)도 적는다.
+- 도구의 `ok: false` 보고가 MCP 오류가 될 때 `error.details`에 거부 코드(`refusalCode`)·사유(`reason`)·실패한 단계
+  (`failedStepId`, `stepError`)·오류 목록·계획 검증·다음 단계 안내를 싣는다(#246). 절대 경로는 `<path>`로 바꾼다.
+- `analyze_form_fill`(옛 경로)이 `apply_form_fill`이 거부할 대상(이미 있는 `.hwp`, 원본 제자리)을 분석에서 거부한다(#246).
+  `apply_document_commands`의 없는 입력 문서는 `not_found`로 답한다.
 - 평가계획 채우기가 python-hwpx 바이트 패치를 부를 때, 엔진이 `partial=`를 받으면 부분 적용을 이름으로 요구하고(python-hwpx 7.1 대비),
   열기 안전 관문에 떨어진 결과는 입력 바이트를 이어 쓴다.
 

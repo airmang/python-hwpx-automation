@@ -74,6 +74,13 @@ def _report_items(report: Any) -> tuple[List[str], List[str]]:
             "HWPX에 대응 요소가 없어 버린 데이터: "
             + ", ".join(f"{kind} {count}개" for kind, count in sorted(dropped.items()))
         )
+    damaged: Mapping[str, int] = getattr(report, "damaged", None) or {}
+    if damaged:
+        # python-hwpx 7.1: signs of a damaged file the reader read past (#244).
+        notes.append(
+            "원본 .hwp에 손상 흔적이 있어 읽으며 건너뛴 곳이 있습니다(옮긴 문서에 빠진 내용이 있을 수 있음): "
+            + ", ".join(f"{kind} {count}개" for kind, count in sorted(damaged.items()))
+        )
     return skipped, notes
 
 

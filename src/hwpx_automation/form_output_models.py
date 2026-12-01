@@ -57,6 +57,8 @@ class CanonicalMixedFormAnalysisOutput(_StrictOutput):
     resolutions: list[MixedFormResolution]
     open_safety: dict[str, Any] = Field(alias="openSafety")
     next_tool: Literal["apply_form_fill"] = Field(alias="nextTool")
+    #: Python warnings python-hwpx raised during the call (added by the MCP call gate, #244).
+    warnings: list[str] | None = None
 
 
 class _LegacyFormFillCompatibility(_StrictOutput):
@@ -117,6 +119,8 @@ class CanonicalMixedFormApplyOutput(_StrictOutput):
         alias="verificationReceipt"
     )
     open_safety: dict[str, Any] = Field(alias="openSafety")
+    #: Python warnings python-hwpx raised during the call (added by the MCP call gate, #244).
+    warnings: list[str] | None = None
 
 
 class LegacyFormFillApplyOutput(_LegacyOutput):
@@ -140,6 +144,8 @@ class _LegacyRenderCompatibility(_StrictOutput):
 class LegacyFormFillVerifyOutput(_LegacyOutput):
     render_checked: bool = Field(alias="renderChecked")
     ok: bool
+    #: verified / failed / unverified (no render: unverified, its detections null; #244).
+    status: Literal["verified", "failed", "unverified"]
     compatibility: _LegacyRenderCompatibility
 
 
@@ -187,6 +193,8 @@ class _SpecializedFormOutput(_StrictOutput):
         pattern=_REVISION_PATTERN,
     )
     error: dict[str, Any] | None = None
+    #: Python warnings python-hwpx raised during the call (added by the MCP call gate, #244).
+    warnings: list[str] | None = None
 
 
 class ApplyTableOpsOutput(_SpecializedFormOutput):

@@ -231,7 +231,7 @@ def verify_form_fill(
         Field(pattern=r"^sha256:[0-9a-f]{64}$"),
     ] = None,
 ) -> VerifyFormFillOutput:
-    """Compiled mixed-form 결과를 검증합니다. filename/before_path는 렌더 호환 경로입니다."""
+    """Compiled mixed-form 결과를 검증합니다. filename/before_path는 렌더 호환 경로입니다. 판정은 status(verified|failed|unverified)로 답하고, 렌더하지 못해 잴 수 없던 값은 null입니다."""
 
     if plan is not None:
         if filename is not None or before_path is not None:
@@ -254,8 +254,16 @@ def verify_form_fill(
         raise ValueError("provide plan or both filename and before_path")
     if expected_output_revision is not None:
         raise ValueError("expected_output_revision requires plan")
-    result = RUNTIME_SERVICES.ops.verify_form_fill(
+    report = RUNTIME_SERVICES.ops.verify_form_fill(
         resolve_path(filename), resolve_path(before_path), require=require
+    )
+    # A render that did not happen is unverified, never a pass: its detections are null (#244).
+    measured = report.get("renderChecked") is True
+    result = quality_contract.with_verdict(
+        report,
+        measured=measured,
+        passed=bool(report.get("ok")) if measured else None,
+        unmeasured_fields=("overflowDetected", "overlapDetected", "pageCountChanged"),
     )
     result["compatibility"] = {
         "status": "retained-render-verifier",
@@ -317,17 +325,18 @@ def inspect_fill_residue(
     blank_path: str | None = None,
     mask: bool = False,
 ) -> dict:
-    """채움본의 삭제색 안내문·미수정 샘플·placeholder 잔존을 검사합니다.
+    """채움본의 삭제색 안내문·미수정 샘플·placeholder 잔존을 검사합니다. 잔존이 있으면 status=failed입니다.
 
     본문·표 칸·글상자·캡션·머리말·꼬리말·각주·미주·메모·바탕쪽·숨은 설명을 보고(`scanned`),
     보지 않은 자리는 `notScanned`에 적습니다. mask=True면 결과 글의 개인정보(기계세트: 주민등록번호·휴대폰·이메일·카드)를 가립니다(기본 False: 원문이 이 도구의 계약)."""
 
+    report = RUNTIME_SERVICES.ops.inspect_fill_residue(
+        resolve_path(filename),
+        blank_path=resolve_path(blank_path) if blank_path else None,
+    )
+    # Residue found is the check's answer (status "failed"), not a failed call (#244).
     return mask_read_result(
-        RUNTIME_SERVICES.ops.inspect_fill_residue(
-            resolve_path(filename),
-            blank_path=resolve_path(blank_path) if blank_path else None,
-        ),
-        mask,
+        quality_contract.with_verdict(report, measured=True, passed=bool(report.get("ok"))), mask
     )
 
 

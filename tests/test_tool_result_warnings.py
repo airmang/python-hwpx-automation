@@ -1,0 +1,187 @@
+# SPDX-License-Identifier: Apache-2.0
+"""python-hwpx's warnings reach the tool result (#244).
+
+python-hwpx says some things only in a Python warning. The MCP call gate
+(``runtime._strict_call_tool_handler``) records the warnings raised while a tool runs and puts
+them in the result's ``warnings``. This is the contract test: every ``warnings.warn`` in
+python-hwpx is listed below with the tool path that reaches it (and a test here), or why no tool
+reaches it. A new warning in python-hwpx fails the count until it is listed.
+
+Synthetic documents only.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import re
+import warnings
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
+
+import mcp.types as mcp_types
+import pytest
+
+import hwpx
+import hwpx_automation.server as server
+from hwpx_automation import quality as quality_contract
+from hwpx_automation.upstream import HwpxDocument
+
+#: Each python-hwpx source file with ``warnings.warn`` calls: how many, and how a tool reaches them.
+CORE_WARNING_SITES: dict[str, tuple[int, str]] = {
+    "document.py": (2, "opening an .hwp: content not converted / damage read past -- every tool that opens .hwp (test_hwp_conversion_*)"),
+    "opc/package.py": (3, "a package notice on open (any tool opening it); doc.package.save -- no tool calls it"),
+    "oxml/paragraph.py": (2, "add_shape/add_control producing what Hancom refuses -- no tool adds raw shapes or controls"),
+    "patch.py": (2, "byte patch: refused ops with partial (DeprecationWarning, not forwarded) and the write notice -- byte_preserving_patch, apply_body_ops"),
+    "tools/archive_cli.py": (2, "the hwpx-archive command line -- no tool"),
+    "_document/layout.py": (1, "a header/footer that replaces a page number or text -- set_header_footer (test_a_footer_that_drops_the_page_number_says_so)"),
+    "_document/ns/page.py": (1, "page settings without a section on a document of several -- set_page_setup (test_page_setup_on_two_sections_says_only_the_last_changed)"),
+    "_document/ns/text.py": (1, "doc.text.replace that matched nothing in its default scope -- no tool calls doc.text.replace"),
+    "_document/persistence.py": (4, "every save: experimental .hwp writer, a name/format note, a table taller than the page, section settings moved -- every writing tool"),
+    "__init__.py": (1, "a removed public name (DeprecationWarning, not forwarded)"),
+}
+
+
+def _core_warning_counts() -> dict[str, int]:
+    root = Path(hwpx.__file__).resolve().parent
+    counts: dict[str, int] = {}
+    for path in sorted(root.rglob("*.py")):
+        found = len(re.findall(r"\bwarnings\.warn\(", path.read_text(encoding="utf-8")))
+        if found:
+            counts[path.relative_to(root).as_posix()] = found
+    return counts
+
+
+def test_every_python_hwpx_warning_is_listed_with_the_tool_that_reaches_it() -> None:
+    assert _core_warning_counts() == {name: count for name, (count, _how) in CORE_WARNING_SITES.items()}
+
+
+def _call(name: str, arguments: dict[str, Any]) -> Any:
+    request = SimpleNamespace(params=SimpleNamespace(name=name, arguments=arguments))
+    return asyncio.run(server._strict_call_tool_handler(request))
+
+
+def _structured(name: str, arguments: dict[str, Any]) -> dict[str, Any]:
+    response = _call(name, arguments)
+    assert not isinstance(response, mcp_types.ErrorData), response
+    return response.root.structuredContent
+
+
+def _two_sections(path: Path) -> str:
+    with HwpxDocument.new() as document:
+        document.sections[0].paragraphs[0].text = "첫 구역"
+        document.add_section()
+        document.add_paragraph("둘째 구역")
+        document.save(path)
+    return str(path)
+
+
+def test_page_setup_on_two_sections_says_only_the_last_changed(tmp_path: Path) -> None:
+    result = _structured("set_page_setup", {"filename": _two_sections(tmp_path / "two.hwpx"), "orientation": "landscape"})
+
+    assert any("마지막 구역만" in line for line in result["warnings"]), result.get("warnings")
+    assert all(line.startswith("UserWarning: ") for line in result["warnings"])
+
+
+def test_a_footer_that_drops_the_page_number_says_so(tmp_path: Path) -> None:
+    target = tmp_path / "footer.hwpx"
+    with HwpxDocument.new() as document:
+        document.sections[0].paragraphs[0].text = "본문"
+        document.save(target)
+    _structured("set_page_number", {"filename": str(target), "target": "footer"})
+
+    result = _structured("set_header_footer", {"filename": str(target), "kind": "footer", "text": "합성 꼬리말"})
+
+    assert any("쪽 번호" in line and "지워집니다" in line for line in result["warnings"]), result.get("warnings")
+
+
+def test_the_text_of_a_result_carries_the_warnings_too(tmp_path: Path) -> None:
+    response = _call("set_page_setup", {"filename": _two_sections(tmp_path / "two.hwpx"), "orientation": "landscape"})
+    texts = [item.text for item in response.root.content if isinstance(item, mcp_types.TextContent)]
+
+    assert any("마지막 구역만" in text for text in texts)
+
+
+def test_a_call_without_warnings_carries_none(tmp_path: Path) -> None:
+    target = tmp_path / "plain.hwpx"
+    with HwpxDocument.new() as document:
+        document.sections[0].paragraphs[0].text = "본문"
+        document.save(target)
+
+    result = _structured("add_paragraph", {"filename": str(target), "text": "추가"})
+
+    assert "warnings" not in result and "coreWarnings" not in result
+
+
+@pytest.fixture
+def lossy_hwp(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """A synthetic .hwp whose conversion reports content it did not convert and damage it read past."""
+
+    source = tmp_path / "lossy.hwp"
+    with HwpxDocument.new() as document:
+        document.sections[0].paragraphs[0].text = "합성 한글 문서"
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            document.save(source)
+
+    import hwpx.hwp5.package as hwp5_package
+
+    convert = hwp5_package.convert
+
+    def lossy(data: bytes) -> Any:
+        converted = convert(data)
+        report = SimpleNamespace(unconverted={"ole-object": 1}, dropped={}, damaged={"malformed-controls": 2})
+        return SimpleNamespace(files=converted.files, report=report)
+
+    monkeypatch.setattr(hwp5_package, "convert", lossy)
+    return source
+
+
+def test_hwp_conversion_losses_reach_a_read_tool(lossy_hwp: Path) -> None:
+    result = _structured("get_document_info", {"filename": str(lossy_hwp)})
+
+    lines = result.get("warnings") or result.get("coreWarnings")
+    assert any(line.startswith("Hwp5ConversionWarning: HWP content not converted") for line in lines), result
+    assert any("damage the reader read past" in line for line in lines), result
+
+
+def test_hwp_conversion_report_is_kept_on_the_text_snapshot(lossy_hwp: Path) -> None:
+    from hwpx_automation.hwp_support import extract_hwp_text
+
+    snapshot = extract_hwp_text(lossy_hwp)
+
+    assert snapshot.conversion == {
+        "unconverted": {"ole-object": 1},
+        "dropped": {},
+        "damaged": {"malformed-controls": 2},
+    }
+
+
+def test_warning_lines_carry_no_paths() -> None:
+    message = r"could not keep C:\Users\someone\docs\a.hwpx and /home/someone/docs/b.hwpx"
+    record = warnings.WarningMessage(message, UserWarning, hwpx.__file__, 1)
+
+    (line,) = quality_contract.tool_warning_lines([record])
+
+    assert line == "UserWarning: could not keep <path> and <path>"
+
+
+def test_warnings_from_elsewhere_and_deprecations_stay_out() -> None:
+    records = [
+        warnings.WarningMessage("third party", UserWarning, "/somewhere/else/lib.py", 1),
+        warnings.WarningMessage("old name", DeprecationWarning, hwpx.__file__, 1),
+    ]
+
+    assert quality_contract.tool_warning_lines(records) == []
+
+
+def test_overlapping_calls_keep_their_own_warnings() -> None:
+    """Calls may overlap on the event loop; each call's warnings go to that call only."""
+
+    with quality_contract.capture_tool_warnings() as first:
+        with quality_contract.capture_tool_warnings() as second:
+            warnings.warn("inner", UserWarning)
+        warnings.warn("outer", UserWarning)
+
+    assert [str(item.message) for item in second] == ["inner"]
+    assert [str(item.message) for item in first] == ["outer"]
