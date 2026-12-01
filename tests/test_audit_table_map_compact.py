@@ -86,7 +86,12 @@ def test_tool_default_is_compact_and_full_is_the_previous_shape(tmp_path: Path) 
     assert default["cell_location"]["kind"] == "table_cell"
     assert "document_revision" in default
     assert "detail" not in full
-    assert set(full["tables"][0]["cells"][0]) == {"row", "col", "text", "paragraphs", "location"}
+    # full is python-hwpx's map as it is: these keys always, and from python-hwpx 7.1 also the merge
+    # (row_span, col_span, anchor_row, anchor_col, is_anchor) of each slot.
+    assert {"row", "col", "text", "paragraphs", "location"} <= set(full["tables"][0]["cells"][0])
+    assert set(full["tables"][0]["cells"][0]) <= {
+        "row", "col", "text", "paragraphs", "location", "row_span", "col_span", "anchor_row", "anchor_col", "is_anchor",
+    }
     assert len(json.dumps(default, ensure_ascii=False)) < len(json.dumps(full, ensure_ascii=False))
 
     one = get_table_map(str(target), table_index=1)
