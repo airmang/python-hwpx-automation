@@ -177,7 +177,9 @@ def test_inspect_fill_residue_sees_placeholders_outside_body_and_cells(tmp_path:
 
     report = inspect_fill_residue(str(path))
 
-    assert report["ok"] is False
+    # 8.1: 검사 도구는 판정을 status로 말한다(ok는 "호출이 끝났다").
+    assert report["ok"] is True
+    assert report["status"] == "failed"
     locations = {finding["location"].split("#", 1)[0] for finding in report["errors"]}
     assert {"header", "footer", "footnote", "memo", "hidden_comment"} <= locations
     assert "body" in report["scanned"] and "header" in report["scanned"]
