@@ -4,9 +4,6 @@
 from __future__ import annotations
 
 import logging
-import os
-import shutil
-import tempfile
 from pathlib import Path
 from typing import Any
 
@@ -24,7 +21,7 @@ from ..upstream import (
     is_hwp5_target,
     repair_pathological_text_spacing,
 )
-from ..workspace import BackupReport, backup_replaced_output
+from ..workspace import BackupReport, publish_document_bytes
 from .document import save_doc
 from .formatting import resolve_style_id
 from .locations import resolve_paragraph_reference
@@ -683,35 +680,23 @@ def copy_document_with_backup(
         # and .hwpx is written through the document model, not byte-copied.
         document = open_local_document(source_path, role="copy source")
         try:
-            backup = backup_replaced_output(destination_path)
-            save_doc(document, str(destination_path))
+            verification = save_doc(document, str(destination_path), backup=True)
         finally:
             document.close()
-        return str(destination_path), backup
+        return str(destination_path), BackupReport.from_dict(verification.get("backup"))
     if source_path.suffix.lower() != ".hwpx" and destination_path.suffix.lower() != ".hwpx":
-        backup = backup_replaced_output(destination_path)
-        shutil.copy2(source_path, destination_path)
-        return str(destination_path), backup
+        receipt = publish_document_bytes(destination_path, source_path.read_bytes())
+        return str(destination_path), receipt.backup
 
     # A byte copy is held to the gate that opens a document: what a tool may read and
     # edit, it may copy. The copy is the same bytes, so it is no better and no worse.
     require_hwpx_editor_open_safe(source_path, role="copy source")
-    destination_path.parent.mkdir(parents=True, exist_ok=True)
-    tmp_fd, tmp_name = tempfile.mkstemp(
-        suffix=destination_path.suffix or ".hwpx",
-        dir=str(destination_path.parent),
+    receipt = publish_document_bytes(
+        destination_path,
+        source_path.read_bytes(),
+        verify=lambda written: require_hwpx_editor_open_safe(written, role="copied document"),
     )
-    tmp_path = Path(tmp_name)
-    try:
-        os.close(tmp_fd)
-        shutil.copy2(source_path, tmp_path)
-        require_hwpx_editor_open_safe(tmp_path, role="copied document")
-        backup = backup_replaced_output(destination_path)
-        os.replace(tmp_path, destination_path)
-    except Exception:
-        tmp_path.unlink(missing_ok=True)
-        raise
-    return str(destination_path), backup
+    return str(destination_path), receipt.backup
 
 
 # ── 메모 ──────────────────────────────────────────────

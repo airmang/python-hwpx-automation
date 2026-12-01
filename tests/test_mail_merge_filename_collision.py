@@ -223,7 +223,8 @@ def test_distinct_names_are_written_and_an_older_file_is_kept_as_bak(tmp_path: P
     )
 
     assert report["ok"] is True and report["createdCount"] == 2
-    assert sorted(_listing(out)) == ["kim.hwpx", "kim.hwpx.bak", "lee.hwpx"]
+    # The replaced file is kept as .bak with its undo record (#242).
+    assert sorted(_listing(out)) == ["kim.hwpx", "kim.hwpx.bak", "kim.hwpx.bak.json", "lee.hwpx"]
     assert (out / "kim.hwpx.bak").read_bytes() == older_bytes
     assert "group: one" in _text(out / "kim.hwpx")
     with zipfile.ZipFile(archive) as bundle:

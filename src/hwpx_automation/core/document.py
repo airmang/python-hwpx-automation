@@ -21,10 +21,12 @@ def open_doc(path: str) -> HwpxDocument:
     return open_local_document(Path(path), role="local HWPX open")
 
 
-def save_doc(doc: HwpxDocument, path: str, *, quality: Any = None) -> dict[str, Any]:
+def save_doc(
+    doc: HwpxDocument, path: str | os.PathLike[str], *, quality: Any = None, backup: bool | None = None
+) -> dict[str, Any]:
     storage = _local_storage()
-    target = storage.resolve_output_path(path)
-    return storage.save_document(doc, target, quality=quality)
+    target = storage.resolve_output_path(os.fspath(path))
+    return storage.save_document(doc, target, quality=quality, backup=backup)
 
 
 def create_blank(path: str, title=None, author=None) -> dict[str, Any]:

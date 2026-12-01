@@ -16,6 +16,7 @@ import os
 import re
 import unicodedata
 from collections.abc import Callable, Mapping, Sequence
+from io import BytesIO
 from pathlib import Path
 from typing import Any
 from zipfile import ZIP_DEFLATED, ZipFile
@@ -23,7 +24,7 @@ from zipfile import ZIP_DEFLATED, ZipFile
 from hwpx import HwpxDocument, validate_editor_open_safety
 
 from .upstream import open_seeded_input, stamp_save_dates
-from .workspace import backup_replaced_output
+from .workspace import publish_document_bytes
 
 MAIL_MERGE_REPORT_VERSION = "mail-merge-v1"
 
@@ -68,6 +69,39 @@ class MailMergeFilenameCollisionError(ValueError):
             f"mail merge would write {target} {rows} to the same file {first['filename']!r}{more}; "
             "nothing was written. Put a value that differs in every row into filename_pattern, "
             "for example {index:03d}_{name}.hwpx"
+        )
+
+
+class MailMergePartialWriteError(RuntimeError):
+    """Writing the documents of a run stopped part way (a full disk, a file held open).
+
+    Every document was made and checked before the first was written, so this happens only
+    while publishing. ``details`` names the files this run did write (``written``; ``replaced``
+    are those that replaced a file already there, kept as ``<name>.bak``), the row whose file
+    failed (``failedRowIndex``, None for the ZIP archive) and its path.
+    """
+
+    code = "MAIL_MERGE_PARTIAL_WRITE"
+
+    def __init__(
+        self,
+        *,
+        written: list[Path],
+        replaced: list[Path],
+        failed_row: int | None,
+        failed_path: Path,
+        total: int,
+    ) -> None:
+        self.details: dict[str, Any] = {
+            "written": [str(path) for path in written],
+            "writtenCount": len(written),
+            "replaced": [str(path) for path in replaced],
+            "failedRowIndex": failed_row,
+            "failedPath": str(failed_path),
+            "plannedCount": total,
+        }
+        super().__init__(
+            f"mail merge wrote {len(written)} of {total} files, then failed to write {failed_path}"
         )
 
 
@@ -288,10 +322,10 @@ def merge_template_rows(
         [(index, out_path) for index, _row, missing_keys, out_path in planned if not (strict and missing_keys)],
         zip_path=Path(zip_path) if zip_path is not None else None,
     )
-    output_root.mkdir(parents=True, exist_ok=True)
+    # The output folder is made by the first publish: a run that fails before it leaves none.
 
     row_reports: list[dict[str, Any]] = []
-    generated_paths: list[Path] = []
+    generated: list[tuple[int, Path, bytes]] = []
     for index, row, missing_keys, out_path in planned:
         if strict and missing_keys:
             row_reports.append(
@@ -336,16 +370,18 @@ def merge_template_rows(
                         fit_fields.append(_fit_field_report(key, fit_result))
                 replaced_count += _replace_token(document, token, apply_value)
             stamp_save_dates(document)  # Hangul's save dates: ModifiedDate now, CreatedDate kept
-            backup_replaced_output(out_path)  # a document already at this name stays as .bak
-            receipt = document.save(out_path)
+            # Every document of the run is made in memory first: a row that fails leaves no file.
+            buffer = BytesIO()
+            receipt = document.save(buffer, format="hwpx")
+            data = buffer.getvalue()
         finally:
             document.close()
 
         # The save's receipt carries the editor-open safety report it reached for the bytes it
-        # wrote (python-hwpx 7.0); the file is checked again only when the receipt has none.
+        # wrote (python-hwpx 7.0); the bytes are checked again only when the receipt has none.
         safety = receipt.editor_open_safety
-        open_safety = (safety if safety is not None else validate_editor_open_safety(out_path)).to_dict()
-        unresolved = _unresolved_placeholders(out_path)
+        open_safety = (safety if safety is not None else validate_editor_open_safety(data)).to_dict()
+        unresolved = _unresolved_placeholders(data)
         reasons: list[str] = []
         if missing_keys:
             reasons.append("missing_required")
@@ -371,16 +407,45 @@ def merge_template_rows(
                 "ok": row_ok,
             }
         )
+        generated.append((index, out_path, data))
+
+    # Then they are published, one by one, through the publish module (a document already at a
+    # name stays as .bak). A failure part way names the files this run did write.
+    generated_paths: list[Path] = []
+    replaced_paths: list[Path] = []
+    for index, out_path, data in generated:
+        try:
+            receipt_ = publish_document_bytes(out_path, data)
+        except Exception as exc:
+            raise MailMergePartialWriteError(
+                written=generated_paths,
+                replaced=replaced_paths,
+                failed_row=index,
+                failed_path=out_path,
+                total=len(generated),
+            ) from exc
         generated_paths.append(out_path)
+        if receipt_.replaced:
+            replaced_paths.append(out_path)
 
     zip_result: dict[str, Any] | None = None
     if zip_path is not None:
         zip_file = Path(zip_path)
-        zip_file.parent.mkdir(parents=True, exist_ok=True)
-        backup_replaced_output(zip_file)  # so does a file already at the archive's name
-        with ZipFile(zip_file, "w", compression=ZIP_DEFLATED) as archive:
-            for path in generated_paths:
-                archive.write(path, arcname=path.name)
+        stream = BytesIO()
+        with ZipFile(stream, "w", compression=ZIP_DEFLATED) as archive:
+            for index, path, data in generated:
+                archive.writestr(path.name, data)
+        try:
+            # A file already at the archive's name stays as .bak too.
+            publish_document_bytes(zip_file, stream.getvalue())
+        except Exception as exc:
+            raise MailMergePartialWriteError(
+                written=generated_paths,
+                replaced=replaced_paths,
+                failed_row=None,
+                failed_path=zip_file,
+                total=len(generated),
+            ) from exc
         zip_result = {
             "path": str(zip_file),
             "entryCount": len(generated_paths),
@@ -423,7 +488,10 @@ def merge_template_rows(
         "fitAware": fit_policy is not None,
         "measuredSlots": sorted(slots.keys()),
         "rowCount": len(rows),
+        # Files this run wrote (each row that was not skipped wrote exactly one).
         "createdCount": len(generated_paths),
+        # Of those, the ones that replaced a file already there (kept as <name>.bak).
+        "replacedCount": len(replaced_paths),
         "rowsWithIssues": rows_with_issues,
         "needsReview": needs_review,
         "skipped": skipped,
@@ -500,7 +568,7 @@ def _find_placeholders(text: str) -> list[dict[str, str]]:
     return found
 
 
-def _unresolved_placeholders(path: Path) -> list[str]:
+def _unresolved_placeholders(path: Path | bytes) -> list[str]:
     document = HwpxDocument.open(path)
     try:
         text = _template_text(document)

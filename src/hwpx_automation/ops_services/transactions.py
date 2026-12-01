@@ -3,8 +3,7 @@
 from __future__ import annotations
 
 import logging
-import os
-import tempfile
+import tempfile  # noqa: F401 - tests/test_content.py watches tempfile.mkstemp through this module
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, cast
 
@@ -19,12 +18,17 @@ from ..core.content import (
     set_cell_text,
 )
 from ..storage import LocalDocumentStorage, build_hwpx_verification_report, open_safety_admits_editing
+from ..errors import HwpDocumentError
 from ..workspace import (
     WorkspaceOutputGuard,
+    replace_file_bytes,
+    revision_of,
+    write_undo_record,
 )
 from ..core.search import batch_replace_in_doc, replace_in_doc
 from ..core.transactions import (
     backup_path_for,
+    refuse_stale_undo_backup,
     rotate_and_backup,
     save_dry_run,
     semantic_diff,
@@ -259,6 +263,32 @@ class TransactionService:
             result["semanticDiff"] = verification["semanticDiff"]
         return result
 
+    def _refuse_stale_backup(self, target: Path, *, current: bytes, backup: bytes) -> None:
+        try:
+            refuse_stale_undo_backup(target, current=current, backup=backup)
+        except HwpDocumentError as exc:
+            raise self._context._new_error(exc.code, exc.message, details=exc.details) from exc
+
+    @staticmethod
+    def _record_byte_patch_backup(
+        target: Path,
+        backup: Any,
+        verification_report: Dict[str, Any],
+        *,
+        before: bytes | None,
+        written: bytes,
+    ) -> None:
+        """The undo record: this .bak is the state from just before the bytes written now."""
+
+        if backup.backup_path is None:
+            return
+        record = write_undo_record(
+            target,
+            backup=before if before is not None else backup.backup_path.read_bytes(),
+            successor=written,
+        )
+        verification_report["backup"]["recordPath"] = str(record)
+
     def undo_last_edit(self, path: str) -> Dict[str, Any]:
         resolved = self._context._resolve_path(path)
         if not isinstance(self._context.storage, LocalDocumentStorage):
@@ -288,6 +318,8 @@ class TransactionService:
                 "UNDO_BACKUP_OPEN_SAFETY_FAILED",
                 "backup document failed open-safety verification",
             )
+        # The .bak must be the state from just before this file, nothing older.
+        self._refuse_stale_backup(resolved, current=target_before, backup=backup_before)
 
         recoveries = self._save._preserve_exact_preimages(
             [
@@ -329,6 +361,8 @@ class TransactionService:
             if not open_safety_admits_editing(verification["openSafety"]):
                 raise RuntimeError("undo HWPX failed open-safety verification")
             diff = self._save._semantic_diff_bytes(target_before, backup_before)
+            # The .bak now holds the undone edit: a second undo puts it back.
+            write_undo_record(resolved, backup=target_before, successor=backup_before)
             # Evidence was computed from immutable bytes; bind the success
             # response to the exact two publications immediately before return.
             self._context.storage.read_guarded_bytes(target_publication)
@@ -340,6 +374,8 @@ class TransactionService:
                 "verificationReport": verification,
                 "openSafety": verification.get("openSafety"),
                 "semanticDiff": diff,
+                "restoredRevision": revision_of(backup_before),
+                "undoneRevision": revision_of(target_before),
             }
             cleaned, rollback_recoveries_ready = self._save._cleanup_exact_recoveries(
                 recoveries
@@ -518,18 +554,7 @@ class TransactionService:
             else:
                 backup = rotate_and_backup(target_path)
                 target_path.parent.mkdir(parents=True, exist_ok=True)
-                fd, tmp_name = tempfile.mkstemp(
-                    prefix=f".{target_path.stem}.",
-                    suffix=target_path.suffix or ".hwpx",
-                    dir=str(target_path.parent),
-                )
-                tmp_path = Path(tmp_name)
-                try:
-                    os.close(fd)
-                    tmp_path.write_bytes(candidate_bytes)
-                    os.replace(tmp_path, target_path)
-                finally:
-                    tmp_path.unlink(missing_ok=True)
+                replace_file_bytes(target_path, candidate_bytes)
             verification_report["backup"] = backup.to_dict()
             if backup.backup_path is not None:
                 try:
@@ -609,6 +634,9 @@ class TransactionService:
                     materialized_guard
                 )
             raise
+        self._record_byte_patch_backup(
+            target_path, backup, verification_report, before=target_before, written=candidate_bytes
+        )
         verification_report["filePath"] = str(target_path)
         verification_report["byteIdentical"] = payload["byteIdentical"]
         verification_report["changedParts"] = payload["changedParts"]

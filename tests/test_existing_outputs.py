@@ -584,18 +584,23 @@ def test_library_calls_refuse_or_back_up_too(tmp_path: Path) -> None:
     assert (tmp_path / "bundle.zip.bak").read_bytes() == b"OTHER synthetic bytes"
 
 
-def test_in_place_edits_keep_their_own_backup_rule(tmp_path: Path) -> None:
-    # output= naming the source itself is an edit in place, not a replaced other document:
-    # these writers made no .bak for it before and make none now (tracked apart, #242).
+def test_in_place_edits_keep_the_same_backup(tmp_path: Path) -> None:
+    # output= naming the source itself is an edit in place. Since #242 these writers keep the
+    # bytes they replaced as .bak like every other in-place write, so undo_last_edit undoes
+    # exactly that write (before, they made no .bak and undo went back two edits).
     source = _source(tmp_path / "source.hwpx")
+    before_table = source.read_bytes()
     result = server.apply_table_ops(
         str(source),
         [{"op": "fill_cell", "tableIndex": 0, "row": 1, "col": 1, "text": "v"}],
         output=str(source),
     )
     assert result["ok"] is True
+    assert (tmp_path / "source.hwpx.bak").read_bytes() == before_table
+    before_plan = source.read_bytes()
     assert server.run_edit_plan(_edit_plan(source, source))["ok"] is True
-    assert _backups(source) == []
+    assert (tmp_path / "source.hwpx.bak").read_bytes() == before_plan
+    assert (tmp_path / "source.hwpx.bak.1").read_bytes() == before_table
 
 
 def test_a_backup_that_cannot_be_made_puts_the_old_document_back(
@@ -609,11 +614,11 @@ def test_a_backup_that_cannot_be_made_puts_the_old_document_back(
     def no_backup(*args: Any, **kwargs: Any) -> BackupReport:
         raise OSError("disk full")
 
-    monkeypatch.setattr(mixed_form_module, "backup_replaced_output", no_backup)
-    monkeypatch.setattr(workspace_module, "backup_replaced_output", no_backup)
     source = _source(tmp_path / "source.hwpx")
     target = _other_document(tmp_path / "report.hwpx")
     old = target.read_bytes()
+    monkeypatch.setattr(mixed_form_module, "backup_replaced_output", no_backup)
+    monkeypatch.setattr(workspace_module, "backup_replaced_output", no_backup)
     for call in (
         lambda: server.apply_table_ops(
             str(source),
@@ -655,10 +660,13 @@ def test_backup_replaced_output_rule(tmp_path: Path) -> None:
     assert (tmp_path / "a.hwpx.bak").read_bytes() == b"one-and-a-half"
     assert (tmp_path / "a.hwpx.bak.1").read_bytes() == b"one"
     assert target.read_bytes() == b"two"
+    # A backup made after the write also names the bytes written after it (#242).
+    assert rotated.to_dict()["recordPath"] == str(tmp_path / "a.hwpx.bak.json")
     assert sorted(path.name for path in tmp_path.iterdir() if path.suffix != ".lock") == [
         "a.hwpx",
         "a.hwpx.bak",
         "a.hwpx.bak.1",
+        "a.hwpx.bak.json",
     ]
 
 
@@ -674,7 +682,10 @@ def test_keeping_replaced_output_backs_up_only_what_a_writer_replaced(
 
     with keeping_replaced_output(target, source=target):
         target.write_bytes(b"edited in place")
-    assert _backups(target) == []
+    # An edit in place keeps its .bak too (#242).
+    assert (tmp_path / "a.hwpx.bak").read_bytes() == b"old"
+    for backup in _backups(target):
+        backup.unlink()
     target.write_bytes(b"old")
 
     with pytest.raises(RuntimeError), keeping_replaced_output(target):

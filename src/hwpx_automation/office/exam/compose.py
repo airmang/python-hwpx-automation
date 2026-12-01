@@ -8,12 +8,15 @@ last, and INSERT into the body region [body_start..body_end] — never append
 from __future__ import annotations
 
 from dataclasses import dataclass
+from io import BytesIO
+from pathlib import Path
+from typing import Any
 
 from hwpx.document import HwpxDocument
 
 from ...storage import refuse_existing_hwp_overwrite
 from ...upstream import open_seeded_input, stamp_save_dates
-from ...workspace import backup_replaced_output
+from ...workspace import is_hwp_name, publish_document_bytes, write_undo_record
 
 from ..form_fill.fit.wordbox import (
     detect_overflow,
@@ -35,6 +38,24 @@ class ParaSpec:
     is_question_head: bool
     question_number: str | None
 
+
+
+def _publish_composed(
+    doc: Any, out_path: Path, *, replaced: bytes | None = None, again: bool = False
+) -> None:
+    """Write the composed document through the publish module.
+
+    The first write keeps a document already at *out_path* as ``.bak``; the re-saves of the
+    same run (*again*) make no new backup, and the undo record then names their bytes so
+    ``undo_last_edit`` still goes back to the document that was there before the run.
+    """
+
+    stream = BytesIO()
+    doc.save(stream, format="hwp" if is_hwp_name(out_path) else "hwpx")
+    data = stream.getvalue()
+    publish_document_bytes(out_path, data, backup=not again)
+    if again and replaced is not None:
+        write_undo_record(out_path, backup=replaced, successor=data)
 
 def _choice_role(n_choices: int, idx: int) -> str:
     # answer-row styles encode a "rows" hint; default to choice1, fall back gracefully
@@ -209,8 +230,9 @@ def compose_exam_into_form(
     anchors = replace_body_region(doc, prof, specs)
     stamp_save_dates(doc)
     # A document already at the output stays as .bak (made once; the re-saves below are this run's).
-    backup_replaced_output(out_path)
-    doc.save(out_path)
+    out_file = Path(out_path)
+    replaced = out_file.read_bytes() if out_file.is_file() else None
+    _publish_composed(doc, out_file)
     notes.append(
         f"composed {len(list(exam.iter_questions()))} 문항 into body"
         f" [{prof.body_start}..{prof.body_end}]"
@@ -280,7 +302,7 @@ def compose_exam_into_form(
         for block_id in report.split_ids:
             _insert_break(section, anchors[block_id], kind)
         stamp_save_dates(doc)
-        doc.save(out_path)
+        _publish_composed(doc, out_file, replaced=replaced, again=True)
 
     needs_review = splits is None or splits > 0 or not placeholders_ok
     return ComposeResult(

@@ -184,11 +184,8 @@ def test_incoherent_receipt_is_refused_not_forwarded() -> None:
 #: per tool. Declared, not silent: adding an entry requires stating why.
 _DECLARED_BYTE_WRITERS = {
     "save_policy.py": "the publish seam itself (_write_patched)",
-    "transactions.py": (
-        "the atomic publish implementation for non-local storage: writes a "
-        "temp file and renames it, and records the verification report and "
-        "backup for the same write"
-    ),
+    # #241: transactions.py's non-local write went to workspace.replace_file_bytes (the
+    # publish module); tests/test_document_write_sites.py counts every write site now.
 }
 
 

@@ -12,8 +12,8 @@
   "canonical": {
     "status": "canonical",
     "pythonFiles": 13,
-    "loc": 3897,
-    "manifestSha256": "6b285ab5ed1fe0c7948c4a0734a8bdcc8bdca67936c5609cbdb275f09735b68a",
+    "loc": 3944,
+    "manifestSha256": "8a1254f4e2cf7bba67ba1eaf87463d95e816630dfe16c5a600be80475d7720f0",
     "nomenclatureRefrozenFrom": {
       "loc": 2704,
       "manifestSha256": "9587ff0e479f7d221e5202a51ee3635293794a16272e1e89a68b9a3dfd1e7676",
@@ -81,9 +81,14 @@
       "reason": "Inherited child context cleanup must not unlock the parent shared open-file description or release its inherited thread mutex. Acquisition PID guards both cleanup paths; actual fork regressions cover child unwind and child reentry. Historical core source receipt unchanged."
     },
     "refrozenFrom": {
-      "loc": 3750,
-      "manifestSha256": "5e7a3c193b6b1ccb7e5a1fe7b6b7f2234d70235175de0affdaab812a32da3919",
-      "reason": "Windows Hancom desktop lock: hancom_desktop_lock is a real per-user msvcrt byte lock on Windows (LOCALAPPDATA), HANCOM_DESKTOP_BUSY there and MAC_GUI_BUSY unchanged on macOS; render-pdf --backend windows, the Windows worker session and WindowsComOracle runs (render, refresh, open-check) hold it (airmang/hwpx-school#19). The lock now lives in oracle.py (mac_session imports the oracle, so a lock there would be an import cycle) and mac_session re-exports HancomBusy, hancom_desktop_lock and _gui_lock_path. Historical core source receipt unchanged."
+      "loc": 3897,
+      "manifestSha256": "6b285ab5ed1fe0c7948c4a0734a8bdcc8bdca67936c5609cbdb275f09735b68a",
+      "reason": "#241·#242: 문서 바이트를 게시 모듈(workspace.publish_document_bytes·publish_document_file)로 쓴다. 바뀐 파일을 .bak으로 남기는 것은 관문을 통과해 쓴 뒤이고, 되돌리기 기록(.bak.json)을 단다. evalplan은 python-hwpx 바이트 패치를 _patch로 부른다(엔진이 partial=를 받으면 부분 적용을 이름으로 요구하고, 열기 안전 관문에 떨어진 결과는 입력 바이트를 이어 쓴다).",
+      "previous": {
+        "loc": 3750,
+        "manifestSha256": "5e7a3c193b6b1ccb7e5a1fe7b6b7f2234d70235175de0affdaab812a32da3919",
+        "reason": "Windows Hancom desktop lock: hancom_desktop_lock is a real per-user msvcrt byte lock on Windows (LOCALAPPDATA), HANCOM_DESKTOP_BUSY there and MAC_GUI_BUSY unchanged on macOS; render-pdf --backend windows, the Windows worker session and WindowsComOracle runs (render, refresh, open-check) hold it (airmang/hwpx-school#19). The lock now lives in oracle.py (mac_session imports the oracle, so a lock there would be an import cycle) and mac_session re-exports HancomBusy, hancom_desktop_lock and _gui_lock_path. Historical core source receipt unchanged."
+      }
     }
   },
   "packageFiles": [

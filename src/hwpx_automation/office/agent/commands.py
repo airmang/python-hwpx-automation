@@ -1818,6 +1818,8 @@ def _apply_document_commands(
                 verification,
                 publication,
             )
+            if not normalized["dryRun"]:
+                publication.keep_replaced_output(candidate_data, verification)
 
         batch_result = AgentBatchResult(
             ok=True,

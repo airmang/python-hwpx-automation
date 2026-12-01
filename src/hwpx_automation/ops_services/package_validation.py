@@ -5,7 +5,9 @@ from __future__ import annotations
 import dataclasses
 import logging
 import re
+import tempfile
 from dataclasses import asdict
+from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, cast
 from xml.etree import ElementTree as ET
 
@@ -16,6 +18,7 @@ from ..upstream import (
     validate_document_path,
 )
 
+from ..workspace import publish_document_file
 from .context import DocumentContext
 
 logger = logging.getLogger("hwpx_automation.hwpx_ops")
@@ -65,23 +68,32 @@ class PackageValidationService:
         output_path = self._context.storage.resolve_output_path(output)
         # Core's repair writes HWPX bytes; with overwrite it would replace an .hwp already there.
         self._context._refuse_existing_hwp_output(output_path)
-        if recover:
-            result = repair_from_recovered(
-                source_path,
-                output_path,
-                overwrite=overwrite,
-                max_entry_size=max_entry_size,
-                max_total_size=max_total_size,
-                max_source_size=max_source_size,
-            )
-        else:
-            result = repair_repack(
-                source_path,
-                output_path,
-                overwrite=overwrite,
-                max_entry_size=max_entry_size,
-                max_total_size=max_total_size,
-            )
+        # Core's repair writes into a private folder; the repaired package reaches output_path
+        # through the publish module (a document already there stays as .bak). Without
+        # overwrite an output already there is refused by core as before (nothing written).
+        with tempfile.TemporaryDirectory(prefix="hwpx-repair-") as folder:
+            staged = Path(folder) / (output_path.name or "repaired.hwpx")
+            if output_path.exists() and not overwrite:
+                staged = output_path  # core refuses it: FileExistsError, nothing written
+            if recover:
+                result = repair_from_recovered(
+                    source_path,
+                    staged,
+                    overwrite=overwrite,
+                    max_entry_size=max_entry_size,
+                    max_total_size=max_total_size,
+                    max_source_size=max_source_size,
+                )
+            else:
+                result = repair_repack(
+                    source_path,
+                    staged,
+                    overwrite=overwrite,
+                    max_entry_size=max_entry_size,
+                    max_total_size=max_total_size,
+                )
+            if staged != output_path:
+                publish_document_file(output_path, staged)
         validation = validate_package(output_path)
         open_safety = validate_editor_open_safety(output_path)
         return {

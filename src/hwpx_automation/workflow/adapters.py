@@ -3,12 +3,12 @@
 
 from __future__ import annotations
 
-import shutil
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Mapping
 
 from hwpx_automation.document_state import document_revision
+from hwpx_automation.workspace import publish_document_bytes
 
 from .models import WorkFamily, WorkflowRecord
 from .policy import ActionRequest, PolicyViolation
@@ -99,8 +99,8 @@ class TransactionalEditAdapter(WorkflowAdapter):
             if document_revision(output) != record.work_order.expected_revision:
                 raise PolicyViolation("OUTPUT_ALREADY_EXISTS", "workflow output exists with unrelated content")
             return
-        output.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(source, output)
+        # The working copy goes through the publish module (an .hwp there is never replaced).
+        publish_document_bytes(output, source.read_bytes(), backup=False)
 
     def execution_action(self, record: WorkflowRecord) -> ActionRequest:
         operations = record.work_order.parameters.get("operations")

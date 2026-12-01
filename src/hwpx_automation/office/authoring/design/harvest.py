@@ -125,7 +125,7 @@ def _write_fragments_document(
     page-setup paragraph (python-hwpx ``paragraph.copy_to``, which brings the shapes they use
     along), and return ``{role: {"start": i, "count": n}}``."""
 
-    from ...rendering import save_gate_report
+    from ...rendering import save_gate_and_publish
 
     places: dict[str, dict[str, int]] = {}
     # The copies get new ids: from a fixed seed, so the same source harvests to the same bytes.
@@ -139,7 +139,7 @@ def _write_fragments_document(
                 if sanitise is not None:
                     sanitise(role, last)
                 index += 1
-        save_gate_report(document, out_path)
+        save_gate_and_publish(document, out_path)
     return places
 
 
@@ -219,9 +219,9 @@ def _build_skeleton(source: Path, out_path: Path) -> dict:
     except Exception:  # pragma: no cover - diagnostics only
         page = {}
 
-    from ...rendering import save_gate_report
+    from ...rendering import save_gate_and_publish
 
-    report = save_gate_report(doc, out_path)
+    report = save_gate_and_publish(doc, out_path)
     style_count = len(doc.styles.char_properties)
     doc.close()
     return {

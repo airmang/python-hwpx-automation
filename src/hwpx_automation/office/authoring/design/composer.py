@@ -21,7 +21,7 @@ from hwpx.quality import QualityPolicy
 
 import hwpx_automation.office.authoring.design._support as S
 from ....upstream import date_new_document
-from ...rendering import save_gate_report
+from ...rendering import save_gate_and_publish
 from .marked import PLACEHOLDER_RE, is_marked_profile
 from .plan import Block, DocumentPlan
 from .profile import Profile, load_profile
@@ -124,7 +124,7 @@ def compose(
 
         policy = quality or _default_policy()
         try:
-            report = save_gate_report(doc, output_path, quality=policy)
+            report = save_gate_and_publish(doc, output_path, quality=policy)
         except ValueError as exc:
             # The save raises (not returns) when the serialized bytes fail the
             # open-safety floor — convert to the structured ok=False contract.
