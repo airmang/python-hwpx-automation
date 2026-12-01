@@ -19,6 +19,10 @@
   `.bak` 옆의 되돌리기 기록 `<이름>.bak.json`이 근거이고, 저장 결과의 `backup.recordPath`가 그 경로를 알린다.
 - `mail_merge`는 모든 문서를 만들고 검사한 뒤 쓴다. 만드는 도중 실패한 행은 파일도 폴더도 남기지 않고, 쓰는 도중 멈추면
   `MAIL_MERGE_PARTIAL_WRITE`가 쓴 파일(`details.written`)을 알린다. `createdCount`는 쓴 파일 수, 새 `replacedCount`는 그중 이미 있던 파일을 바꾼 수다.
+- 플러그인 스크립트 `zip_replace_all.py`·`fix_namespaces.py`가 python-hwpx 공개 API(`replace_package_text`,
+  `normalize_package_namespaces`)의 얇은 래퍼가 되어 ZIP·XML을 직접 다시 쓰지 않는다(#243). `--inplace`·`--backup`·열기 안전 검사는
+  그대로이고 `.bak`은 결과가 검사를 통과한 뒤에 만든다. `check_product_boundary.py`와 `tests/test_document_write_sites.py`가
+  승인 스크립트의 ZIP 쓰기를 막는다.
 - 평가계획 채우기가 python-hwpx 바이트 패치를 부를 때, 엔진이 `partial=`를 받으면 부분 적용을 이름으로 요구하고(python-hwpx 7.1 대비),
   열기 안전 관문에 떨어진 결과는 입력 바이트를 이어 쓴다.
 

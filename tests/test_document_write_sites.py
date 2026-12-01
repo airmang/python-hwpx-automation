@@ -8,8 +8,7 @@ check after writing with the way back, the ``.bak`` and its undo record), the gu
 writer that publishes on its own, and ``replace_file_bytes`` for backups and paths no guard
 covers.
 
-This test reads the source of ``src/hwpx_automation`` and of the plugin scripts that ship, and
-lists every call that can put bytes in a file: ``write_bytes``, ``open``/``os.fdopen`` in a
+This test reads the source of ``src/hwpx_automation`` and lists every call that can put bytes in a file: ``write_bytes``, ``open``/``os.fdopen`` in a
 binary write mode, ``os.replace``/``rename``/``link``/``write``, ``shutil.copy*``/``move``,
 ``ZipFile(..., "w"|"a"|"x")``, any ``.save(...)`` and ``.to_bytes(...)`` call, and the gate
 savers ``save_gate_report``/``save_through_pipeline``. Each site outside the publish module
@@ -39,7 +38,13 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 PACKAGE = ROOT / "src" / "hwpx_automation"
 PUBLISH_MODULE = "src/hwpx_automation/workspace.py"
-SHIPPED_SCRIPTS: tuple[Path, ...] = ()  # the plugin scripts join with #243
+# The plugin's command-line scripts ship apart from this package and run on python-hwpx alone, so
+# they cannot call the publish module; they must leave the package and its XML to python-hwpx
+# (#243): no ZIP writes. plugins-src/scripts/check_product_boundary.py checks the same.
+SHIPPED_SCRIPTS = (
+    ROOT / "plugins-src" / "scripts" / "zip_replace_all.py",
+    ROOT / "plugins-src" / "scripts" / "fix_namespaces.py",
+)
 ALLOWLIST = Path(__file__).with_name("document_write_sites.json")
 CLASSES = {"staging", "not-document", "core-writer-wrapped", "in-memory", "delegates"}
 
@@ -136,8 +141,6 @@ def _all_sites() -> Counter[tuple[str, str, str]]:
     sites: Counter[tuple[str, str, str]] = Counter()
     for path in sorted(PACKAGE.rglob("*.py")):
         sites.update(_scan(path))
-    for path in SHIPPED_SCRIPTS:
-        sites.update(_scan(path))
     return sites
 
 
@@ -188,3 +191,11 @@ def test_no_listed_site_writes_a_document_to_its_final_path() -> None:
     # The class list has no "document": the count of document writes outside the module is 0.
     assert all(entry["class"] in CLASSES for entry in _allowlist().values())
     assert "document" not in CLASSES
+
+
+def test_shipped_scripts_write_no_zip_themselves() -> None:
+    # #243: the plugin scripts are thin wrappers over python-hwpx (replace_package_text,
+    # normalize_package_namespaces); they open no ZIP for writing.
+    for path in SHIPPED_SCRIPTS:
+        calls = {name for _file, _function, name in _scan(path)}
+        assert not calls & {"ZipFile", "zipfile.ZipFile"}, (path.name, calls)

@@ -149,8 +149,9 @@ python-hwpx 7.0 시그니처:
 - 빈 검색어는 허용되지 않는다.
 - 기본 범위는 본문 문단의 런 하나 안이다. 표 칸·글상자·머리말까지 바꾸려면 `everywhere=True`. 기본 범위에서 0건인데 다른 곳에
   찾는 글이 있으면 `ReplaceScopeWarning`이 난다.
-- 표 셀까지 보장되는 전역 치환이 필요하면 번들 스크립트 `scripts/zip_replace_all.py`를 사용한다. 글(텍스트 노드)만 바꾸고
-  속성 값(글꼴 이름·크기·ID)은 건드리지 않는다. 값의 `&`·`<`는 이스케이프하고 줄바꿈은 `hp:lineBreak`로 넣는다.
+- 표 셀까지 보장되는 전역 치환이 필요하면 번들 스크립트 `scripts/zip_replace_all.py`를 사용한다. python-hwpx의
+  `hwpx.patch.replace_package_text`를 부르는 얇은 래퍼다. 글(텍스트 노드)만 바꾸고 속성 값(글꼴 이름·크기·ID)은 건드리지 않는다.
+  값의 `&`·`<`는 이스케이프한다. 값의 줄바꿈은 python-hwpx가 `hp:lineBreak`로 쓰는 판부터 그렇게 들어간다.
   한 낱말이 두 run에 걸쳐 있으면 찾지 못하고, 맞는 글이 없으면 경고를 낸다.
 
 ### 내보내기
@@ -645,8 +646,8 @@ from hwpx.opc.package import HwpxPackageError, HwpxStructureError
 
 - 손상된 ZIP/OWPML 구조를 다룰 때는 `HwpxPackageError`, `HwpxStructureError`를 잡는다.
 - `.hwp`(HWP 5.0)는 `HwpxDocument.open`으로 연다(python-hwpx 6.6.0 이상). `HwpxPackage.open`은 HWPX 전용이라 `.hwp`를 `BadZipFile`로 거부한다. 결과는 `.hwpx`로 저장한다. `.hwp`로 다시 쓰는 기능(출력 경로의 확장자가 `.hwp`)은 실험 단계라, 사용자가 꼭 원할 때만 원본과 다른 이름으로 쓰고 원본 `.hwp`는 덮어쓰지 않는다. 쓸 수 없는 내용은 `Hwp5Error`(`hwp5-write-unsupported`)로 저장 전에 거부된다. `doc.conversion_report`의 `unconverted`·`dropped`는 사용자에게 알린다.
-- 패키지 전체의 글 치환은 `scripts/zip_replace_all.py`를 사용한다(XML 원문이 아니라 텍스트 노드만 바꾼다). 이 helper는 임시 파일을 만든 뒤 `validate_editor_open_safety()`를 통과한 경우에만 target을 교체한다.
-- namespace 정리만 필요하면 `scripts/fix_namespaces.py`를 사용한다. 이 helper도 open-safety 검증 실패 시 기존 target을 보존한다.
+- 패키지 전체의 글 치환은 `scripts/zip_replace_all.py`를 사용한다(XML 원문이 아니라 텍스트 노드만 바꾼다). 이 helper는 python-hwpx(`replace_package_text`)가 만든 결과가 `validate_editor_open_safety()`를 통과한 경우에만 target을 교체하고, `--inplace --backup`의 `.bak`도 그 뒤에 만든다. ZIP·XML은 python-hwpx만 쓴다.
+- namespace 정리만 필요하면 `scripts/fix_namespaces.py`를 사용한다(python-hwpx `hwpx.tools.repair.normalize_package_namespaces`의 래퍼). 파싱하지 못한 XML 부품이 있거나 open-safety 검증에 실패하면 아무것도 쓰지 않고 종료 코드 1로 끝난다.
 - ZIP 자체가 열리지 않거나 `mimetype` 첫 엔트리/CRC 오류가 있으면 편집 전에 `repair_hwpx` 또는 `hwpx-repair`로 복구 복사본을 만든다.
 
 ## Document plan authoring
