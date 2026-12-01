@@ -17,14 +17,18 @@ from hwpx import HwpxDocument
 
 import hwpx_automation.storage as storage
 import hwpx_automation.tool_contract as tool_contract
+import hwpx_automation.workspace as workspace
 from hwpx_automation.server import add_paragraph, create_document, get_document_info
 
 
 @pytest.fixture()
 def counted(monkeypatch: pytest.MonkeyPatch) -> dict[str, int]:
+    # "copy2" counts the .bak copies written. Since #242 a backup is written from the bytes the
+    # write replaced (workspace.replace_file_bytes), after the gate, not copied with shutil.copy2.
     counts = {"safety": 0, "copy2": 0}
     real_compute = storage._compute_hwpx_open_safety_report
     real_copy2 = shutil.copy2
+    real_replace = workspace.replace_file_bytes
 
     def compute(source):
         counts["safety"] += 1
@@ -34,8 +38,15 @@ def counted(monkeypatch: pytest.MonkeyPatch) -> dict[str, int]:
         counts["copy2"] += 1
         return real_copy2(src, dst, *args, **kwargs)
 
+    def replace_file_bytes(path, data, **kwargs):
+        if str(path).endswith(".bak"):
+            counts["copy2"] += 1
+        return real_replace(path, data, **kwargs)
+
     monkeypatch.setattr(storage, "_compute_hwpx_open_safety_report", compute)
     monkeypatch.setattr(shutil, "copy2", copy2)
+    monkeypatch.setattr(workspace, "replace_file_bytes", replace_file_bytes)
+    monkeypatch.setattr(storage, "replace_file_bytes", replace_file_bytes)
     storage.clear_open_safety_memo()
     return counts
 

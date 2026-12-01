@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+- `scripts/zip_replace_all.py`와 `scripts/fix_namespaces.py`가 python-hwpx 공개 API(`hwpx.patch.replace_package_text`,
+  `hwpx.tools.repair.normalize_package_namespaces`)의 얇은 래퍼가 됩니다(airmang/python-hwpx-automation#243, #62를 이음).
+  스크립트가 ZIP·XML을 직접 다시 쓰지 않으므로, 자체 줄 배치 캐시 정규식이 주석 안의 글까지 지우던 일이 없어집니다.
+  `--inplace`·`--backup`·`--auto-fix-ns`·열기 안전 검사·이미 있는 `.hwp` 거부는 그대로이고, `.bak`은 결과가 검사를 통과한 뒤에 만듭니다.
+  `fix_namespaces.py`는 파싱하지 못한 XML 부품이 있으면 쓰지 않고 종료 코드 1로 끝나며, 바뀐 부품 이름을 출력합니다.
+  python-hwpx 6.10.0 이상이 필요합니다(번들은 7.0.3을 싣습니다). 값의 줄바꿈은 python-hwpx가 `hp:lineBreak`로 쓰는 판부터 그렇게 들어갑니다.
+  `scripts/check_product_boundary.py`가 승인 스크립트(원본과 번들 사본)의 ZIP 쓰기를 위반으로 셉니다.
+
 ## [8.0.2] - 2026-11-28
 
 - 플러그인 판이 8.0.2가 됩니다. 같은 판의 python-hwpx-automation(8.0.2)과 python-hwpx 7.0.3을 검증 좌표로 삼습니다.

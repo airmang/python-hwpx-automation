@@ -187,11 +187,11 @@ def test_a_refused_form_fill_plan_leaves_the_folder_as_it_was(
 _SUCCESSES: dict[str, tuple[Callable[[Path, Path, Path], Any], list[str]]] = {
     "apply_table_ops in place": (
         lambda folder, document, other: server.apply_table_ops(str(document), FILL),
-        [],
+        ["form.hwpx.bak", "form.hwpx.bak.json"],  # an edit in place keeps its .bak (#242)
     ),
     "apply_table_ops(output=another document)": (
         lambda folder, document, other: server.apply_table_ops(str(document), FILL, output=str(other)),
-        ["other.hwpx.bak"],
+        ["other.hwpx.bak", "other.hwpx.bak.json"],
     ),
     "apply_table_ops(output=new name)": (
         lambda folder, document, other: server.apply_table_ops(
@@ -201,11 +201,11 @@ _SUCCESSES: dict[str, tuple[Callable[[Path, Path, Path], Any], list[str]]] = {
     ),
     "apply_body_ops in place": (
         lambda folder, document, other: server.apply_body_ops(str(document), REPLACE),
-        [],
+        ["form.hwpx.bak", "form.hwpx.bak.json"],
     ),
     "apply_body_ops(output=another document)": (
         lambda folder, document, other: server.apply_body_ops(str(document), REPLACE, output=str(other)),
-        ["other.hwpx.bak"],
+        ["other.hwpx.bak", "other.hwpx.bak.json"],
     ),
 }
 
@@ -234,7 +234,7 @@ def test_a_successful_form_fill_plan_leaves_the_document_and_its_backup_only(tmp
 
     assert result["ok"] is True
     assert _copies(folder) == []
-    assert set(_names(folder)) - set(before) <= {"output.hwpx.bak"}
+    assert set(_names(folder)) - set(before) <= {"output.hwpx.bak", "output.hwpx.bak.json"}
     assert _note(result) is None
 
 
@@ -255,7 +255,9 @@ def test_a_successful_evalplan_fill_leaves_no_copy(tmp_path: Path) -> None:
 
     assert result["ok"] is True
     assert form.read_bytes() != BLANK.read_bytes()
-    assert _names(folder) == before
+    # The edit in place keeps its .bak and undo record, nothing else (#242).
+    assert _names(folder) == sorted(before + ["form.hwpx.bak", "form.hwpx.bak.json"])
+    assert (folder / "form.hwpx.bak").read_bytes() == BLANK.read_bytes()
 
 
 # -- (4) a write that fails half way: the document is put back and the copy goes ---------------------

@@ -11,7 +11,7 @@ from typing import Any, Literal, cast
 
 from ..core.document import open_doc
 from ..errors import HwpDocumentError
-from ..mail_merge import MailMergeFilenameCollisionError
+from ..mail_merge import MailMergeFilenameCollisionError, MailMergePartialWriteError
 from ..office.authoring.advanced_generators import (
     build_image_grid as build_hwpx_image_grid,
 )
@@ -153,6 +153,13 @@ def mail_merge(
         # Refused before anything was written: the client gets the code, the names and the rows.
         raise HwpDocumentError(
             "같은 파일 이름으로 풀리는 행이 있어 아무것도 만들지 않았습니다. 그대로 만들면 뒤 행의 문서가 앞 행의 문서를 덮어씁니다.",
+            code=exc.code,
+            details=exc.details,
+        ) from exc
+    except MailMergePartialWriteError as exc:
+        # Every document was made before the first was written; publishing stopped part way.
+        raise HwpDocumentError(
+            f"문서 {exc.details['plannedCount']}개 가운데 {exc.details['writtenCount']}개를 쓴 뒤 다음 파일을 쓰지 못했습니다. 쓴 파일은 details.written에 있습니다.",
             code=exc.code,
             details=exc.details,
         ) from exc

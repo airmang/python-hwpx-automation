@@ -1,0 +1,479 @@
+{
+  "schemaVersion": "python-hwpx-automation.document-write-sites/v1",
+  "publishModule": "src/hwpx_automation/workspace.py",
+  "note": "Calls that write files outside the publish module, with why each is not a document write to a final path. tests/test_document_write_sites.py keeps it exact; it only shrinks.",
+  "sites": [
+    {
+      "file": "src/hwpx_automation/core/transactions.py",
+      "function": "save_dry_run",
+      "call": "save_through_pipeline",
+      "count": 1,
+      "class": "staging",
+      "reason": "dry run: the gate saves into a temporary file beside the target, deleted in finally; nothing is published"
+    },
+    {
+      "file": "src/hwpx_automation/form_fill.py",
+      "function": "_repair_repack_destination",
+      "call": "repair_repack",
+      "count": 1,
+      "class": "staging",
+      "reason": "python-hwpx repacks the staged copy into another temporary name"
+    },
+    {
+      "file": "src/hwpx_automation/form_fill.py",
+      "function": "_repair_repack_destination",
+      "call": "shutil.move",
+      "count": 1,
+      "class": "staging",
+      "reason": "python-hwpx's repack of the staged copy replaces that staged copy (both temporary); publish_document_file publishes it"
+    },
+    {
+      "file": "src/hwpx_automation/form_fill.py",
+      "function": "_save_form_fill_document",
+      "call": "save_through_pipeline",
+      "count": 1,
+      "class": "staging",
+      "reason": "the gate saves the filled staged copy; apply_form_fill_workflow publishes it with publish_document_file"
+    },
+    {
+      "file": "src/hwpx_automation/form_fill.py",
+      "function": "apply_form_fill_workflow",
+      "call": "shutil.copy2",
+      "count": 1,
+      "class": "staging",
+      "reason": "the source is copied to a temporary name to be filled; published only after every check"
+    },
+    {
+      "file": "src/hwpx_automation/handlers/authoring.py",
+      "function": "_save_generated_document",
+      "call": "save_through_pipeline",
+      "count": 1,
+      "class": "staging",
+      "reason": "the gate saves into a temporary file; its bytes go through publish_document_bytes"
+    },
+    {
+      "file": "src/hwpx_automation/handlers/quality_render.py",
+      "function": "render_status",
+      "call": ".write_bytes",
+      "count": 1,
+      "class": "not-document",
+      "reason": "rendered PDF/PNG artifacts saved to output_dir"
+    },
+    {
+      "file": "src/hwpx_automation/handlers/tracked_changes.py",
+      "function": "_save_verified_redline_document",
+      "call": "save_through_pipeline",
+      "count": 1,
+      "class": "staging",
+      "reason": "the gate saves into a temporary file; redline-verified bytes go through publish_document_bytes"
+    },
+    {
+      "file": "src/hwpx_automation/hwpx_ops.py",
+      "function": "HwpxOps.save",
+      "call": ".save",
+      "count": 1,
+      "class": "delegates",
+      "reason": "HwpxOps.save calls SavePolicy.save, which saves through the storage (publish_document_bytes)"
+    },
+    {
+      "file": "src/hwpx_automation/mail_merge.py",
+      "function": "merge_template_rows",
+      "call": ".save",
+      "count": 1,
+      "class": "in-memory",
+      "reason": "each row's document is saved into a BytesIO; publish_document_bytes publishes it"
+    },
+    {
+      "file": "src/hwpx_automation/mail_merge.py",
+      "function": "merge_template_rows",
+      "call": "ZipFile",
+      "count": 1,
+      "class": "not-document",
+      "reason": "the mail-merge archive, built in memory and published with publish_document_bytes"
+    },
+    {
+      "file": "src/hwpx_automation/markdown/_export.py",
+      "function": "_build_image_map",
+      "call": ".write_bytes",
+      "count": 1,
+      "class": "not-document",
+      "reason": "pictures extracted to image_dir (None from MCP)"
+    },
+    {
+      "file": "src/hwpx_automation/office/agent/blueprint/bundle.py",
+      "function": "build_blueprint_bundle",
+      "call": "zipfile.ZipFile",
+      "count": 1,
+      "class": "not-document",
+      "reason": "the .hwpxbp blueprint archive, built in memory"
+    },
+    {
+      "file": "src/hwpx_automation/office/agent/blueprint/bundle.py",
+      "function": "write_blueprint_bundle",
+      "call": "os.fdopen",
+      "count": 1,
+      "class": "not-document",
+      "reason": "the .hwpxbp blueprint archive"
+    },
+    {
+      "file": "src/hwpx_automation/office/agent/blueprint/bundle.py",
+      "function": "write_blueprint_bundle",
+      "call": "os.replace",
+      "count": 1,
+      "class": "not-document",
+      "reason": "the .hwpxbp blueprint archive"
+    },
+    {
+      "file": "src/hwpx_automation/office/agent/blueprint/replay.py",
+      "function": "_replay_build_and_verify_candidate",
+      "call": ".to_bytes",
+      "count": 1,
+      "class": "in-memory",
+      "reason": "candidate bytes checked in memory"
+    },
+    {
+      "file": "src/hwpx_automation/office/agent/blueprint/replay.py",
+      "function": "_replay_run_save_pipeline",
+      "call": ".run(output_path=)",
+      "count": 1,
+      "class": "staging",
+      "reason": "python-hwpx's SavePipeline writes the candidate to a temporary name; _replay_commit publishes its bytes"
+    },
+    {
+      "file": "src/hwpx_automation/office/agent/commands.py",
+      "function": "_apply_document_commands",
+      "call": ".to_bytes",
+      "count": 1,
+      "class": "in-memory",
+      "reason": "candidate bytes; BatchPublication publishes them through the workspace guard"
+    },
+    {
+      "file": "src/hwpx_automation/office/authoring/__init__.py",
+      "function": "_check_authoring_render",
+      "call": ".write_bytes",
+      "count": 1,
+      "class": "staging",
+      "reason": "render check: the document bytes go into a TemporaryDirectory for Hancom; never published"
+    },
+    {
+      "file": "src/hwpx_automation/office/authoring/__init__.py",
+      "function": "inspect_document_authoring_quality",
+      "call": ".to_bytes",
+      "count": 1,
+      "class": "in-memory",
+      "reason": "inspection of bytes in memory"
+    },
+    {
+      "file": "src/hwpx_automation/office/authoring/builder/core.py",
+      "function": "Document.verify",
+      "call": ".to_bytes",
+      "count": 2,
+      "class": "in-memory",
+      "reason": "idempotence check in memory"
+    },
+    {
+      "file": "src/hwpx_automation/office/authoring/design/profile.py",
+      "function": "_v1_fragments_document",
+      "call": ".save",
+      "count": 1,
+      "class": "in-memory",
+      "reason": "saved into a buffer"
+    },
+    {
+      "file": "src/hwpx_automation/office/authoring/design/profile.py",
+      "function": "_v1_template",
+      "call": ".save",
+      "count": 1,
+      "class": "in-memory",
+      "reason": "saved into a buffer"
+    },
+    {
+      "file": "src/hwpx_automation/office/exam/compose.py",
+      "function": "_publish_composed",
+      "call": ".save",
+      "count": 1,
+      "class": "in-memory",
+      "reason": "saved into a BytesIO; publish_document_bytes publishes it"
+    },
+    {
+      "file": "src/hwpx_automation/office/form_fill/fit/wordbox.py",
+      "function": "WordBoxFixture.freeze",
+      "call": "os.replace",
+      "count": 1,
+      "class": "not-document",
+      "reason": "word-box fixture JSON cache"
+    },
+    {
+      "file": "src/hwpx_automation/office/form_fill/template_formfit.py",
+      "function": "apply_template_formfit",
+      "call": "save_gate_report",
+      "count": 1,
+      "class": "staging",
+      "reason": "the gate saves the filled temporary copy; _publish_new_file publishes it (new file only)"
+    },
+    {
+      "file": "src/hwpx_automation/office/form_fill/template_formfit.py",
+      "function": "apply_template_formfit",
+      "call": "shutil.copy2",
+      "count": 1,
+      "class": "staging",
+      "reason": "the source is copied to a temporary name to be filled"
+    },
+    {
+      "file": "src/hwpx_automation/office/rendering/__init__.py",
+      "function": "save_gate_and_publish",
+      "call": "save_gate_report",
+      "count": 1,
+      "class": "staging",
+      "reason": "the gate saves into a private temporary folder; publish_document_file publishes it"
+    },
+    {
+      "file": "src/hwpx_automation/office/rendering/__init__.py",
+      "function": "save_gate_report",
+      "call": ".save",
+      "count": 1,
+      "class": "staging",
+      "reason": "the gate itself: every caller passes a temporary path or a stream (save_gate_and_publish for a final path); its callers are listed here"
+    },
+    {
+      "file": "src/hwpx_automation/office/rendering/cli.py",
+      "function": "_rasterize",
+      "call": ".save",
+      "count": 1,
+      "class": "not-document",
+      "reason": "PNG pages"
+    },
+    {
+      "file": "src/hwpx_automation/office/rendering/diff.py",
+      "function": "compare_renders",
+      "call": ".save",
+      "count": 1,
+      "class": "not-document",
+      "reason": "diff PNG"
+    },
+    {
+      "file": "src/hwpx_automation/office/rendering/oracle.py",
+      "function": "MacHancomOracle.render_pdf",
+      "call": "os.replace",
+      "count": 1,
+      "class": "not-document",
+      "reason": "rendered PDF"
+    },
+    {
+      "file": "src/hwpx_automation/office/rendering/oracle.py",
+      "function": "MacHancomOracle.render_pdf",
+      "call": "shutil.copyfile",
+      "count": 1,
+      "class": "staging",
+      "reason": "render input copied into a private temporary folder for Hancom; never published"
+    },
+    {
+      "file": "src/hwpx_automation/office/rendering/oracle.py",
+      "function": "WindowsComOracle._stage_jobs",
+      "call": "shutil.copyfile",
+      "count": 1,
+      "class": "staging",
+      "reason": "render input copied into a private temporary folder for Hancom; never published"
+    },
+    {
+      "file": "src/hwpx_automation/office/rendering/oracle.py",
+      "function": "WindowsComOracle.refresh_document",
+      "call": "shutil.copyfile",
+      "count": 1,
+      "class": "staging",
+      "reason": "the document is copied into a private folder for Hancom to open and re-save; _publish_refreshed publishes the result"
+    },
+    {
+      "file": "src/hwpx_automation/office/rendering/oracle.py",
+      "function": "_promote_file",
+      "call": "os.replace",
+      "count": 2,
+      "class": "not-document",
+      "reason": "moves a rendered PDF into place (refresh_document publishes documents with _publish_refreshed)"
+    },
+    {
+      "file": "src/hwpx_automation/office/rendering/oracle.py",
+      "function": "_promote_file",
+      "call": "shutil.copyfile",
+      "count": 1,
+      "class": "not-document",
+      "reason": "moves a rendered PDF into place across volumes"
+    },
+    {
+      "file": "src/hwpx_automation/office/rendering/page_qa.py",
+      "function": "_finding_from_signal",
+      "call": ".save",
+      "count": 1,
+      "class": "not-document",
+      "reason": "PNG crop into a buffer"
+    },
+    {
+      "file": "src/hwpx_automation/office/rendering/worker.py",
+      "function": "DeterministicFakeSession.render_pdf",
+      "call": ".write_bytes",
+      "count": 1,
+      "class": "not-document",
+      "reason": "fake PDF of the test session"
+    },
+    {
+      "file": "src/hwpx_automation/office/rendering/worker.py",
+      "function": "SerializedHancomWorker._rasterize",
+      "call": ".save",
+      "count": 1,
+      "class": "not-document",
+      "reason": "PNG pages"
+    },
+    {
+      "file": "src/hwpx_automation/office/rendering/worker.py",
+      "function": "SerializedHancomWorker._render_locked",
+      "call": "shutil.copyfile",
+      "count": 2,
+      "class": "staging",
+      "reason": "render input copied into the job's private folder, and the rendered PDF copied out (not a document)"
+    },
+    {
+      "file": "src/hwpx_automation/office/rendering/worker.py",
+      "function": "SerializedHancomWorker._render_locked",
+      "call": "shutil.copytree",
+      "count": 1,
+      "class": "not-document",
+      "reason": "render artifacts (PDF/PNG) folder"
+    },
+    {
+      "file": "src/hwpx_automation/ops_services/form_fields.py",
+      "function": "FormFieldService.run_edit_plan",
+      "call": "apply_edit_plan",
+      "count": 1,
+      "class": "core-writer-wrapped",
+      "reason": "python-hwpx's edit-plan executor writes plan.output itself (its journal and atomic write are python-hwpx's); the call runs inside context._external_output = workspace.keeping_replaced_output (.hwp refusal before, .bak and undo record after, way back if the backup fails)"
+    },
+    {
+      "file": "src/hwpx_automation/ops_services/package_validation.py",
+      "function": "PackageValidationService.repair_hwpx",
+      "call": "repair_from_recovered",
+      "count": 1,
+      "class": "staging",
+      "reason": "as repair_repack: a private temporary folder, then publish_document_file"
+    },
+    {
+      "file": "src/hwpx_automation/ops_services/package_validation.py",
+      "function": "PackageValidationService.repair_hwpx",
+      "call": "repair_repack",
+      "count": 1,
+      "class": "staging",
+      "reason": "python-hwpx repairs into a private temporary folder; publish_document_file publishes it (an output already there without overwrite is refused by python-hwpx, nothing written)"
+    },
+    {
+      "file": "src/hwpx_automation/quality.py",
+      "function": "save_through_pipeline",
+      "call": "save_gate_report",
+      "count": 1,
+      "class": "staging",
+      "reason": "the gate for temporary paths; its callers are listed here"
+    },
+    {
+      "file": "src/hwpx_automation/quality_generation.py",
+      "function": "_write_and_inspect",
+      "call": "save_through_pipeline",
+      "count": 1,
+      "class": "staging",
+      "reason": "the gate saves into a temporary file; publish_document_file publishes it"
+    },
+    {
+      "file": "src/hwpx_automation/storage.py",
+      "function": "HttpDocumentStorage.open_document",
+      "call": "os.fdopen",
+      "count": 1,
+      "class": "not-document",
+      "reason": "cache of a remote document in the storage's private temporary folder; the remote service is the store"
+    },
+    {
+      "file": "src/hwpx_automation/storage.py",
+      "function": "HttpDocumentStorage.open_document",
+      "call": "os.replace",
+      "count": 1,
+      "class": "not-document",
+      "reason": "cache of a remote document in the storage's private temporary folder"
+    },
+    {
+      "file": "src/hwpx_automation/storage.py",
+      "function": "HttpDocumentStorage.save_document",
+      "call": ".write_bytes",
+      "count": 1,
+      "class": "not-document",
+      "reason": "cache of a remote document in the storage's private temporary folder (the bytes go to the remote service by upload)"
+    },
+    {
+      "file": "src/hwpx_automation/storage.py",
+      "function": "HttpDocumentStorage.save_document",
+      "call": "os.replace",
+      "count": 1,
+      "class": "not-document",
+      "reason": "cache of a remote document in the storage's private temporary folder"
+    },
+    {
+      "file": "src/hwpx_automation/storage.py",
+      "function": "HttpDocumentStorage.save_document",
+      "call": "save_through_pipeline",
+      "count": 1,
+      "class": "staging",
+      "reason": "the gate saves into a temporary file in the private cache folder before upload"
+    },
+    {
+      "file": "src/hwpx_automation/storage.py",
+      "function": "LocalDocumentStorage.save_document",
+      "call": "save_through_pipeline",
+      "count": 1,
+      "class": "staging",
+      "reason": "the gate saves into an isolated temporary file; publish_document_bytes publishes the checked bytes"
+    },
+    {
+      "file": "src/hwpx_automation/upstream.py",
+      "function": "hwp5_document_bytes",
+      "call": ".to_bytes",
+      "count": 1,
+      "class": "in-memory",
+      "reason": "HWP 5.0 bytes for the storage's publish"
+    },
+    {
+      "file": "src/hwpx_automation/upstream.py",
+      "function": "hwpx_view_bytes",
+      "call": ".to_bytes",
+      "count": 1,
+      "class": "in-memory",
+      "reason": "HWPX view of a document in memory"
+    },
+    {
+      "file": "src/hwpx_automation/workflow/render_queue.py",
+      "function": "ContentAddressedStore.put",
+      "call": "os.fdopen",
+      "count": 1,
+      "class": "not-document",
+      "reason": "render queue content-addressed store (private state folder)"
+    },
+    {
+      "file": "src/hwpx_automation/workflow/render_queue.py",
+      "function": "ContentAddressedStore.put",
+      "call": "os.replace",
+      "count": 1,
+      "class": "not-document",
+      "reason": "render queue content-addressed store (private state folder)"
+    },
+    {
+      "file": "src/hwpx_automation/workflow/store.py",
+      "function": "WorkflowStore._load_or_create_key",
+      "call": "os.fdopen",
+      "count": 1,
+      "class": "not-document",
+      "reason": "workflow store key file"
+    },
+    {
+      "file": "src/hwpx_automation/workflow/store.py",
+      "function": "WorkflowStore._load_or_create_key",
+      "call": "os.link",
+      "count": 1,
+      "class": "not-document",
+      "reason": "workflow store key file"
+    }
+  ]
+}

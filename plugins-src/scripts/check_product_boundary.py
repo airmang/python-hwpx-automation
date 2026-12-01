@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import ast
 import hashlib
 import json
 from pathlib import Path
@@ -41,6 +42,46 @@ def _vendored_engine_files(root: Path) -> set[Path]:
     return exempt
 
 
+def _zip_writes(path: Path) -> list[int]:
+    """Lines where *path* opens a ZIP archive for writing (``ZipFile(..., "w"|"a"|"x")``).
+
+    An approved support script is a thin wrapper over python-hwpx: the package and its
+    XML are python-hwpx's to write (#243, hwpx-plugins#62). A ZIP the script writes
+    itself means document editing moved back into the skill.
+    """
+
+    tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+    lines: list[int] = []
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call):
+            continue
+        func = node.func
+        name = func.attr if isinstance(func, ast.Attribute) else getattr(func, "id", None)
+        if name != "ZipFile":
+            continue
+        mode: object = "r"
+        if len(node.args) > 1 and isinstance(node.args[1], ast.Constant):
+            mode = node.args[1].value
+        for keyword in node.keywords:
+            if keyword.arg == "mode":
+                mode = keyword.value.value if isinstance(keyword.value, ast.Constant) else "?"
+        if not isinstance(mode, str) or mode[:1] in {"w", "a", "x", "?"}:
+            lines.append(node.lineno)
+    return lines
+
+
+def _approved_script_paths(root: Path) -> list[Path]:
+    """The approved support scripts: the source copies and every bundle's copy."""
+
+    paths = [root / "scripts" / name for name in sorted(APPROVED_SUPPORT_SCRIPTS)]
+    paths += [
+        path
+        for path in sorted((root / "plugins").rglob("*.py"))
+        if "scripts" in path.relative_to(root).parts and path.name in APPROVED_SUPPORT_SCRIPTS
+    ]
+    return [path for path in paths if path.is_file()]
+
+
 def evaluate(root: Path) -> dict[str, Any]:
     violations: list[str] = []
     files = sorted((root / "plugins").rglob("*.py"))
@@ -53,11 +94,19 @@ def evaluate(root: Path) -> dict[str, Any]:
         if "scripts" in parts and path.name in APPROVED_SUPPORT_SCRIPTS:
             continue
         violations.append(f"unapproved Python implementation in skill bundle: {relative}")
+    approved = _approved_script_paths(root)
+    for path in approved:
+        for line in _zip_writes(path):
+            violations.append(
+                "approved support script writes a ZIP archive itself (call python-hwpx instead): "
+                f"{path.relative_to(root).as_posix()}:{line}"
+            )
     return {
         "ok": not violations,
         "pluginPythonFiles": len(files),
         "vendoredEngineFiles": len(vendored),
         "approvedSupportScripts": sorted(APPROVED_SUPPORT_SCRIPTS),
+        "approvedScriptsCheckedForZipWrites": len(approved),
         "violations": violations,
     }
 

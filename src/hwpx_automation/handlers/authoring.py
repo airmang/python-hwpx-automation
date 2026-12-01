@@ -65,7 +65,7 @@ from ..storage import (
     refuse_existing_hwp_overwrite,
 )
 from ..utils.helpers import resolve_path
-from ..workspace import backup_replaced_output
+from ..workspace import publish_document_bytes
 from ._shared import (
     _diff_sources,
     _inspect_authoring_quality,
@@ -164,7 +164,17 @@ def create_document(
     }
 
 
-def _save_generated_document(doc: Any, path: str, *, quality: Any = None) -> dict:
+def _save_generated_document(
+    doc: Any, path: str, *, quality: Any = None, inspect: Any = None
+) -> dict:
+    """Save a generated document: gate in a temporary file, then publish.
+
+    *inspect* (a callable taking the written path) runs on the published file; if it
+    raises, the file goes back to what it held (or away, if it was new) and the error is
+    raised, so a failed call never leaves a replaced document behind (audit finding 14).
+    What it returns is ``verification["_inspection"]`` for the caller to take.
+    """
+
     target = Path(path)
     # An .hwp already there is never replaced. Asked first: nothing is written before the refusal.
     refuse_existing_hwp_overwrite(target)
@@ -186,16 +196,22 @@ def _save_generated_document(doc: Any, path: str, *, quality: Any = None) -> dic
                 "generated HWPX failed open-safety verification: "
                 + verification["openSafety"]["summary"]
             )
-        # A document already at this name stays as .bak: a wrong name does not erase it.
-        backup = backup_replaced_output(target)
-        os.replace(tmp_path, target)
-        verification["backup"] = backup.to_dict()
-        verification["filePath"] = str(target)
-        verification["visualComplete"] = quality_contract.visual_complete_block(report)
-        return verification
-    except BaseException:
+        data = tmp_path.read_bytes()
+    finally:
         tmp_path.unlink(missing_ok=True)
-        raise
+    inspected: list[Any] = []
+    # A document already at this name stays as .bak: a wrong name does not erase it.
+    receipt = publish_document_bytes(
+        target,
+        data,
+        verify=(lambda written: inspected.append(inspect(str(written)))) if inspect else None,
+    )
+    verification["backup"] = receipt.backup.to_dict()
+    verification["filePath"] = str(target)
+    verification["visualComplete"] = quality_contract.visual_complete_block(report)
+    if inspected:
+        verification["_inspection"] = inspected[0]
+    return verification
 
 
 def _handoff_status(quality: dict) -> str:
@@ -444,16 +460,20 @@ def _create_document_from_plan_impl(
     notices: list[str] = []
     doc = _build_document_from_plan_with_notices(document_plan or {}, preset=style_preset, notices=notices)
     try:
-        verification = _save_generated_document(doc, path)
+        verification = _save_generated_document(
+            doc,
+            path,
+            inspect=lambda written: _inspect_authoring_quality(
+                written,
+                document_plan=document_plan or {},
+                quality_profile=quality_profile,
+                profile=profile,
+                verify_render=verify_render,
+            ),
+        )
     finally:
         doc.close()
-    report = _inspect_authoring_quality(
-        path,
-        document_plan=document_plan or {},
-        quality_profile=quality_profile,
-        profile=profile,
-        verify_render=verify_render,
-    )
+    report = verification.pop("_inspection")
     result = {
         "filename": filename,
         "created": True,
@@ -733,15 +753,18 @@ def create_proposal_document(
         else create_quality_document_fallback(proposal_spec or {})
     )
     try:
-        verification = _save_generated_document(doc, path)
+        verification = _save_generated_document(
+            doc,
+            path,
+            inspect=(
+                inspect_proposal_document_quality
+                if inspect_proposal_document_quality is not None
+                else _proposal_quality_fallback
+            ),
+        )
     finally:
         doc.close()
-
-    report = (
-        inspect_proposal_document_quality(path)
-        if inspect_proposal_document_quality is not None
-        else _proposal_quality_fallback(path)
-    )
+    report = verification.pop("_inspection")
     result = {
         "filename": filename,
         "created": True,

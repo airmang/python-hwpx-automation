@@ -16,6 +16,8 @@ axis rather than silently filled.
 """
 from __future__ import annotations
 
+import dataclasses
+import inspect
 import re
 from collections.abc import Sequence
 from dataclasses import dataclass, field
@@ -24,6 +26,33 @@ from typing import Any, cast
 
 _CIRCLED = "①②③④⑤⑥⑦⑧⑨⑩⑪⑫⑬⑭⑮"
 
+
+
+def _takes_partial(function: Any) -> bool:
+    try:
+        return "partial" in inspect.signature(function).parameters
+    except (TypeError, ValueError):
+        return False
+
+
+def _patch(function: Any, data: bytes | str | Path, ops: Any, **options: Any) -> Any:
+    """Run a python-hwpx byte patch (``fill_cells``, ``apply_table_ops``, ``apply_body_ops``).
+
+    This fill applies what it can and counts the rest (``skipped``), so it asks for partial
+    application by name when the engine takes ``partial=`` (python-hwpx 7.1; the default
+    turns to all-or-nothing in 8.0). A result the open-safety gate refused carries the input
+    bytes on, as python-hwpx 7.1 returns them itself (older engines returned the refused
+    bytes): no later step builds on bytes the gate turned down.
+    """
+
+    if "partial" not in options and _takes_partial(function):
+        options["partial"] = True
+    result = function(data, ops, **options)
+    if not bool(result.open_safety.get("ok")):
+        source = data if isinstance(data, bytes) else Path(data).read_bytes()
+        if result.data != source:
+            result = dataclasses.replace(result, data=source, changed_parts=(), byte_identical=True)
+    return result
 
 def _md_table_rows(block: str) -> list[list[str]]:
     """Every data row of the first GitHub-style table in *block* (header +
@@ -803,7 +832,7 @@ def fill_achievement(data: bytes, content: EvalPlanContent) -> tuple[bytes, dict
     ops: list[dict[str, Any]] = []
     if rep.col_count == 4:
         ops.append({"op": "delete_column", "table_index": ti, "cols": [1]})
-    res = apply_table_ops(data, ops) if ops else None
+    res = _patch(apply_table_ops, data, ops) if ops else None
     data2 = res.data if res is not None else data
     if res is not None and not res.ok:
         report["skipped"].append(f"delete 평가준거 column: {[s.reason for s in res.skipped]}")
@@ -823,7 +852,7 @@ def fill_achievement(data: bytes, content: EvalPlanContent) -> tuple[bytes, dict
     keep = set(range(first.row, first.row + bh)) | {0}
     delrows = sorted((r for r in range(rep.row_count) if r not in keep), reverse=True)
     if delrows:
-        res = apply_table_ops(data2, [{"op": "delete_row", "table_index": ti, "rows": delrows}])
+        res = _patch(apply_table_ops, data2, [{"op": "delete_row", "table_index": ti, "rows": delrows}])
         if not res.ok:
             report["skipped"].append(f"prune to one block: {[s.reason for s in res.skipped]}")
             return data, report
@@ -832,7 +861,7 @@ def fill_achievement(data: bytes, content: EvalPlanContent) -> tuple[bytes, dict
     # grow to N blocks by cloning the single block (now rows 1..bh)
     n = len(stds)
     if n > 1:
-        res = apply_table_ops(data2, [{"op": "insert_block_by_clone", "table_index": ti,
+        res = _patch(apply_table_ops, data2, [{"op": "insert_block_by_clone", "table_index": ti,
                                        "ref_rows": [1, bh], "count": n - 1}])
         if not res.ok:
             report["skipped"].append(f"clone to {n} blocks: {[s.reason for s in res.skipped]}")
@@ -847,7 +876,7 @@ def fill_achievement(data: bytes, content: EvalPlanContent) -> tuple[bytes, dict
         for k, desc in enumerate(std[1:1 + bh]):
             cells.append({"table_index": ti, "row": lr + k, "col": desc_col, "text": desc, "max_lines": 5})
     from hwpx.table_patch import fill_cells
-    fr = fill_cells(data2, cells)
+    fr = _patch(fill_cells, data2, cells)
     report["filled"] = len(fr.applied)
     report["skipped"].extend(s.reason for s in fr.skipped)
     return fr.data, report
@@ -896,7 +925,7 @@ def fill_levels(data: bytes, content: EvalPlanContent) -> tuple[bytes, dict[str,
             r = 1 + k
             if grid.get((r, desc_col)):
                 cells.append({"table_index": ti, "row": r, "col": desc_col, "text": desc, "max_lines": 5})
-    fr = fill_cells(data, cells)
+    fr = _patch(fill_cells, data, cells)
     report["filled"] = len(fr.applied)
     report["skipped"].extend(s.reason for s in fr.skipped)
     return fr.data, report
@@ -1042,7 +1071,7 @@ def _reduce_to_first_subitem(data: bytes, ti: int, r0: int, h: int) -> tuple[byt
     del_rows: list[int] = []
     for sr, sh in subs[1:]:
         del_rows.extend(range(sr, sr + sh))
-    res = apply_table_ops(data, [{"op": "delete_row", "table_index": ti, "rows": sorted(set(del_rows), reverse=True)}])
+    res = _patch(apply_table_ops, data, [{"op": "delete_row", "table_index": ti, "rows": sorted(set(del_rows), reverse=True)}])
     if not res.ok:
         return data, h, [f"drop surplus 세부 항목 blocks: {[s.reason for s in res.skipped]}"]
     return res.data, first_h, []
@@ -1065,14 +1094,14 @@ def _normalize_ladder_group(data: bytes, ti: int, r0: int, h: int, m: int,
     del_rows = sorted(set(interior) - set(keep), reverse=True)
     d = data
     if del_rows:
-        res = apply_table_ops(d, [{"op": "delete_row", "table_index": ti, "rows": del_rows}])
+        res = _patch(apply_table_ops, d, [{"op": "delete_row", "table_index": ti, "rows": del_rows}])
         if not res.ok:
             return data, [f"group r0={r0}: shrink {del_rows}: {[s.reason for s in res.skipped]}"]
         d = res.data
     have = 1 + len(keep)
     if have < m:
         # clone the group's clean interior template (now at r0+1) up to m rows
-        res = apply_table_ops(d, [{"op": "insert_row_by_clone", "table_index": ti,
+        res = _patch(apply_table_ops, d, [{"op": "insert_row_by_clone", "table_index": ti,
                                    "ref_row": r0 + 1, "count": m - have}])
         if not res.ok:
             return data, [f"group r0={r0}: grow: {[s.reason for s in res.skipped]}"]
@@ -1153,7 +1182,7 @@ def _fill_rubric_2022_ladder(data: bytes, ti: int, rub: Rubric) -> tuple[bytes, 
             sc = grid.get((r0, 1))
             if sc is not None and sc.col == 1:
                 cells.append({"table_index": ti, "row": sc.row, "col": 1, "text": "", "max_lines": 1})
-    fr = fill_cells(d, cells)
+    fr = _patch(fill_cells, d, cells)
     return fr.data, True, [s.reason for s in fr.skipped]
 
 
@@ -1491,7 +1520,7 @@ def _fill_rubric_2022(data: bytes, ti: int, rub: Rubric,
     cells.extend(leader_base_cells)
     skipped.extend(leader_base_sk)
 
-    fr = fill_cells(data, cells)
+    fr = _patch(fill_cells, data, cells)
     skipped.extend(s.reason for s in fr.skipped)
     # honest-defer (no-silent-true): re-emit a NEEDS_REVIEW note ONLY when the 수행수준
     # 채점기준 descriptor ladder could NOT be reconciled byte-preservingly (STEP 0
@@ -1597,7 +1626,7 @@ def _fill_2022_header(data: bytes, ti: int, rub: Rubric) -> tuple[bytes, list[st
             nxt = grid.get((mvc.row + 1, mvc.col))
             if nxt is not None and nxt.row == mvc.row + 1:
                 cells.append({"table_index": ti, "row": nxt.row, "col": nxt.col, "text": "", "max_lines": 1})
-    fr = fill_cells(data, cells)
+    fr = _patch(fill_cells, data, cells)
     return fr.data, [s.reason for s in fr.skipped]
 
 
@@ -1622,7 +1651,7 @@ def _delete_2022_ae_block(data: bytes, ti: int) -> tuple[bytes, list[str]]:
     if ae_start is None or method_row is None or method_row <= ae_start:
         return data, [f"rubric ti={ti}: A~E block bounds not found (성취기준={ae_start}, 평가방법={method_row})"]
     rows = list(range(ae_start, method_row))
-    res = apply_table_ops(data, [{"op": "delete_row", "table_index": ti, "rows": sorted(rows, reverse=True)}])
+    res = _patch(apply_table_ops, data, [{"op": "delete_row", "table_index": ti, "rows": sorted(rows, reverse=True)}])
     if not res.ok:
         return data, [f"rubric ti={ti}: delete A~E block: {[s.reason for s in res.skipped]}"]
     return res.data, []
@@ -1643,7 +1672,7 @@ def _grow_ladder_groups(data: bytes, ti: int, n: int) -> tuple[bytes, list[str]]
         return data, []
     if g < n:
         r0, h = min(groups, key=lambda gh: gh[1])       # clone the shortest block
-        res = apply_table_ops(data, [{"op": "insert_block_by_clone", "table_index": ti,
+        res = _patch(apply_table_ops, data, [{"op": "insert_block_by_clone", "table_index": ti,
                                       "ref_rows": [r0, r0 + h - 1], "count": n - g}])
         if not res.ok:
             return data, [f"rubric ti={ti}: grow ladder to {n} groups: {[s.reason for s in res.skipped]}"]
@@ -1651,7 +1680,7 @@ def _grow_ladder_groups(data: bytes, ti: int, n: int) -> tuple[bytes, list[str]]
     del_rows: list[int] = []
     for r0, h in groups[n:]:
         del_rows.extend(range(r0, r0 + h))
-    res = apply_table_ops(data, [{"op": "delete_row", "table_index": ti,
+    res = _patch(apply_table_ops, data, [{"op": "delete_row", "table_index": ti,
                                   "rows": sorted(set(del_rows), reverse=True)}])
     if not res.ok:
         return data, [f"rubric ti={ti}: shrink ladder to {n} groups: {[s.reason for s in res.skipped]}"]
@@ -1713,7 +1742,7 @@ def _fill_2022_ladder_detailed(data: bytes, ti: int, items: list[RubricItem]) ->
             sc = grid.get((r0, 1))
             if sc is not None and sc.col == 1:
                 cells.append({"table_index": ti, "row": sc.row, "col": 1, "text": "", "max_lines": 1})
-    fr = fill_cells(d, cells)
+    fr = _patch(fill_cells, d, cells)
     return fr.data, True, [s.reason for s in fr.skipped]
 
 
@@ -1741,7 +1770,7 @@ def _fill_2022_base_scores(data: bytes, ti: int, rub: Rubric) -> tuple[bytes, li
         bc = grid.get((row, bat_col))
         if bc is not None:
             cells.append({"table_index": ti, "row": bc.row, "col": bc.col, "text": score, "max_lines": 1})
-    fr = fill_cells(data, cells)
+    fr = _patch(fill_cells, data, cells)
     return fr.data, [s.reason for s in fr.skipped]
 
 
@@ -1816,7 +1845,7 @@ def _fill_3hak_header(data: bytes, ti: int, rub: Rubric) -> tuple[bytes, list[st
         _r, _lc, vc = _row_label_value(grid, rep, tb, pred)
         if vc is not None:
             cells.append({"table_index": ti, "row": vc.row, "col": vc.col, "text": val, "max_lines": ml})
-    fr = fill_cells(data, cells)
+    fr = _patch(fill_cells, data, cells)
     return fr.data, [s.reason for s in fr.skipped]
 
 
@@ -1841,7 +1870,7 @@ def _fill_3hak_base_scores(data: bytes, ti: int, rub: Rubric) -> tuple[bytes, li
         bc = grid.get((row, bat_col))
         if bc is not None:
             cells.append({"table_index": ti, "row": bc.row, "col": bc.col, "text": score, "max_lines": 1})
-    fr = fill_cells(data, cells)
+    fr = _patch(fill_cells, data, cells)
     return fr.data, [s.reason for s in fr.skipped]
 
 
@@ -1886,13 +1915,13 @@ def _build_3hak_ladder(data: bytes, ti: int, rub: Rubric) -> tuple[bytes, bool, 
     # Grow / shrink the body to n rows. Clone a COVERED body row (body0+1): its cells are
     # rowSpan==1 (채점 기준·배점) while col0/1/2 merges span across it and auto-extend.
     if n > cur:
-        res = apply_table_ops(data, [{"op": "insert_row_by_clone", "table_index": ti,
+        res = _patch(apply_table_ops, data, [{"op": "insert_row_by_clone", "table_index": ti,
                                       "ref_row": body0 + 1, "count": n - cur}])
         if not res.ok:
             return data, False, [f"rubric ti={ti}: grow ladder to {n} rows: {[s.reason for s in res.skipped]}"]
         data = res.data
     elif n < cur:
-        res = apply_table_ops(data, [{"op": "delete_row", "table_index": ti,
+        res = _patch(apply_table_ops, data, [{"op": "delete_row", "table_index": ti,
                                       "rows": list(range(body0 + n, br))}])
         if not res.ok:
             return data, False, [f"rubric ti={ti}: shrink ladder to {n} rows: {[s.reason for s in res.skipped]}"]
@@ -1901,7 +1930,7 @@ def _build_3hak_ladder(data: bytes, ti: int, rub: Rubric) -> tuple[bytes, bool, 
     # Subdivide 평가요소 (col2) per element and 평가항목 (col1) per 세부영역.
     for col, sizes in ((2, item_sizes), (1, subarea_sizes)):
         if len(sizes) > 1:
-            res = apply_table_ops(data, [{"op": "split_cell_vertical", "table_index": ti,
+            res = _patch(apply_table_ops, data, [{"op": "split_cell_vertical", "table_index": ti,
                                           "row": body0, "col": col, "sizes": sizes}])
             if not res.ok:
                 return data, False, [f"rubric ti={ti}: split col{col} {sizes}: {[s.reason for s in res.skipped]}"]
@@ -1932,7 +1961,7 @@ def _build_3hak_ladder(data: bytes, ti: int, rub: Rubric) -> tuple[bytes, bool, 
         c4 = grid.get((body0 + k, bat_col))
         if c4 is not None and score:
             cells.append({"table_index": ti, "row": c4.row, "col": c4.col, "text": score, "max_lines": 1})
-    fr = fill_cells(data, cells)
+    fr = _patch(fill_cells, data, cells)
     return fr.data, True, [s.reason for s in fr.skipped]
 
 
@@ -2114,7 +2143,7 @@ def _shrink_rubric_item_blocks(data: bytes, content: EvalPlanContent, report: di
         first_item = hdr + 1
         todel = list(range(first_item + n, base))   # keep n, drop the surplus
         if todel:
-            res = apply_table_ops(data, [{"op": "delete_row", "table_index": ti, "rows": todel}])
+            res = _patch(apply_table_ops, data, [{"op": "delete_row", "table_index": ti, "rows": todel}])
             if not res.ok:
                 report["skipped"].append(f"rubric {i} shrink: {[s.reason for s in res.skipped]}")
                 continue
@@ -2181,7 +2210,7 @@ def _fill_rubric_legacy_cells(
     # 기본점수 / 장기 미인정 rows
     cells.extend(_rubric_base_score_cells(ti, base, grid, rub.rows))
 
-    fr = fill_cells(data, cells)
+    fr = _patch(fill_cells, data, cells)
     return fr.data, list(fr.skipped), len(fr.applied)
 
 
@@ -2386,7 +2415,7 @@ def _flatten_schedule_merges(data: bytes, ti: int) -> tuple[bytes, list[str]]:
         if merge is None:
             break
         r, col, rs = merge
-        res = apply_table_ops(data, [{"op": "split_cell_vertical", "table_index": ti,
+        res = _patch(apply_table_ops, data, [{"op": "split_cell_vertical", "table_index": ti,
                                       "row": r, "col": col, "sizes": [1] * rs}])
         if not res.ok:
             notes.append(f"split donor merge r{r}c{col} (rowSpan {rs}) refused: "
@@ -2418,7 +2447,7 @@ def fill_schedule(data: bytes, content: EvalPlanContent) -> tuple[bytes, dict[st
         r = i + 1  # row 0 is the header
         for col in range(min(6, len(row))):
             cells.append({"table_index": ti, "row": r, "col": col, "text": row[col], "max_lines": 4})
-    fr = fill_cells(data, cells)
+    fr = _patch(fill_cells, data, cells)
     report["filled"] = len(fr.applied)
     report["skipped"].extend(s.reason for s in fr.skipped)
     return fr.data, report
@@ -2625,7 +2654,7 @@ def fill_ratio(data: bytes, content: EvalPlanContent) -> tuple[bytes, dict[str, 
     if not cells:
         report["skipped"].append("no ratio rows matched the MD labels")
         return data, report
-    fr = fill_cells(data, cells)
+    fr = _patch(fill_cells, data, cells)
     report["filled_cells"] = len(fr.applied)
     report["skipped"].extend(s.reason for s in fr.skipped)
     return fr.data, report
@@ -2742,7 +2771,7 @@ def _fill_ratio_by_md_columns(
     if not cells:
         report["skipped"].append("no ratio rows matched the MD labels")
         return data, report
-    fr = fill_cells(data, cells)
+    fr = _patch(fill_cells, data, cells)
     report["filled_cells"] = len(fr.applied)
     report["skipped"].extend(s.reason for s in fr.skipped)
     return fr.data, report
@@ -2939,12 +2968,12 @@ def finalize_evalplan(data: bytes, content: EvalPlanContent) -> tuple[bytes, dic
             cells.append({"table_index": aff_ti, "row": r, "col": 1, "text": desc.strip(), "max_lines": 4})
         report["affective_rows"] = min(len(aff), 3)
     if cells:
-        data = fill_cells(data, cells).data
+        data = _patch(fill_cells, data, cells).data
     if content.teacher:
         # fill the placeholder, then recolor the filled value to body-black so the
         # red-strip below does not remove it; robust to the label+placeholder being
         # in one run (2학년) or split black label + red placeholder (3학년).
-        data = apply_body_ops(data, [
+        data = _patch(apply_body_ops, data, [
             {"op": "replace_text", "find": "◯◯◯, ◯◯◯", "replace": content.teacher, "count": 1},
             {"op": "restyle_text", "find": content.teacher, "textColor": "#000000", "count": 1},
             {"op": "replace_text", "find": "(**)", "replace": "", "count": 4},
@@ -2960,7 +2989,7 @@ def finalize_evalplan(data: bytes, content: EvalPlanContent) -> tuple[bytes, dic
     report["placeholder_lines_deleted"] = slot["deleted"] + len(top_hits)
 
     # ---- apply deletes (high->low so indices stay valid) ------------------------
-    dr = apply_body_ops(data, [{"op": "delete_paragraph", "index": i}
+    dr = _patch(apply_body_ops, data, [{"op": "delete_paragraph", "index": i}
                                for i in sorted(del_idx, reverse=True)])
     data = dr.data
     report["deleted"] = len(del_idx) - len(dr.skipped)
@@ -3212,7 +3241,7 @@ def fill_evalplan(
     from hwpx.table_patch import apply_table_ops
 
     plan = plan_structural_ops(blank, content)
-    result = apply_table_ops(blank, plan["ops"])
+    result = _patch(apply_table_ops, blank, plan["ops"])
     data = result.data
     payload = result.to_dict()
 
@@ -3244,7 +3273,11 @@ def fill_evalplan(
         payload["changedParts"] = _changed_part_names(source_bytes, data)
 
     if output is not None:
-        _P(output).write_bytes(data)
+        # Through the publish module: atomic, an .hwp already there refused, a file already
+        # there kept as .bak (a library caller's output; the MCP tool publishes on its own).
+        from ...workspace import publish_document_bytes
+
+        publish_document_bytes(_P(output), data)
         payload["outputPath"] = output
     payload["transcript"] = plan["transcript"]
     payload["expected_skeleton"] = plan["expected_skeleton"]

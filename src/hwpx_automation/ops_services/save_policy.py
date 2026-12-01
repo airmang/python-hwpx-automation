@@ -7,25 +7,25 @@ import hashlib
 import logging
 import os
 import re
-import tempfile
 from pathlib import Path
 from typing import Any, Callable, Dict, Optional, Sequence, cast
 from uuid import uuid4
 
 from .. import quality as quality_contract
 from ..storage import LocalDocumentStorage, build_hwpx_verification_report
-from ..storage import refuse_existing_hwp_overwrite
 from ..errors import CORE_SAVE_REFUSALS, HwpDocumentError
 from ..workspace import (
     WorkspaceMissingParentGuard,
     WorkspaceOutputGuard,
     WorkspacePathError,
+    replace_file_bytes,
 )
 from ..core.transactions import (
     BackupReport,
     backup_path_for,
     rotate_and_backup,
     rotated_backup_path,
+    save_document_with_backup,
     semantic_diff,
 )
 from ..upstream import HwpxDocument, new_document, request_seed
@@ -75,12 +75,29 @@ class SavePolicy:
         self._context.storage.maybe_backup(path)
 
     def _save_document(
-        self, document: HwpxDocument, target: Path, *, quality: Any = None
+        self,
+        document: HwpxDocument,
+        target: Path,
+        *,
+        quality: Any = None,
+        backup: bool | None = None,
+    ) -> Dict[str, Any]:
+        """Save through the storage's gate and publish; *backup* as in ``save_document``."""
+
+        return self._mapping_save_errors(
+            target,
+            lambda: self._context.storage.save_document(
+                document, target, quality=quality, backup=backup
+            ),
+        )
+
+    def _mapping_save_errors(
+        self, target: Path, save: Callable[[], Dict[str, Any]]
     ) -> Dict[str, Any]:
         try:
-            return self._context.storage.save_document(
-                document, target, quality=quality
-            )
+            return save()
+        except HwpDocumentError as exc:
+            raise self._context._new_error(exc.code, exc.message, details=exc.details) from exc
         except quality_contract.CapabilitySkewError as exc:
             # Fail closed on core/automation/plugin skew (plan §2 Phase F).
             raise self._context._new_error(
@@ -123,31 +140,14 @@ class SavePolicy:
     def _save_transaction_document(
         self, document: HwpxDocument, target: Path, *, quality: Any = None
     ) -> Dict[str, Any]:
-        try:  # before the backup: a refused save leaves no .bak beside the original
-            refuse_existing_hwp_overwrite(target)
-        except HwpDocumentError as exc:
-            raise self._context._new_error(exc.code, exc.message, details=exc.details) from exc
-        backup = rotate_and_backup(target)
-        verification = self._save_document(document, target, quality=quality)
-        if not isinstance(verification, dict):
-            verification = build_hwpx_verification_report(target)
-        verification["filePath"] = str(target)
-        verification["backup"] = backup.to_dict()
-        if backup.backup_path is not None:
-            try:
-                verification["semanticDiff"] = semantic_diff(
-                    backup.backup_path,
-                    target,
-                )
-            except Exception as exc:  # pragma: no cover - diagnostic fallback
-                verification["semanticDiff"] = {
-                    "schemaVersion": "hwpx.semantic-diff.v1",
-                    "changed": True,
-                    "summary": f"Semantic diff unavailable: {exc}",
-                    "items": [],
-                    "error": str(exc),
-                }
-        return verification
+        """The save of an edit, shared with the edit tools (``save_document_with_backup``)."""
+
+        return self._mapping_save_errors(
+            target,
+            lambda: save_document_with_backup(
+                self._context.storage.save_document, document, target, quality=quality
+            ),
+        )
 
     @staticmethod
     def _report_for_bytes(data: bytes, *, file_path: Path) -> Dict[str, Any]:
@@ -560,18 +560,7 @@ class SavePolicy:
                 raise
         else:
             target_path.parent.mkdir(parents=True, exist_ok=True)
-            fd, tmp_name = tempfile.mkstemp(
-                prefix=f".{target_path.stem}.",
-                suffix=target_path.suffix or ".hwpx",
-                dir=str(target_path.parent),
-            )
-            tmp_path = Path(tmp_name)
-            try:
-                os.close(fd)
-                tmp_path.write_bytes(candidate_bytes)
-                os.replace(tmp_path, target_path)
-            finally:
-                tmp_path.unlink(missing_ok=True)
+            replace_file_bytes(target_path, candidate_bytes)
         return payload
 
     def save(self, path: str) -> Dict[str, Any]:

@@ -11,7 +11,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-import shutil
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -20,6 +19,7 @@ from typing import Any, Callable, Mapping, Protocol, Sequence
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from .document_state import document_revision
+from .workspace import replace_file_bytes
 
 
 FIXTURE_RECEIPT_SCHEMA = "hwpx.visual-review.fixture.v1"
@@ -514,7 +514,7 @@ def repair_fixture(
     if not isinstance(plan_rounds, list):
         raise ValueError("repair plan rounds must be an array")
     output.parent.mkdir(parents=True, exist_ok=True)
-    shutil.copy2(source, output)
+    replace_file_bytes(output, source.read_bytes())  # the publish module's atomic write
     initial_review = plan.get("initialReview")
     current = review_fixture(
         manifest_path,
@@ -597,7 +597,7 @@ def repair_fixture(
         regression = bool(new_findings) or candidate_review["criticalFindingCount"] > current["criticalFindingCount"]
         if regression:
             attempted_revision = document_revision(output)
-            output.write_bytes(before_bytes)
+            replace_file_bytes(output, before_bytes)
             rolled_back = True
             ledger.append(
                 {

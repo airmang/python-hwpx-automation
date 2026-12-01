@@ -2,6 +2,30 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- 문서(.hwpx/.hwp) 바이트를 디스크에 쓰는 곳이 게시 모듈(`hwpx_automation.workspace`의 `publish_document_bytes`·`publish_document_file`)
+  하나로 모였다(#241). 이미 있는 `.hwp` 거부, 이미 있는 출력의 `.bak`(지금 규칙 그대로), 원자적 쓰기, 쓴 뒤 검사가 실패하면 되돌리기가
+  그 안에 있다. 생성 도구 넷·`add_tracked_edit`·`copy_document`·`mail_merge`·`compose_exam`·`apply_form_fill`(옛 인자)·
+  `apply_template_formfit`·`replay_document_blueprint`·`repair_hwpx`·`verify_toc(refresh=True)`·라이브러리 API(`fill_evalplan(output=)`,
+  디자인 조판·수확, 빌더 `save_to_path`)가 이 길로 쓴다. 편집 도구와 `HwpxOps`의 저장은 `save_document_with_backup` 하나로 합쳤다.
+  `tests/test_document_write_sites.py`가 게시 모듈 밖의 쓰기 자리를 모두 세며 문서 쓰기는 0이다.
+- `create_proposal_document`·`create_document_from_plan`의 쓴 뒤 품질 검사가 실패하면 문서를 원래대로 되돌리고 오류를 낸다(감사 발견 14).
+- 백업은 새 바이트가 관문을 통과해 제자리에 들어간 뒤에만 만든다(#242). 거부되거나 실패한 저장은 `.bak`도 다른 파일도 남기지 않는다.
+  제자리 쓰기(일반 편집, `apply_table_ops`·`apply_body_ops`·`apply_evalplan_fill`, `byte_preserving_patch`, 출력이 원본인
+  `run_edit_plan`·`apply_document_commands`)가 모두 같은 `.bak`을 남긴다.
+- `undo_last_edit`이 지금 문서 바로 앞의 판이 아닌 `.bak`(기록 없음, `.bak`이 바뀜, 문서가 백업 없이 바뀜)을 `UNDO_BACKUP_STALE`로
+  거부하고 아무것도 바꾸지 않는다. 결과에 되돌린 판(`restoredRevision`)과 물린 판(`undoneRevision`)을 싣는다.
+  `.bak` 옆의 되돌리기 기록 `<이름>.bak.json`이 근거이고, 저장 결과의 `backup.recordPath`가 그 경로를 알린다.
+- `mail_merge`는 모든 문서를 만들고 검사한 뒤 쓴다. 만드는 도중 실패한 행은 파일도 폴더도 남기지 않고, 쓰는 도중 멈추면
+  `MAIL_MERGE_PARTIAL_WRITE`가 쓴 파일(`details.written`)을 알린다. `createdCount`는 쓴 파일 수, 새 `replacedCount`는 그중 이미 있던 파일을 바꾼 수다.
+- 플러그인 스크립트 `zip_replace_all.py`·`fix_namespaces.py`가 python-hwpx 공개 API(`replace_package_text`,
+  `normalize_package_namespaces`)의 얇은 래퍼가 되어 ZIP·XML을 직접 다시 쓰지 않는다(#243). `--inplace`·`--backup`·열기 안전 검사는
+  그대로이고 `.bak`은 결과가 검사를 통과한 뒤에 만든다. `check_product_boundary.py`와 `tests/test_document_write_sites.py`가
+  승인 스크립트의 ZIP 쓰기를 막는다.
+- 평가계획 채우기가 python-hwpx 바이트 패치를 부를 때, 엔진이 `partial=`를 받으면 부분 적용을 이름으로 요구하고(python-hwpx 7.1 대비),
+  열기 안전 관문에 떨어진 결과는 입력 바이트를 이어 쓴다.
+
 ## [8.0.2] - 2026-11-28
 
 ### Changed

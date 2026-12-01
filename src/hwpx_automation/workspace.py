@@ -1715,13 +1715,31 @@ class BackupReport:
 
     backup_path: Path | None
     rotated_paths: tuple[Path, ...] = ()
+    record_path: Path | None = None
+
+    @classmethod
+    def from_dict(cls, payload: Any) -> "BackupReport":
+        """The report back from its ``to_dict`` form (a save result's ``backup`` block)."""
+
+        if not isinstance(payload, dict) or not payload.get("created") or not payload.get("path"):
+            return cls(None)
+        record = payload.get("recordPath")
+        return cls(
+            Path(payload["path"]),
+            tuple(Path(item) for item in payload.get("rotatedPaths") or ()),
+            Path(record) if record else None,
+        )
 
     def to_dict(self) -> dict[str, Any]:
-        return {
+        payload: dict[str, Any] = {
             "created": self.backup_path is not None,
             "path": str(self.backup_path) if self.backup_path else None,
             "rotatedPaths": [str(path) for path in self.rotated_paths],
         }
+        if self.record_path is not None:
+            # The undo record beside the .bak (undo_last_edit reads it).
+            payload["recordPath"] = str(self.record_path)
+        return payload
 
 
 def backup_path_for(path: Path) -> Path:
@@ -1745,22 +1763,29 @@ def backup_replaced_output(
     target: str | os.PathLike[str],
     *,
     preimage: bytes | None = None,
+    successor: bytes | None = None,
     max_backups: int = 5,
 ) -> BackupReport:
-    """Keep the file a write is about to replace as ``<name>.bak``, moving older backups up.
+    """Keep the file a write replaced as ``<name>.bak``, moving older backups up.
 
     The backup rule of this package in one place: ``<name>.bak`` holds the bytes from just before
     the last write and ``<name>.bak.1`` .. ``.bak.<max_backups>`` the ones before that. A writer
-    calls this just before it replaces an output that is already there, so a wrong output name
-    cannot erase another document. Nothing is done when no file is at *target*.
+    calls this once its new bytes have passed every check, so a refused or failed write leaves
+    no backup, and a wrong output name cannot erase another document. Nothing is done when no
+    file is at *target*.
 
     *preimage* is for a writer that has already published: the bytes *target* held before, written
-    to ``.bak`` in place of a copy of the file (which by then holds the new bytes).
+    to ``.bak`` in place of a copy of the file (which by then holds the new bytes). Then the undo
+    record (``<name>.bak.json``) names the ``.bak`` and the bytes written after it (*successor*,
+    or what *target* holds now), so ``undo_last_edit`` can refuse a ``.bak`` that is not the one
+    from just before the current file.
     """
 
     path = Path(target)
     if preimage is None and not path.is_file():
         return BackupReport(None)
+    if preimage is not None and successor is None:
+        successor = _file_bytes(path)
 
     backup = backup_path_for(path)
     rotated: list[Path] = []
@@ -1779,18 +1804,18 @@ def backup_replaced_output(
             os.replace(backup, moved)
             rotated.append(moved)
 
+    record = undo_record_path_for(path)
+    written_record: Path | None = None
     if preimage is None:
+        record.unlink(missing_ok=True)  # the copy's successor is not known yet
         shutil.copy2(path, backup)
     else:
-        descriptor, temporary = tempfile.mkstemp(prefix=f".{backup.name}.", dir=str(backup.parent))
-        try:
-            with os.fdopen(descriptor, "wb") as stream:
-                stream.write(preimage)
-            os.replace(temporary, backup)
-        except BaseException:
-            Path(temporary).unlink(missing_ok=True)
-            raise
-    return BackupReport(backup, tuple(rotated))
+        replace_file_bytes(backup, preimage)
+        if successor is not None:
+            written_record = write_undo_record(path, backup=preimage, successor=successor)
+        else:
+            record.unlink(missing_ok=True)
+    return BackupReport(backup, tuple(rotated), written_record)
 
 
 @contextmanager
@@ -1805,17 +1830,17 @@ def keeping_replaced_output(
     The bytes *target* held are read before the block runs. If the file holds other bytes when
     the block ends, by a return or by an error, the old bytes go to ``.bak`` through
     :func:`backup_replaced_output`; if that backup cannot be made they go back to *target* and
-    the error is raised. A block that wrote nothing leaves no backup. *target* that is no path,
-    names no file, or is *source* itself makes this a no-op (both come from a caller's request
-    as they are, so neither has to be a path).
+    the error is raised. A block that wrote nothing leaves no backup. *target* that is no path
+    or names no file makes this a no-op. *target* that is *source* itself (an edit in place) is
+    backed up the same way, so ``undo_last_edit`` undoes that edit and no earlier one.
     """
 
+    del source  # an edit in place keeps its .bak like any other replaced document
     preimage: bytes | None = None
     path: Path | None = None
     if isinstance(target, (str, os.PathLike)) and os.fspath(target):
         path = Path(target)
-        in_place = isinstance(source, (str, os.PathLike)) and _same_existing_file(path, Path(source))
-        if path.is_file() and not in_place:
+        if path.is_file():
             preimage = path.read_bytes()
     try:
         yield
@@ -1844,3 +1869,280 @@ def _restore_file_bytes(path: Path, data: bytes) -> None:
     except BaseException:
         Path(temporary).unlink(missing_ok=True)
         raise
+
+
+# ---------------------------------------------------------------------------
+# The publish module: every document (.hwpx/.hwp) byte this package writes to disk
+# goes through the functions below or through WorkspaceResolver.atomic_publish_bytes.
+# tests/test_document_write_sites.py fails when a write appears anywhere else.
+# ---------------------------------------------------------------------------
+
+UNDO_RECORD_SCHEMA = "hwpx-automation.undo-backup/v1"
+
+
+def revision_of(data: bytes) -> str:
+    """The revision label of document bytes (the ``document_revision`` form)."""
+
+    return f"sha256:{hashlib.sha256(data).hexdigest()}"
+
+
+def undo_record_path_for(path: Path) -> Path:
+    """``<name>.bak.json``: which ``.bak`` belongs before which current file."""
+
+    return path.with_suffix(path.suffix + ".bak.json")
+
+
+def replace_file_bytes(path: str | os.PathLike[str], data: bytes, *, mode: int | None = None) -> Path:
+    """Atomically put *data* at *path*: a temporary file beside it, flushed, then renamed.
+
+    The writer for paths no workspace guard covers (library calls, the ``hwpx`` command,
+    backups and undo records). Tool calls publish through a guard instead.
+    """
+
+    target = Path(path)
+    descriptor, temporary = tempfile.mkstemp(prefix=f".{target.name}.", dir=str(target.parent))
+    try:
+        with os.fdopen(descriptor, "wb") as stream:
+            stream.write(data)
+            stream.flush()
+            os.fsync(stream.fileno())
+        if mode is not None:
+            os.chmod(temporary, stat.S_IMODE(mode))
+        os.replace(temporary, target)
+    except BaseException:
+        Path(temporary).unlink(missing_ok=True)
+        raise
+    return target
+
+
+def write_undo_record(target: Path, *, backup: bytes, successor: bytes) -> Path:
+    record = undo_record_path_for(target)
+    payload = {
+        "schemaVersion": UNDO_RECORD_SCHEMA,
+        "document": target.name,
+        "backupRevision": revision_of(backup),
+        "successorRevision": revision_of(successor),
+    }
+    return replace_file_bytes(
+        record, (json.dumps(payload, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
+    )
+
+
+def read_undo_record(target: Path) -> dict[str, Any] | None:
+    try:
+        payload = json.loads(undo_record_path_for(target).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(payload, dict) or payload.get("schemaVersion") != UNDO_RECORD_SCHEMA:
+        return None
+    return payload
+
+
+def undo_backup_problem(target: Path, *, current: bytes, backup: bytes) -> str | None:
+    """Why ``<name>.bak`` is not the state from just before the current file, or None.
+
+    ``no_record``: no write of this package made that ``.bak`` (or its record is gone).
+    ``backup_changed``: the ``.bak`` holds other bytes than the write left there.
+    ``document_changed``: the document was written after that ``.bak`` was made, by a writer
+    that kept no backup (another program, or a write that failed before its backup).
+    """
+
+    record = read_undo_record(target)
+    if record is None:
+        return "no_record"
+    if record.get("backupRevision") != revision_of(backup):
+        return "backup_changed"
+    if record.get("successorRevision") != revision_of(current):
+        return "document_changed"
+    return None
+
+
+def is_hwp_name(path: str | os.PathLike[str]) -> bool:
+    """Whether writing *path* writes HWP 5.0 (python-hwpx picks the format by extension)."""
+
+    return os.fspath(path).lower().endswith(".hwp")
+
+
+def refuse_existing_hwp_overwrite(
+    target: Path | str, *, target_exists: bool | None = None
+) -> None:
+    """Refuse writing over an ``.hwp`` file that is already there.
+
+    ``.hwp`` is an input format here: it is read into the HWPX document model and
+    edited through an ``.hwpx`` copy. The HWP 5.0 writer rebuilds a file from that
+    model, so writing ``.hwp`` over an ``.hwp`` already on disk would replace a file
+    Hancom Office saved with a rebuilt one, whichever document is written: one
+    opened from that ``.hwp`` (edit in place) or an ``.hwpx`` copied back over it.
+    Core refuses only ``doc.save(<source>.hwp)`` (``hwp5-overwrite-source``); the
+    save paths here serialize with ``to_bytes(format="hwp")``, which has no path, so
+    they ask this first, before any backup. A dry run asks it too. Writing a new
+    ``.hwp`` path (experimental) is not refused.
+
+    *target_exists* is for storages whose target is not a local path.
+    """
+
+    from .errors import HwpDocumentError
+
+    if not is_hwp_name(target):
+        return
+    exists = os.path.lexists(target) if target_exists is None else target_exists
+    if not exists:
+        return
+    raise HwpDocumentError(
+        "이미 있는 .hwp 파일은 덮어쓰지 않습니다. 그 파일은 바뀌지 않았습니다.",
+        code="HWP_OVERWRITE_EXISTING",
+        details={
+            "path": str(target),
+            "hwpxCopy": str(Path(target).with_suffix(".hwpx")),
+        },
+    )
+
+
+def refuse_existing_output(target: Path | str) -> None:
+    """Refuse an output that must be a new file but is already there."""
+
+    from .errors import HwpDocumentError
+
+    if os.path.lexists(target):
+        raise HwpDocumentError(
+            "출력 파일이 이미 있어 쓰지 않았습니다. 그 파일은 바뀌지 않았습니다.",
+            code="OUTPUT_ALREADY_EXISTS",
+            details={"path": str(target)},
+        )
+
+
+@dataclass(frozen=True)
+class PublishReceipt:
+    """What :func:`publish_document_bytes` did: the path, the backup, the new revision."""
+
+    path: Path
+    backup: BackupReport
+    revision: str
+    replaced: bool
+    written: bool
+    publication: WorkspaceOutputGuard | None = None
+
+
+def publish_document_bytes(
+    target: str | os.PathLike[str],
+    data: bytes,
+    *,
+    resolver: WorkspaceResolver | None = None,
+    guard: WorkspaceOutputGuard | None = None,
+    mode: int | None = None,
+    backup: bool = True,
+    if_exists: str = "backup",
+    verify: Any = None,
+    create_parents: bool = True,
+) -> PublishReceipt:
+    """Write document bytes to *target*: the one way this package puts a document on disk.
+
+    In order:
+
+    1. an ``.hwp`` already at *target* is refused (``HWP_OVERWRITE_EXISTING``);
+    2. a file already at *target* is refused when *if_exists* is ``"refuse"``
+       (``OUTPUT_ALREADY_EXISTS``); with ``"backup"`` (today's rule) it is replaced and kept;
+    3. the bytes are published atomically, through *guard* (or one *resolver* captures) for a
+       path inside the workspace, else through a temporary file beside *target*;
+    4. *verify* (a callable taking the path) checks the written file; if it raises, the file
+       goes back to what it held (or away, if it was new) and the error is raised;
+    5. only then does the replaced file become ``<name>.bak`` (*backup*), with the undo record.
+       If that fails the file goes back too.
+
+    Bytes equal to what *target* already holds are not written and make no backup.
+    """
+
+    path = Path(guard.path if guard is not None else target)
+    refuse_existing_hwp_overwrite(path)
+    if if_exists not in {"backup", "refuse", "replace"}:
+        raise ValueError(f"unknown if_exists policy: {if_exists!r}")
+    if guard is None and resolver is not None:
+        guard = resolver.capture_output(path, create_parents=create_parents)
+        path = guard.path
+    if guard is not None:
+        if resolver is None:
+            raise ValueError("a guard publishes through its resolver")
+        preimage = resolver.read_guarded_bytes(guard) if guard.target_existed else None
+    else:
+        preimage = path.read_bytes() if path.is_file() else None
+        if preimage is None and os.path.lexists(path):
+            raise IsADirectoryError(f"output is not a regular file: {path}")
+    if preimage is not None and if_exists == "refuse":
+        refuse_existing_output(path)
+    if preimage is not None and preimage == data:
+        return PublishReceipt(path, BackupReport(None), revision_of(data), True, False, guard)
+
+    publication: WorkspaceOutputGuard | None = None
+    if guard is not None and resolver is not None:
+        publication = resolver.atomic_publish_bytes(guard, data, mode=mode)
+    else:
+        if create_parents:
+            path.parent.mkdir(parents=True, exist_ok=True)
+        if if_exists == "refuse":
+            _publish_new_file(path, data, mode=mode)
+        else:
+            replace_file_bytes(path, data, mode=mode)
+
+    try:
+        if verify is not None:
+            verify(path)
+        report = BackupReport(None)
+        if backup and preimage is not None:
+            report = backup_replaced_output(path, preimage=preimage, successor=data)
+    except BaseException:
+        if preimage is None:
+            path.unlink(missing_ok=True)
+        else:
+            _restore_file_bytes(path, preimage)
+        raise
+    return PublishReceipt(path, report, revision_of(data), preimage is not None, True, publication)
+
+
+def publish_document_file(
+    target: str | os.PathLike[str],
+    staged: str | os.PathLike[str],
+    **options: Any,
+) -> PublishReceipt:
+    """:func:`publish_document_bytes` for bytes a writer staged in a temporary file."""
+
+    return publish_document_bytes(target, Path(staged).read_bytes(), **options)
+
+
+def _publish_new_file(path: Path, data: bytes, *, mode: int | None = None) -> None:
+    """Create *path* with *data*; never replace a file that appears meanwhile."""
+
+    descriptor, temporary = tempfile.mkstemp(prefix=f".{path.name}.", dir=str(path.parent))
+    try:
+        with os.fdopen(descriptor, "wb") as stream:
+            stream.write(data)
+            stream.flush()
+            os.fsync(stream.fileno())
+        if mode is not None:
+            os.chmod(temporary, stat.S_IMODE(mode))
+        try:
+            os.link(temporary, path)
+        except FileExistsError:
+            refuse_existing_output(path)
+            raise
+        except OSError:
+            # No hard links here (some network or FAT volumes): a last look, then a rename.
+            refuse_existing_output(path)
+            os.replace(temporary, path)
+    finally:
+        Path(temporary).unlink(missing_ok=True)
+
+
+def swap_with_backup(target: Path, *, current: bytes, backup: bytes) -> None:
+    """Undo for a path no guard covers: the ``.bak`` bytes become the file and the other way round.
+
+    The undo record then names the new pair, so a second undo puts the edit back.
+    """
+
+    backup_path = backup_path_for(target)
+    replace_file_bytes(target, backup)
+    try:
+        replace_file_bytes(backup_path, current)
+    except BaseException:
+        _restore_file_bytes(target, current)
+        raise
+    write_undo_record(target, backup=current, successor=backup)

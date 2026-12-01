@@ -56,3 +56,36 @@ def test_only_unmodified_vendored_engine_source_is_exempt(tmp_path) -> None:
     report = boundary.evaluate(tmp_path)
     assert not report["ok"]
     assert len(report["violations"]) == 2
+
+
+def test_approved_support_scripts_write_no_zip_themselves() -> None:
+    # #243 / hwpx-plugins#62: zip_replace_all.py and fix_namespaces.py are thin wrappers
+    # over python-hwpx; no approved script opens a ZIP for writing.
+    report = boundary.evaluate(ROOT)
+    assert report["approvedScriptsCheckedForZipWrites"] >= len(report["approvedSupportScripts"])
+    assert not [item for item in report["violations"] if "writes a ZIP" in item]
+
+
+SCRIPT_THAT_WRITES_A_ZIP = """import zipfile
+def rewrite(path):
+    with zipfile.ZipFile(path, 'w') as archive:
+        archive.writestr('mimetype', 'x')
+def read(path):
+    return zipfile.ZipFile(path).namelist()
+"""
+
+
+def test_a_zip_write_in_an_approved_script_fails_closed(tmp_path) -> None:
+    for folder in (tmp_path / "scripts", tmp_path / "plugins" / "claude" / "hwpx-plugin" / "skills" / "hwpx" / "scripts"):
+        folder.mkdir(parents=True)
+        (folder / "zip_replace_all.py").write_text(
+            SCRIPT_THAT_WRITES_A_ZIP,
+            encoding="utf-8",
+        )
+
+    report = boundary.evaluate(tmp_path)
+
+    assert not report["ok"]
+    zip_writes = [item for item in report["violations"] if "writes a ZIP" in item]
+    assert len(zip_writes) == 2  # the source copy and the bundle copy; the read is fine
+    assert all(item.endswith(":3") for item in zip_writes)

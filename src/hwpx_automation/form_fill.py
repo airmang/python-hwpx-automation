@@ -53,7 +53,7 @@ from .core.formatting import list_styles_in_doc
 from .storage import build_hwpx_open_safety_report, refuse_existing_hwp_overwrite
 from .upstream import repair_pathological_text_spacing, validate_document_path
 from .utils.helpers import BoundedExpiringStore, resolve_path
-from .workspace import backup_replaced_output
+from .workspace import publish_document_file
 
 _FORM_FILL_SCHEMA_VERSION = "hwpx.formfill.v1"
 _DOCX_W_NS = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
@@ -383,9 +383,9 @@ def apply_form_fill_workflow(
             and validation["openSafety"]["ok"]
         )
         if ok:
-            # A document already at the destination stays as .bak before the filled copy replaces it.
-            backup_replaced_output(destination)
-            os.replace(tmp_destination, destination)
+            # Through the publish module: a document already at the destination stays as .bak.
+            publish_document_file(destination, tmp_destination)
+            tmp_destination.unlink(missing_ok=True)
 
         return {
             "handoff_status": "ready" if ok else "blocked",

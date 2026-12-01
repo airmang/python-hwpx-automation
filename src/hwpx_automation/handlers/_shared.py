@@ -18,18 +18,16 @@ from hwpx.tools.id_integrity import check_id_integrity
 
 from ..core.document import save_doc
 from ..core.transactions import (
-    rotate_and_backup,
+    save_document_with_backup,
     save_dry_run,
-    semantic_diff,
 )
 from ..document_state import document_state_payload, revision_mismatch_response
 from .. import quality as quality_contract
 from ..quality_generation import (
     inspect_quality_fallback,
 )
-from ..storage import (
+from ..storage import (  # noqa: F401 - server.py re-exports it
     build_hwpx_verification_report,
-    refuse_existing_hwp_overwrite,
 )
 from ..utils.helpers import resolve_path
 from ..workflow.render_queue import DurableRenderQueue
@@ -148,27 +146,9 @@ def _id_integrity_payload(doc: Any) -> dict[str, Any]:
 def _save_doc_verification(
     doc: Any, path: str, *, quality: Any = None
 ) -> dict[str, Any]:
-    target = Path(path)
-    # Before the backup: a refused save leaves no .bak beside the original.
-    refuse_existing_hwp_overwrite(target)
-    backup = rotate_and_backup(target)
-    verification = save_doc(doc, path, quality=quality)
-    if not isinstance(verification, dict):
-        verification = build_hwpx_verification_report(target)
-    verification["filePath"] = str(target)
-    verification["backup"] = backup.to_dict()
-    if backup.backup_path is not None:
-        try:
-            verification["semanticDiff"] = semantic_diff(backup.backup_path, target)
-        except Exception as exc:  # pragma: no cover - diagnostic fallback
-            verification["semanticDiff"] = {
-                "schemaVersion": "hwpx.semantic-diff.v1",
-                "changed": True,
-                "summary": f"Semantic diff unavailable: {exc}",
-                "items": [],
-                "error": str(exc),
-            }
-    return verification
+    """The edit tools' save: the one transaction save (``save_document_with_backup``)."""
+
+    return save_document_with_backup(save_doc, doc, Path(path), quality=quality)
 
 
 def _with_document_state(result: dict[str, Any], path: str) -> dict[str, Any]:

@@ -83,7 +83,9 @@ EXPECTED_SERVICE_LINES = {
     # 8.0: paragraph objects are dict keys and list.index targets (#762) (330 -> 327).
     "memo_style.py": 327,
     # repair_hwpx refuses an .hwp already at its output, with overwrite too (164 -> 166).
-    "package_validation.py": 166,
+    # #241: core's repair writes into a private temporary folder and the publish module puts
+    # the result at the output (a document already there stays as .bak) (166 -> 178).
+    "package_validation.py": 178,
     "planning.py": 201,
     # S-108: canonical Chrome-path guidance names the 6.x fallback explicitly.
     # 8.0: the layout preview moved into this package (hwpx_automation.preview),
@@ -98,7 +100,10 @@ EXPECTED_SERVICE_LINES = {
     # (619 -> 624).
     # An .hwp already on disk is not overwritten: the transaction save refuses
     # (HWP_OVERWRITE_EXISTING) before it makes the .bak (621 -> 626).
-    "save_policy.py": 626,
+    # #241/#242: the transaction save is core.transactions.save_document_with_backup, the one
+    # the edit handlers use too (the second copy went); the backup comes after the gate, in the
+    # publish module; the non-local write is workspace.replace_file_bytes (626 -> 615).
+    "save_policy.py": 615,
     # core 6.1.0 removed HwpxOxmlHeader._update_border_fills_item_count; the
     # hasattr fallback (equivalent direct itemCnt computation) is now the only
     # branch, so the dead private call went away.
@@ -112,7 +117,10 @@ EXPECTED_SERVICE_LINES = {
     "tables.py": 483,
     # 8.0: fill_by_path is hwpx_automation.forms.fill_by_path(doc, ...) now that
     # python-hwpx 7.0 moved it here (617 -> 618).
-    "transactions.py": 618,
+    # #242: undo_last_edit refuses a .bak that is not the one from just before the current file
+    # (UNDO_BACKUP_STALE), rewrites the undo record and says which revisions it swapped;
+    # byte_preserving_patch writes the undo record beside its .bak (618 -> 646).
+    "transactions.py": 646,
 }
 
 EXPECTED_FACADE_LINES = {

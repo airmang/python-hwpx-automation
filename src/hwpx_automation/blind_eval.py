@@ -11,10 +11,11 @@ from __future__ import annotations
 
 import hashlib
 import json
-import shutil
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Mapping
+
+from .workspace import replace_file_bytes
 
 
 FIXTURE_MANIFEST_SCHEMA = "hwpx.blind-benchmark.fixture-manifest/v1"
@@ -337,7 +338,7 @@ def export_fixture_benchmark(
         if suffix not in {".hwpx", ".pdf", ".png", ".json"}:
             raise ValueError("fixture benchmark artifact type is not allow-listed")
         target = artifacts_dir / f"{opaque_id}{suffix}"
-        shutil.copy2(source_artifact, target)
+        replace_file_bytes(target, source_artifact.read_bytes())  # the publish module's atomic write
         public_artifacts.append(
             {"opaqueArtifactId": opaque_id, "path": f"artifacts/{target.name}", "contentHash": expected_hash}
         )

@@ -166,6 +166,36 @@ def save_gate_report(
     return receipt.quality
 
 
+def save_gate_and_publish(
+    document: Any,
+    target: Any,
+    *,
+    quality: Any = None,
+    pipeline: SavePipeline | None = None,
+    backup: bool = True,
+) -> Any:
+    """:func:`save_gate_report` for a final path: stage privately, then publish.
+
+    The gate saves into a private temporary folder under *target*'s name (so the name
+    still picks the format); only bytes the gate let through reach *target*, through the
+    publish module (an ``.hwp`` already there refused, a file already there kept as
+    ``.bak`` when *backup*). A refused gate writes nothing. Returns the gate's report.
+    """
+
+    import tempfile
+    from pathlib import Path
+
+    from ...workspace import publish_document_file
+
+    destination = Path(target)
+    with tempfile.TemporaryDirectory(prefix="hwpx-gate-") as folder:
+        staged = Path(folder) / (destination.name or "document.hwpx")
+        report = save_gate_report(document, staged, quality=quality, pipeline=pipeline)
+        if staged.is_file():
+            publish_document_file(destination, staged, backup=backup)
+    return report
+
+
 __all__ = [
     "HancomBusy",
     "HancomRenderBackend",
