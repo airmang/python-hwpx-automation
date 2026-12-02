@@ -107,7 +107,10 @@ def test_mcp_inspect_operating_plan_quality_supports_file_only_path(tmp_path) ->
 
     assert result["handoff_status"] == "ready"
     assert report["report_version"] == "operating-plan-quality-v1"
-    assert report["status"] == "ready"
+    # 8.1 (#244): the report's own word moved to qualityStatus; status is the three-state verdict, and a
+    # pass that still needs a visual review it did not render is unverified.
+    assert report["qualityStatus"] == "ready"
     assert report["pass"] is True
     assert report["visual_review_required"] is True
+    assert report["ok"] is True and report["status"] == "unverified"
     assert report["gaps"] == []

@@ -12,8 +12,8 @@
   "canonical": {
     "status": "canonical",
     "pythonFiles": 13,
-    "loc": 3944,
-    "manifestSha256": "af3fa17399a9b498cdc5df1eca75625b624935112a57d2cba9f53da028e083eb",
+    "loc": 3952,
+    "manifestSha256": "f3545ee76dfc7c20dda990018b4f45deccbce0a18fd3d6951784b405659db819",
     "nomenclatureRefrozenFrom": {
       "loc": 2704,
       "manifestSha256": "9587ff0e479f7d221e5202a51ee3635293794a16272e1e89a68b9a3dfd1e7676",
@@ -81,13 +81,18 @@
       "reason": "Inherited child context cleanup must not unlock the parent shared open-file description or release its inherited thread mutex. Acquisition PID guards both cleanup paths; actual fork regressions cover child unwind and child reentry. Historical core source receipt unchanged."
     },
     "refrozenFrom": {
-      "loc": 3897,
-      "manifestSha256": "6b285ab5ed1fe0c7948c4a0734a8bdcc8bdca67936c5609cbdb275f09735b68a",
-      "reason": "#241·#242: 문서 바이트를 게시 모듈(workspace.publish_document_bytes·publish_document_file)로 쓴다. 바뀐 파일을 .bak으로 남기는 것은 관문을 통과해 쓴 뒤이고, 되돌리기 기록(.bak.json)을 단다. evalplan은 python-hwpx 바이트 패치를 _patch로 부른다(엔진이 partial=를 받으면 부분 적용을 이름으로 요구하고, 열기 안전 관문에 떨어진 결과는 입력 바이트를 이어 쓴다).",
+      "loc": 3944,
+      "manifestSha256": "af3fa17399a9b498cdc5df1eca75625b624935112a57d2cba9f53da028e083eb",
+      "reason": "8.1: 검사 도구가 판정을 status(verified·failed·unverified)로 답하고 잴 수 없던 판정은 null로 둔다(#244). 미리보기 렌더 판정 도우미가 그 규칙을 따른다.",
       "previous": {
-        "loc": 3750,
-        "manifestSha256": "5e7a3c193b6b1ccb7e5a1fe7b6b7f2234d70235175de0affdaab812a32da3919",
-        "reason": "Windows Hancom desktop lock: hancom_desktop_lock is a real per-user msvcrt byte lock on Windows (LOCALAPPDATA), HANCOM_DESKTOP_BUSY there and MAC_GUI_BUSY unchanged on macOS; render-pdf --backend windows, the Windows worker session and WindowsComOracle runs (render, refresh, open-check) hold it (airmang/hwpx-school#19). The lock now lives in oracle.py (mac_session imports the oracle, so a lock there would be an import cycle) and mac_session re-exports HancomBusy, hancom_desktop_lock and _gui_lock_path. Historical core source receipt unchanged."
+        "loc": 3897,
+        "manifestSha256": "6b285ab5ed1fe0c7948c4a0734a8bdcc8bdca67936c5609cbdb275f09735b68a",
+        "reason": "#241·#242: 문서 바이트를 게시 모듈(workspace.publish_document_bytes·publish_document_file)로 쓴다. 바뀐 파일을 .bak으로 남기는 것은 관문을 통과해 쓴 뒤이고, 되돌리기 기록(.bak.json)을 단다. evalplan은 python-hwpx 바이트 패치를 _patch로 부른다(엔진이 partial=를 받으면 부분 적용을 이름으로 요구하고, 열기 안전 관문에 떨어진 결과는 입력 바이트를 이어 쓴다).",
+        "previous": {
+          "loc": 3750,
+          "manifestSha256": "5e7a3c193b6b1ccb7e5a1fe7b6b7f2234d70235175de0affdaab812a32da3919",
+          "reason": "Windows Hancom desktop lock: hancom_desktop_lock is a real per-user msvcrt byte lock on Windows (LOCALAPPDATA), HANCOM_DESKTOP_BUSY there and MAC_GUI_BUSY unchanged on macOS; render-pdf --backend windows, the Windows worker session and WindowsComOracle runs (render, refresh, open-check) hold it (airmang/hwpx-school#19). The lock now lives in oracle.py (mac_session imports the oracle, so a lock there would be an import cycle) and mac_session re-exports HancomBusy, hancom_desktop_lock and _gui_lock_path. Historical core source receipt unchanged."
+        }
       }
     }
   },
@@ -172,7 +177,7 @@
     "default": 128,
     "advanced": 136,
     "skillRequired": 29,
-    "hash": "c895883d5f4350ae"
+    "hash": "ef2f5a9eab7871ca"
   },
   "packageFilesNote": "이전 6-file 동결에서 10개로 늘었다. 늘어난 4개(block_splits·detectors·diff·qa_contracts)는 신규 코드가 아니라 core가 계속 들고 있던 것이고, 이 소유자의 oracle이 그중 셋을 core에서 import하고 있었다. 5.0 경계 마감으로 실소유자에게 왔다."
 }

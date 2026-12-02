@@ -22,6 +22,7 @@ from ..workspace import (  # noqa: F401 - re-exported: the backup rule lives wit
     backup_path_for,
     backup_replaced_output,
     revision_of,
+    refuse_read_only_output,
     rotated_backup_path,
     swap_with_backup,
     undo_backup_problem,
@@ -357,31 +358,29 @@ def save_dry_run(
 ) -> dict[str, Any]:
     target_path = Path(target)
     hwp_target = is_hwp5_target(target_path)
+    # A dry run refuses what the real save would refuse, with the same error (#246): the write
+    # capability, an .hwp already there, a read-only target, and below the save gate itself.
+    quality_contract.assert_write_capability()
     if hwp_target:
         require_native_hwp5()
-        # A dry run refuses what the real save would refuse.
         refuse_existing_hwp_overwrite(target_path)
-    # The gate checks HWPX parts, so an .hwp target is staged as HWPX.
+    refuse_read_only_output(target_path)
+    # The gate checks HWPX parts, so an .hwp target is staged as HWPX. Staged in a private
+    # temporary folder, as the real save is: the target's folder is not touched, and a folder the
+    # real save would create need not exist yet.
     fd, tmp_name = tempfile.mkstemp(
-        prefix=f".{target_path.stem}.dry-run.",
+        prefix="hwpx-dry-run-",
         suffix=".hwpx" if hwp_target else (target_path.suffix or ".hwpx"),
-        dir=str(target_path.parent),
     )
     tmp_path = Path(tmp_name)
     try:
         os.close(fd)
-        try:
+        # A refused gate raises QualityGateError here, as the real save does.
+        with quality_contract.collect_save_receipts() as receipts:
             report = quality_contract.save_through_pipeline(document, tmp_path, quality=quality)
-        except quality_contract.QualityGateError as gate:
-            # A dry run reports the gate verdict instead of committing.
-            return {
-                "dryRun": True,
-                "wouldSave": False,
-                "visualComplete": gate.block,
-                "openSafety": None,
-                "semanticDiff": None,
-            }
         verification = build_hwpx_verification_report(tmp_path)
+        if receipts:
+            verification["mutationReport"] = quality_contract.mutation_receipt_payload(receipts[-1])
         if not verification["openSafety"]["ok"]:
             raise RuntimeError(
                 "dry-run HWPX failed open-safety verification: "

@@ -26,6 +26,30 @@ from .story import try_parse_header_story_path
 HP = "{http://www.hancom.co.kr/hwpml/2011/paragraph}"
 
 
+def _with_tables_flowed(old: Any, new: Any, table_ids: frozenset[str]) -> Any:
+    """*old* with the page-flow fix the batch made applied to *table_ids* (and nothing else), where
+    *new* holds exactly that fix: ``hp:tbl@pageBreak="CELL"`` and ``hp:pos@treatAsChar="0"``."""
+
+    if not table_ids:
+        return old
+    fixed = {
+        table.get("id"): table
+        for table in new.iter(HP + "tbl")
+        if table.get("id") in table_ids and table.get("pageBreak") == "CELL"
+        and (table.find(HP + "pos") is None or table.find(HP + "pos").get("treatAsChar") == "0")
+    }
+    if not fixed:
+        return old
+    old = deepcopy(old)
+    for table in old.iter(HP + "tbl"):
+        if table.get("id") in fixed:
+            table.set("pageBreak", "CELL")
+            position = table.find(HP + "pos")
+            if position is not None:
+                position.set("treatAsChar", "0")
+    return old
+
+
 def _children(node: Any) -> list[Any]:
     return [child for child in node if child.tag != HP + "linesegarray"]
 
@@ -247,6 +271,9 @@ def _reject_overlapping_targets(bound: tuple[TextTarget, ...]) -> None:
 class TextScope:
     def __init__(self, targets: Sequence[TextTarget] | None) -> None:
         self.targets = targets
+        #: Tables the batch made run across pages (``tablePageFlow.fixed``): the one change allowed
+        #: outside the text targets is theirs, treatAsChar 1 -> 0 and pageBreak -> CELL.
+        self.flowed_tables: frozenset[str] = frozenset()
 
     @classmethod
     def bind(
@@ -335,7 +362,7 @@ class TextScope:
                 self._verify_field(old, new, target)
             else:
                 self._verify_plain(old, new, target)
-        if _tree(old) != _tree(new):
+        if _tree(_with_tables_flowed(old, new, self.flowed_tables)) != _tree(new):
             self._fail("non-target content or formatting changed", member)
 
     def _verify_plain(self, old: Any, new: Any, target: TextTarget) -> None:

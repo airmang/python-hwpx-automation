@@ -215,7 +215,7 @@ def test_contract_manifest_is_deterministic_and_freezes_v1_surface() -> None:
     assert v1["nodeKinds"]["run"]["operations"] == ["set", "add", "remove", "copy"]
     manifest = agent_contract_manifest()
     encoded = json.dumps(manifest, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode()
-    assert hashlib.sha256(encoded).hexdigest() == "169b3d21f017c933cb24a11885456c02b9e7db1732ca96e6d7004fd786c186a6"
+    assert hashlib.sha256(encoded).hexdigest() == "85435883e8136dbd8bf5d2042ae904396555515089dcb2fb56db07ef79890dc9"
     assert manifest["schemas"]["command"] == "hwpx.agent-command/v2"
     assert manifest["nodeKinds"]["run"]["operations"] == ["set"]
     assert manifest["nodeKinds"]["text"]["operations"] == ["set", "add", "remove", "move", "copy"]

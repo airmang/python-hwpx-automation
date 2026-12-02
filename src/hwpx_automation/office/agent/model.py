@@ -141,6 +141,9 @@ _QUALITY_BOOLEAN_KEYS = frozenset(
 
 # The v1 public property vocabulary.  P2's command catalog consumes this exact
 # manifest.  A property absent here cannot be set through generic commands.
+#: A table's page-flow settings the v2 catalog adds (see ``NODE_PROPERTY_CATALOG_V2``).
+TABLE_PAGE_FLOW_PROPERTIES = ("treatAsChar", "pageSplit", "repeatHeader", "headerRows")
+
 NODE_PROPERTY_CATALOG_V1: dict[str, dict[str, tuple[str, ...]]] = {
     "document": {
         "readable": ("title", "author", "sectionCount", "paragraphCount", "tableCount"),
@@ -243,6 +246,13 @@ _CATALOG_V2: dict[str, dict[str, tuple[str, ...]]] = {
     "run": {**NODE_PROPERTY_CATALOG_V1["run"], "operations": ("set",)},
     "footnote": {**NODE_PROPERTY_CATALOG_V1["footnote"], "operations": AGENT_OPERATIONS},
     "endnote": {**NODE_PROPERTY_CATALOG_V1["endnote"], "operations": AGENT_OPERATIONS},
+    # agent-command v2 also reads and sets how a table flows over page ends (Hancom's 표 속성:
+    # 글자처럼 취급, 쪽 경계에서, 제목 줄 자동 반복); v1 stays frozen for the blueprints carrying its hash.
+    "table": {
+        **NODE_PROPERTY_CATALOG_V1["table"],
+        "readable": (*NODE_PROPERTY_CATALOG_V1["table"]["readable"], *TABLE_PAGE_FLOW_PROPERTIES),
+        "editable": (*NODE_PROPERTY_CATALOG_V1["table"]["editable"], *TABLE_PAGE_FLOW_PROPERTIES),
+    },
     "text": {
         "readable": ("text", "start", "end", "runs"),
         "editable": ("text", *_TEXT_FORMAT_PROPERTIES),

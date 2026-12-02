@@ -58,6 +58,7 @@ from ..office.form_fill import (
     apply_template_formfit as apply_hwpx_template_formfit,
 )
 from ..runtime_services import RUNTIME_SERVICES
+from .read_export import mask_read_result
 from ..utils.helpers import resolve_path
 from ._shared import (
     _idempotency_fingerprint,
@@ -230,7 +231,7 @@ def verify_form_fill(
         Field(pattern=r"^sha256:[0-9a-f]{64}$"),
     ] = None,
 ) -> VerifyFormFillOutput:
-    """Compiled mixed-form 결과를 검증합니다. filename/before_path는 렌더 호환 경로입니다."""
+    """Compiled mixed-form 결과를 검증합니다. filename/before_path는 렌더 호환 경로입니다. 판정은 status(verified|failed|unverified)로 답하고, 렌더하지 못해 잴 수 없던 값은 null입니다."""
 
     if plan is not None:
         if filename is not None or before_path is not None:
@@ -253,8 +254,16 @@ def verify_form_fill(
         raise ValueError("provide plan or both filename and before_path")
     if expected_output_revision is not None:
         raise ValueError("expected_output_revision requires plan")
-    result = RUNTIME_SERVICES.ops.verify_form_fill(
+    report = RUNTIME_SERVICES.ops.verify_form_fill(
         resolve_path(filename), resolve_path(before_path), require=require
+    )
+    # A render that did not happen is unverified, never a pass: its detections are null (#244).
+    measured = report.get("renderChecked") is True
+    result = quality_contract.with_verdict(
+        report,
+        measured=measured,
+        passed=bool(report.get("ok")) if measured else None,
+        unmeasured_fields=("overflowDetected", "overlapDetected", "pageCountChanged"),
     )
     result["compatibility"] = {
         "status": "retained-render-verifier",
@@ -314,20 +323,29 @@ def apply_body_ops(
 def inspect_fill_residue(
     filename: str,
     blank_path: str | None = None,
+    mask: bool = False,
 ) -> dict:
-    """채움본의 삭제색 안내문·미수정 샘플·placeholder 잔존을 검사합니다."""
+    """채움본의 삭제색 안내문·미수정 샘플·placeholder 잔존을 검사합니다. 잔존이 있으면 status=failed입니다.
 
-    return RUNTIME_SERVICES.ops.inspect_fill_residue(
+    본문·표 칸·글상자·캡션·머리말·꼬리말·각주·미주·메모·바탕쪽·숨은 설명을 보고(`scanned`),
+    보지 않은 자리는 `notScanned`에 적습니다. mask=True면 결과 글의 개인정보(기계세트: 주민등록번호·휴대폰·이메일·카드)를 가립니다(기본 False: 원문이 이 도구의 계약)."""
+
+    report = RUNTIME_SERVICES.ops.inspect_fill_residue(
         resolve_path(filename),
         blank_path=resolve_path(blank_path) if blank_path else None,
     )
+    # Residue found is the check's answer (status "failed"), not a failed call (#244).
+    return mask_read_result(
+        quality_contract.with_verdict(report, measured=True, passed=bool(report.get("ok"))), mask
+    )
 
 
-def scan_form_guidance(filename: str, max_items: int = 60) -> dict:
-    """처음 보는 양식의 색 범례·삭제/수정 후보·빈 셀·질문을 비변형 정찰합니다."""
+def scan_form_guidance(filename: str, max_items: int = 60, mask: bool = False) -> dict:
+    """처음 보는 양식의 색 범례·삭제/수정 후보·빈 셀·질문을 비변형 정찰합니다. mask=True면 결과 글의 개인정보(기계세트: 주민등록번호·휴대폰·이메일·카드)를 가립니다(기본 False: 원문이 이 도구의 계약)."""
 
-    return RUNTIME_SERVICES.ops.scan_form_guidance(
-        resolve_path(filename), max_items=max_items
+    return mask_read_result(
+        RUNTIME_SERVICES.ops.scan_form_guidance(resolve_path(filename), max_items=max_items),
+        mask,
     )
 
 
@@ -373,14 +391,19 @@ def apply_evalplan_fill(
 
 
 def find_cell_by_label(
-    filename: str, label_text: str, direction: str = "right"
+    filename: str, label_text: str, direction: str = "right", mask: bool = False
 ) -> dict:
-    """양식 문서에서 라벨 기준 인접 셀 후보를 조회합니다. direction: right 또는 down."""
+    """양식 문서에서 라벨 기준 인접 셀 후보를 조회합니다. direction: right 또는 down.
+
+    mask=True면 결과 글의 개인정보(기계세트: 주민등록번호·휴대폰·이메일·카드)를 가립니다(기본 False: 원문이 이 도구의 계약)."""
     path = resolve_path(filename)
     doc = open_doc(path)
     safe_direction = _normalize_table_label_direction(direction)
     return _with_document_state(
-        find_cell_by_label_in_doc(doc, label_text, direction=safe_direction), path
+        mask_read_result(
+            find_cell_by_label_in_doc(doc, label_text, direction=safe_direction), mask
+        ),
+        path,
     )
 
 
@@ -427,10 +450,12 @@ def fill_by_path(
     return _idempotency_store(scope, fingerprint=fingerprint, payload=result)
 
 
-def list_form_fields(filename: str) -> dict:
+def list_form_fields(filename: str, mask: bool = False) -> dict:
     """문서의 네이티브 누름틀/FORM 필드 목록과 현재 값을 반환합니다."""
     path = resolve_path(filename)
-    return _with_document_state(RUNTIME_SERVICES.ops.list_form_fields(path), path)
+    return _with_document_state(
+        mask_read_result(RUNTIME_SERVICES.ops.list_form_fields(path), mask), path
+    )
 
 
 def add_form_field(

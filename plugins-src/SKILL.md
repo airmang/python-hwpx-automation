@@ -98,7 +98,7 @@ Codex 관리 런처가 시작 시 점검 간격(기본 24시간)이 지났으면
 | 공문·가정통신문 (유형별 한컴 양식 프로파일 + 공문 구조 hard-gate·결문 메타·맞춤법 정직보고). 보고서(`document_type=보고서`)는 정해 둔 보고서 모양. 사용자가 고른 양식은 `designProfile` | `create_document_from_plan` (`metadata.document_type` + `gyeolmun`, 양식을 고르면 `designProfile`) | [workflows-authoring](references/workflows-authoring.md) |
 | 살아있는 목차(한컴이 재계산)·쪽 번호 상호참조 | `add_toc` · `add_cross_reference` · `verify_toc` | [workflows-toc](references/workflows-toc.md) |
 | 변경추적 redline 저작 (삽입/삭제/치환 + 코멘트, 사람이 한컴서 수락/거부) | `add_tracked_edit` (+ `add_memo_by_anchor`) | [workflows-redline](references/workflows-redline.md) |
-| 개인정보(PII) 검사, 추출 도구 5개의 기본 가림(그 밖의 읽기 도구는 원문), 쓰기 입력 사전 정제 | `scan_personal_info` · `get_document_text`·`hwpx_to_markdown`·`hwpx_extract_json`·`document_to_markdown`·`document_extract_json`의 `mask` | [workflows-pii](references/workflows-pii.md) |
+| 개인정보(PII) 검사, 추출·변환 도구 6개의 기본 가림(그 밖의 읽기 도구는 `mask=true`를 줄 때만), 쓰기 입력 사전 정제 | `scan_personal_info` · 읽기 도구의 `mask` | [workflows-pii](references/workflows-pii.md) |
 | 정부보고서·공문형 보고서 (□/○/※ 불릿) | `parse_government_report_text` → document plan 구성·검증 → `create_document_from_plan` | [workflows-creation](references/workflows-creation.md) |
 | 운영 계획서 제출 후보 | document-plan + `quality_profile="operating_plan"` | [workflows-creation](references/workflows-creation.md) |
 | 운영 계획서 하우스 스타일·섹션칩 변주 | skill이 genre/profile/variable slot 판단 → 기존 document-plan MCP 경로 | [workflows-house-style](references/workflows-house-style.md) |
@@ -170,7 +170,7 @@ commit 재시도에만 같은 key를 쓴다. 양식·시험·PII·메일머지 �
 - [`workflows-editing.md`](references/workflows-editing.md) — 트랜잭션 편집, 서식, 그림, byte patch, `apply_edits`·`undo_last_edit`, render_preview.
 - [`workflows-creation.md`](references/workflows-creation.md) — document-plan, builder, 정부보고서·운영계획서·제안서·공문서.
 - [`workflows-redline.md`](references/workflows-redline.md) — 변경추적 저작과 코멘트(`add_tracked_edit`).
-- [`workflows-pii.md`](references/workflows-pii.md) — 개인정보 검사·가림(`scan_personal_info`, 추출 도구의 `mask`), 입력 사전 정제.
+- [`workflows-pii.md`](references/workflows-pii.md) — 개인정보 검사·가림(`scan_personal_info`, 읽기 도구의 `mask`: 추출·변환 6개는 기본으로 가림), 입력 사전 정제.
 - [`workflows-reading.md`](references/workflows-reading.md) — 런 서식·각주/미주까지 충실히 읽기.
 - [`workflows-toc.md`](references/workflows-toc.md) — 자동 차례·상호참조(`add_toc`·`add_cross_reference`·`verify_toc`).
 - [`workflows-preview.md`](references/workflows-preview.md) — 한컴 없는 문서 뷰어(`render_preview(viewer=true)`)와 충실도 라벨.

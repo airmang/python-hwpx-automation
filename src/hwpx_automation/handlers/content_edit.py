@@ -22,7 +22,7 @@ from ..core.content import (
 )
 from ..core.document import open_doc
 from ..core.locations import location_from_anchor, resolve_paragraph_reference
-from ..core.search import _replace_in_paragraph, batch_replace_in_doc, replace_in_doc
+from ..core.search import _replace_in_paragraph, batch_replace_in_doc, replace_in_doc, search_scope
 from ..mutation_models import (
     EditOperation,
     operation_payloads,
@@ -101,14 +101,17 @@ def _apply_edit_operation(
         )
         if find is None:
             raise ValueError("replace_text requires findText")
+        left = search_scope(doc, str(find))["outOfScopeMatches"]
         count = replace_in_doc(doc, find_text=str(find), replace_text=str(replace))
-        return {"type": op_type, "replaced_count": count}
+        return {"type": op_type, "replaced_count": count, "outOfScopeMatches": left}
 
     if op_type == "batch_replace":
         replacements = _operation_value(operation, "replacements")
         if not isinstance(replacements, list):
             raise ValueError("batch_replace requires a replacements list")
+        lefts = _out_of_scope_per_rule(doc, replacements)
         result = batch_replace_in_doc(doc, replacements)
+        _annotate_rules(result, lefts)
         return {"type": op_type, **result}
 
     if op_type == "add_heading":
@@ -205,6 +208,25 @@ def _apply_edit_operation(
     raise ValueError(f"unsupported operation type: {raw_type}")
 
 
+def _out_of_scope_per_rule(doc: Any, replacements: Any) -> list[int]:
+    """For each rule, the occurrences of its ``find`` outside what the replacement visits.
+
+    Counted before replacing: those places are never changed by it, so the counts stay true.
+    A rule that is not an object or has no ``find`` counts 0 (``batch_replace_in_doc`` refuses it).
+    """
+
+    lefts: list[int] = []
+    for item in replacements if isinstance(replacements, list) else []:
+        found = str(item.get("find", "")) if isinstance(item, dict) else ""
+        lefts.append(search_scope(doc, found)["outOfScopeMatches"] if found else 0)
+    return lefts
+
+
+def _annotate_rules(result: dict[str, Any], lefts: list[int]) -> None:
+    for rule, left in zip(result.get("results", []), lefts):
+        rule["outOfScopeMatches"] = left
+
+
 def search_and_replace(
     filename: str,
     find_text: str,
@@ -213,7 +235,11 @@ def search_and_replace(
     expected_revision: str = None,
     idempotency_key: str = None,
 ) -> dict:
-    """문서에서 텍스트를 치환합니다. dry_run=True이면 원본을 저장하지 않습니다."""
+    """문서에서 텍스트를 치환합니다. dry_run=True이면 원본을 저장하지 않습니다.
+
+    find_text와 같은 자리(본문 문단, 본문 표의 칸)만 바꿉니다(`scanned`). 그 밖의 자리
+    (머리말·꼬리말·각주·미주·메모·글상자·캡션·숨은 설명·본문 밖 표, 문서 정보·미리 보기 글)에
+    남는 같은 글의 수를 `notScanned[].matches`와 `outOfScopeMatches`로 알립니다."""
     path = resolve_path(filename)
     scope = _idempotency_scope("search_and_replace", path, idempotency_key)
     fingerprint = _idempotency_fingerprint(
@@ -232,11 +258,13 @@ def search_and_replace(
     if guard is not None:
         return guard
     doc = open_doc(path)
+    scope_report = search_scope(doc, find_text)
     replaced_count = replace_in_doc(doc, find_text=find_text, replace_text=replace_text)
     result = {
         "replaced_count": replaced_count,
         "find_text": find_text,
         "replace_text": replace_text,
+        **scope_report,
     }
     if dry_run:
         return _idempotency_store(
@@ -259,7 +287,10 @@ def batch_replace(
     expected_revision: str = None,
     idempotency_key: str = None,
 ) -> dict:
-    """여러 치환 규칙을 순서대로 적용합니다. dry_run=True이면 원본을 저장하지 않습니다."""
+    """여러 치환 규칙을 순서대로 적용합니다. dry_run=True이면 원본을 저장하지 않습니다.
+
+    search_and_replace와 같은 자리만 바꿉니다(`scanned`). 규칙마다 범위 밖에 남는 같은 글의 수를
+    `results[].outOfScopeMatches`로, 그 합을 `outOfScopeMatches`로 알립니다."""
     path = resolve_path(filename)
     scope = _idempotency_scope("batch_replace", path, idempotency_key)
     fingerprint = _idempotency_fingerprint(
@@ -277,7 +308,13 @@ def batch_replace(
     if guard is not None:
         return guard
     doc = open_doc(path)
+    lefts = _out_of_scope_per_rule(doc, replacements)
     result = batch_replace_in_doc(doc, replacements)
+    _annotate_rules(result, lefts)
+    scope_report = search_scope(doc)
+    result["scanned"] = scope_report["scanned"]
+    result["notScanned"] = scope_report["notScanned"]
+    result["outOfScopeMatches"] = sum(lefts)
     if dry_run:
         return _idempotency_store(
             scope,

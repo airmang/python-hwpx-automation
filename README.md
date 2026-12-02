@@ -245,11 +245,10 @@ handshake는 core/automation/plugin 버전+해시 skew를 fail-closed로 차단�
 
 ## 릴리스 상태
 
-<!-- release-state: released -->
+<!-- release-state: unreleased-candidate -->
 > [!NOTE]
-> 8.0.2 공개 발행과 전체 트레인의 실제 marketplace 설치를 관찰했습니다.
-> 검증·공개 트레인: `python-hwpx 7.0.3 → python-hwpx-automation 8.0.2 → hwpx-plugin 8.0.2` (`c895883d5f4350ae`). 이 좌표는 `src/hwpx_automation/identity.json`의 `releaseState.candidate`·`currentPublic`과 같아야 합니다(`tests/test_audit_identity_docs.py`).
-> 이전 공개 트레인: `python-hwpx 7.0.0 → python-hwpx-automation 8.0.0 → hwpx-plugin 8.0.0`. 출력 의미 변화는 `docs/tool-contract-delta-8.0.2.json`에 있습니다.
+> 아직 공개되지 않은 8.1.0 후보 (unreleased-candidate): `python-hwpx 7.0.3 → python-hwpx-automation 8.1.0 → hwpx-plugin 8.1.0` (`ef2f5a9eab7871ca`). 이 좌표는 `src/hwpx_automation/identity.json`의 `releaseState.candidate`와 같아야 합니다(`tests/test_audit_identity_docs.py`). 도구 계약 변경은 `docs/tool-contract-delta-8.1.0.json`에 있습니다.
+> 공개 트레인: `python-hwpx 7.0.3 → python-hwpx-automation 8.0.2 → hwpx-plugin 8.0.2` (`c895883d5f4350ae`). 출력 의미 변화는 `docs/tool-contract-delta-8.0.2.json`에 있습니다.
 > [발행·설치 영수증](https://github.com/airmang/python-hwpx-automation/blob/main/docs/releases/2026-11-29-layout-preview.md)
 > 공개 좌표는 core·automation PyPI와 plugin GitHub
 > Release·marketplace·실제 marketplace 설치 관찰 후에만 승격합니다.

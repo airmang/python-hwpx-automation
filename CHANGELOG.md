@@ -2,8 +2,73 @@
 
 ## [Unreleased]
 
+### Added
+
+- 에이전트 문서 인터페이스 v2의 table 노드가 한/글 표 속성의 쪽 경계 배치를 읽고 바꾼다: `treatAsChar`(글자처럼 취급),
+  `pageSplit`(쪽 경계에서: `CELL` 셀 단위로 나눔·`TABLE` 나눔·`NONE` 나누지 않음), `repeatHeader`(제목 줄 자동 반복),
+  `headerRows`(맨 위 제목 행 수). `apply_document_commands`의 `set`과 `add`가 받는다. 글자처럼 취급한 표는 `pageSplit`과
+  관계없이 쪽에서 나뉘지 않으므로, 쪽 너머로 흘리려면 `treatAsChar: false`와 `pageSplit: "CELL"`을 함께 준다.
+  agent-command v1 목록과 블루프린트 내용은 그대로다(옛 블루프린트도 전처럼 다시 놓이고 비교된다).
+- **한/글이 쪽 끝에서 잘라 그릴 표를 저장할 때마다 흐르게 고친다.** 글자처럼 취급하거나 나누지 않는 표가 쪽 본문보다 높을 때,
+  행 사이에서만 나누는 표의 한 행이 쪽보다 높을 때다. MCP의 모든 쓰기(저장 관문 `save_through_pipeline`: 표 추가·칸 채우기·
+  양식 채우기·생성 등)와 `apply_document_commands`가 저장 직전에 python-hwpx의 `doc.tables.fix_page_overflow()`로
+  `treatAsChar=false`, `pageSplit="CELL"`을 준다. 고친 표는 MCP 결과 `warnings`(`table-page-overflow-fixed`)와
+  `verificationReport.tablePageFlow.fixed`(경로, 고치기 전 값)에 남고, 그 표를 고친 명령 결과 `warnings`에도 한 줄이 붙는다.
+  글 편집만 한 일괄도 이 표 두 속성의 변경만은 허용한다. 그 함수가 없는 python-hwpx에서는 고치지 않고
+  `tablePageFlow.findings`에 표 경로, 하한·쪽 본문 높이(mm), 그대로 보낼 `set` 명령(`suggestedCommand`)을 싣는다.
+- 스킬 안내(`references/api.md`, `workflows-forms.md`): 엔진을 직접 쓰면 칸을 채운 뒤 저장 전에 `fix_page_overflow()`를 부르고,
+  잘린 표를 그대로 넘기지 않는다.
+- `tests/test_verdict_tools_without_oracle.py`: 오라클 없이 모든 `verify_*`·`inspect_*`·`check_*`를 MCP 관문으로 돌려 통과로
+  읽히는 미측정이 없음을 본다. `tests/test_tool_result_warnings.py`: python-hwpx의 `warnings.warn` 자리를 모두 세어 그 길을
+  타는 도구(또는 닿지 않는 까닭)와 맞춘다. `tests/test_dry_run_matches_real.py`: dry_run 있는 쓰기 도구 41개와 분석·적용 쌍
+  3개에 같은 입력을 주어 같은 판정, 원본 바이트 동일, 폴더 목록 동일을 본다(남은 어긋남 0).
+
+### Changed
+
+- 읽기·찾기·검사 도구가 본 자리(`scanned`)와 글이 있는데 보지 않은 자리(`notScanned`, 자리마다 문단 수·글자 수)를 결과에
+  싣는다(#245). `find_text`·`search_and_replace`·`batch_replace`는 본문 문단과 본문 표의 칸을 보고, 머리말·꼬리말·각주·미주·
+  메모·글상자·캡션·숨은 설명·본문 밖 표·문서 정보·미리 보기 글에 남은 같은 글의 수를 `notScanned[].matches`와
+  `outOfScopeMatches`로 알린다(바꾼 수 + 범위 밖 수 = 파일에 든 수). `get_document_text`(설명의 "문서 전체"를 "본문 문단과
+  본문 표의 칸"으로 고침)·`get_document_map`·`get_document_outline`·`get_paragraphs_text`도 같은 두 필드를 싣는다.
+- `hwpx_to_markdown`·`hwpx_to_html`·`hwpx_extract_json`의 `meta`에 `document_*` 계열과 같은 `left_out`(빠진 자리 종류별 수)·
+  `left_out_chars`·`lossiness`·`left_out_warnings`와 실제 구역 수 `document_section_count`를 싣는다(#245).
+- `get_table_text`가 병합 표를 논리 격자(rows × cols)로 준다. 병합 칸의 글은 시작 자리에만 있고 덮인 자리는 빈 글이며
+  `merged[{row, col, row_span, col_span}]`에 범위를 적는다. 예전에는 행마다 실제 칸 수가 달라 열이 밀렸다(#245).
+  변환·추출 도구의 표 `data`도 같은 격자다.
+- `doc_diff`에 두 문서를 주면 표 칸·글상자·머리말·꼬리말·각주·미주·메모·캡션·숨은 설명의 문단도 비교해 `placeChanges`에 싣고
+  `summary.identical`·`scanned`·`notScanned`를 더한다. 표 칸만 바뀐 문서가 더는 "같다"로 읽히지 않는다(#245).
+- `inspect_fill_residue`가 머리말·꼬리말·각주·미주·메모·바탕쪽·숨은 설명의 자리표시 잔존도 본다(그런 문서는 이제 `ok: false`).
+  결과에 `scanned`·`notScanned`를 싣는다(#245).
+- 문서 글을 돌려주는 읽기 도구가 모두 같은 `mask` 인자를 받는다(#248). 추출·변환 도구 6개는 기본으로 가리고, 편집 자리를
+  찾는 도구 20개(`find_text`·`get_document_map`·`get_table_text`·`get_paragraph_text` 등)는 기본이 원문이며 `mask=true`면
+  가린다. `hwpx_to_html`은 짝인 `hwpx_to_markdown`처럼 **기본으로 가린다**(원문은 `mask=false`). minimal 프로필
+  `read_outline`도 `mask`를 받는다. 기준은 `docs/masking-contract.md`(목록 `docs/masking-contract.json`).
+- 개인정보 탐지기가 점·공백으로 나눈 휴대폰 번호, `(010)`·`+82-10` 표기, 전각 숫자·줄표, 공백을 낀 주민등록번호,
+  외국인등록번호(뒷자리 5~8), 점으로 나눈 카드 번호, 전각 `＠` 이메일도 잡는다(#248). 탐지 형식 표는
+  `docs/masking-contract.md`에 있고 시험이 표와 결과를 견준다.
+- 도구 결과의 `ok`는 모든 도구에서 "호출이 요청받은 일을 끝냈다" 하나의 뜻이다(#244, `docs/tool-result-semantics.md`).
+  검사 도구(`verify_*`·`inspect_*`·`check_*`)는 판정을 `status`(`verified`·`failed`·`unverified`)로 답하고 `ok`는 늘 true다.
+  렌더하지 못한 `verify_form_fill`(옛 두 파일 경로)·`verify_toc`·`verify_question_splits`·`check_seal_compliance`는
+  `unverified`이고 잴 수 없던 판정 필드(`overflowDetected` 등)는 null이다(전에는 앞의 셋이 `ok: true`, 직인 검사는 `ok: false`).
+  찾은 문제(직인 어긋남, 낡은 차례, 채움 잔존)는 MCP 오류가 아니라 `status: failed` 결과다. 품질 보고의 원래 `status`
+  낱말(`ready`·`needs_revision`)은 `qualityStatus`로 옮겼다.
+- 편집 결과의 `verificationReport.ok`는 열기 안전 검사와 필수 부분만 본다. 문서에 있던 자리표시 꼴 글(`{{이름}}`, `○○○`)이나
+  의심 글 모양은 `warnings`에만 적는다(전에는 그런 글이 있는 문서의 모든 편집이 `ok: false`였다). `status`가 더해졌다.
+- `dry_run`이 실제 실행과 같은 판정을 낸다(#246): 읽기 전용 대상은 둘 다 `PERMISSION_DENIED`, 저장 관문 거부는 둘 다 같은
+  오류(전에는 dry_run이 `wouldSave: false` 결과), 아직 없는 폴더 안의 새 출력은 둘 다 성공, 이미 있는 출력(overwrite=false)은
+  `apply_document_commands`·`replay_document_blueprint`·`hwpx --dry-run`에서도 거부. 미리보기 임시 파일은 대상 폴더가 아니라
+  개인 임시 폴더에 둔다. 읽기 전용 표시가 된 대상은 실제 쓰기도 모든 플랫폼에서 쓰기 전에 거부한다.
+- 거부가 성공 모양으로 오지 않는다: `create_document_from_plan`·`create_government_report_document`·
+  `create_comparison_table_document`의 거부(비 .hwpx 출력, 계획 검증 실패)는 `INVALID_ARGUMENT` MCP 오류다.
+  `expected_revision`이 다른 거부는 `stale_revision`, TOC 도구의 비 HWPX 거부는 `HWPX_PACKAGE_REQUIRED`,
+  `verify_question_splits`의 잘못된 정규식은 `INVALID_ARGUMENT`이다(전에는 모두 `TOOL_EXECUTION_FAILED`).
+- 도구 계약(설명·출력 스키마)이 바뀐다. 바뀐 도구와 내용은 8.1 delta에 있다.
+
 ### Fixed
 
+- ingest(`document_to_markdown`·`document_extract_json`)의 `left_out`·`lossiness`가 숨은 설명과, python-hwpx 7이 메모
+  필드에만 쓰는 메모를 센다. 그런 글이 빠지면 `lossiness: "low"`로 보고하지 않는다(#245).
+- `scan_personal_info`의 설명과 `note`가 탐지 형식과 가림 인자를 사실대로 적는다(#248).
 - 문서(.hwpx/.hwp) 바이트를 디스크에 쓰는 곳이 게시 모듈(`hwpx_automation.workspace`의 `publish_document_bytes`·`publish_document_file`)
   하나로 모였다(#241). 이미 있는 `.hwp` 거부, 이미 있는 출력의 `.bak`(지금 규칙 그대로), 원자적 쓰기, 쓴 뒤 검사가 실패하면 되돌리기가
   그 안에 있다. 생성 도구 넷·`add_tracked_edit`·`copy_document`·`mail_merge`·`compose_exam`·`apply_form_fill`(옛 인자)·
@@ -23,8 +88,32 @@
   `normalize_package_namespaces`)의 얇은 래퍼가 되어 ZIP·XML을 직접 다시 쓰지 않는다(#243). `--inplace`·`--backup`·열기 안전 검사는
   그대로이고 `.bak`은 결과가 검사를 통과한 뒤에 만든다. `check_product_boundary.py`와 `tests/test_document_write_sites.py`가
   승인 스크립트의 ZIP 쓰기를 막는다.
+- python-hwpx가 파이썬 경고로만 알리던 것이 도구 결과에 실린다(#244): MCP 호출 관문이 호출 동안의 `UserWarning`·
+  `RuntimeWarning`을 결과 `warnings`(오류면 `data.warnings`)에 더한다. 예: 구역이 둘인 문서의 `set_page_setup`이 마지막 구역만
+  바꿈, 꼬리말을 새로 써서 쪽 번호가 지워짐, `.hwp`를 열 때 옮기지 못한 내용·읽으며 건너뛴 손상 흔적.
+- 편집·생성 도구 결과의 `verificationReport.mutationReport`(생성은 `verification.mutationReport`)에 python-hwpx 저장 영수증
+  (`actualMode`·`changedParts`·`preservation`·`verification`·`unverified`·`notices`)을 싣는다(#244).
+- `.hwp` 읽기가 python-hwpx 변환 보고(`unconverted`·`dropped`·`damaged`)를 버리지 않는다(#244). `.hwp`→`.hwpx` 변환 결과의
+  경고에 손상 흔적(`damaged`)도 적는다.
+- 도구의 `ok: false` 보고가 MCP 오류가 될 때 `error.details`에 거부 코드(`refusalCode`)·사유(`reason`)·실패한 단계
+  (`failedStepId`, `stepError`)·오류 목록·계획 검증·다음 단계 안내를 싣는다(#246). 절대 경로는 `<path>`로 바꾼다.
+- `analyze_form_fill`(옛 경로)이 `apply_form_fill`이 거부할 대상(이미 있는 `.hwp`, 원본 제자리)을 분석에서 거부한다(#246).
+  `apply_document_commands`의 없는 입력 문서는 `not_found`로 답한다.
 - 평가계획 채우기가 python-hwpx 바이트 패치를 부를 때, 엔진이 `partial=`를 받으면 부분 적용을 이름으로 요구하고(python-hwpx 7.1 대비),
   열기 안전 관문에 떨어진 결과는 입력 바이트를 이어 쓴다.
+
+### Contract
+
+- 도구 계약을 `c895883d5f4350ae`에서 `ef2f5a9eab7871ca`로 다시 얼렸다(`docs/tool-contract-delta-8.1.0.json`). 도구 이름·수
+  (기본 128, 고급 136, skill-required 29)와 하한(core 7.0.0)은 그대로다. 입력 스키마가 바뀐 도구 21개(`mask` 추가),
+  출력 스키마가 바뀐 도구 6개, 설명이 바뀐 도구 29개이고, delta의 `changes`에 도구마다 무엇이 바뀌었는지(스키마는 같고 결과의
+  뜻만 바뀐 도구 포함) 적었다. table 노드 목록이 바뀌어 `get_document_node`·`query_document_nodes`·`apply_document_commands`
+  설명의 공유 catalog 해시도 바뀌었다(#264).
+- `identity.json`은 아직 공개되지 않은 8.1.0 후보(`unreleased-candidate`, core 7.0.3 위)다. 공개 좌표 7.0.3 / 8.0.2 / 8.0.2는
+  그대로다. 플러그인 원본(`plugins-src`)도 같은 후보로 옮겼다: 제품 정체성과 틀은 identity에서 다시 쓰고(`previousPublic`은
+  공개 좌표, `publicationEvidence`는 없음), 참조 계약 사본·README·API 문서·재생 프로필 `current-8.1.0`을 맞췄다.
+- 태그 발행 게이트의 dry run(`scripts/check_tag_release_gate.py --dry-run`)은 아직 발행 승인 전인 후보에서 CHANGELOG
+  판·날짜 규칙을 알림으로만 보고한다. 날짜 붙은 판 제목은 승인 상태로 옮기는 발행 커밋이 쓴다. 태그 실행은 그대로 막는다.
 
 ## [8.0.2] - 2026-11-28
 

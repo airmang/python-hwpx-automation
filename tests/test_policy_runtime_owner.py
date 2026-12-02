@@ -58,7 +58,8 @@ def test_canonical_policy_owner_inventory_is_complete() -> None:
     # 1443 -> 1881: the three modules above (8.0).
     # 1881 -> 1908: table_compute reads a leading label row as the header (8.0).
     # 1908 -> 1918: wrong argument shapes raise ValueError (INVALID_ARGUMENT), not TypeError (8.0).
-    assert sum(int(row["loc"]) for row in rows) == canonical["loc"] == 1918
+    # 1918 -> 1962: wider personal-information detector and one masking function (8.1, #248).
+    assert sum(int(row["loc"]) for row in rows) == canonical["loc"] == 1962
     assert hashlib.sha256(payload).hexdigest() == canonical[
         "manifestSha256"
     ]

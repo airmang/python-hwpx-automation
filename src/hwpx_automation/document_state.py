@@ -85,6 +85,8 @@ def revision_mismatch_response(
         return None
     return {
         "ok": False,
+        # The refusal's code: the MCP error says stale_revision (retry after re-reading), #246.
+        "errorCode": "stale_revision",
         "handoff_status": "blocked",
         "reason": "document revision mismatch",
         "expected_revision": expected_revision,

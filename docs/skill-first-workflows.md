@@ -1,6 +1,6 @@
 # Skill-First Workflows on the Automation MCP Adapter
 
-> Release status: `released` — 8.0.2 publication and the 7.0.3/8.0.2/8.0.2 marketplace installation were observed.
+> Release status: `unreleased-candidate` — the 8.1.0 candidate (contract `ef2f5a9eab7871ca`) is not public yet; 8.0.2 publication and the 7.0.3/8.0.2/8.0.2 marketplace installation were observed.
 
 > Previous public train: python-hwpx 7.0.0 · python-hwpx-automation 8.0.0 · hwpx-plugin 8.0.0.
 

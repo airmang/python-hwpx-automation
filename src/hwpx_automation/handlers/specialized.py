@@ -9,7 +9,9 @@ import tempfile
 from pathlib import Path
 from typing import Any, Literal, cast
 
+from .. import quality as quality_contract
 from ..core.document import open_doc
+from ..core.locations import PARAGRAPH_PLACES, PREVIEW_TEXT_PART, document_info_texts, preview_texts
 from ..errors import HwpDocumentError
 from ..mail_merge import MailMergeFilenameCollisionError, MailMergePartialWriteError
 from ..office.authoring.advanced_generators import (
@@ -76,7 +78,10 @@ def inspect_mail_merge_placeholders(filename: str) -> dict:
     """메일머지 템플릿의 placeholder key를 확인합니다."""
     if inspect_hwpx_mail_merge_placeholders is None:
         raise RuntimeError("installed python-hwpx does not provide mail merge tools")
-    return inspect_hwpx_mail_merge_placeholders(resolve_path(filename))
+    # A listing, not a pass/fail check: it read every place a placeholder can be (#244).
+    return quality_contract.with_verdict(
+        inspect_hwpx_mail_merge_placeholders(resolve_path(filename)), measured=True, passed=True
+    )
 
 
 def _mail_merge_data_source(
@@ -365,7 +370,8 @@ def scan_personal_info(filename: str | None = None, text: str | None = None) -> 
 
     기계검증 세트(주민등록번호·휴대폰·이메일·카드)는 항상 high-confidence, 맥락형(계좌·주소·이름)은
     라벨 게이트 low-confidence. 반환은 유형별 건수 + **마스킹된 예시만** — 원본 PII는 절대 반환하지 않습니다.
-    마스킹은 따로 하지 않고 이 도구는 탐지/감사만 합니다(마스킹은 fill/merge/extract 도구의 `mask` 기본 ON).
+    이 도구는 탐지/감사만 하고 값을 가리지 않습니다. 가림은 읽기 도구의 `mask` 인자로 합니다(추출·변환 도구는
+    기본 ON, 그 밖의 읽기 도구는 mask=True일 때). 폼필·메일머지에는 가림 인자가 없습니다.
     """
     not_scanned: list[dict[str, str]] = []
     if text is None:
@@ -407,9 +413,9 @@ def scan_personal_info(filename: str | None = None, text: str | None = None) -> 
         "notScanned": not_scanned,
         "machineSet": ["rrn", "phone", "email", "card"],
         "note": (
-            "기계세트(rrn/phone/email/card)=high-confidence, 정해진 표기만 탐지(예: 010-0000-0000·"
-            "000000-0000000처럼 붙임표로 잇거나 붙여 쓴 꼴. 공백·점으로 나눈 번호, 유선 번호, "
-            "외국인등록번호는 놓침); 맥락형(account/address/name)=이름표가 같은 글 안에 있을 때만 "
+            "기계세트(rrn/phone/email/card)=high-confidence, 정해진 표기만 탐지(휴대폰·주민등록번호·"
+            "외국인등록번호를 붙임표·점·공백으로 나누거나 붙여 쓴 꼴, 전각 숫자 포함. 유선 번호, 여권·"
+            "운전면허 번호는 놓침. 표는 docs/masking-contract.md); 맥락형(account/address/name)=이름표가 같은 글 안에 있을 때만 "
             "low-confidence. total·byType은 scanned 자리만 센 값이고 notScanned 자리는 보지 않았다. "
             "원본값 미반환(마스킹 예시만)."
         ),
@@ -418,24 +424,9 @@ def scan_personal_info(filename: str | None = None, text: str | None = None) -> 
 
 #: 문단이 있는 자리 — core ``doc.text.iter_paragraphs()`` 의 ``where`` 값. 문서에 그 자리가
 #: 없어도 "검사했다"에 든다(있었다면 읽었을 자리).
-_PII_PARAGRAPH_PLACES = (
-    "body",
-    "cell",
-    "text_box",
-    "caption",
-    "header",
-    "footer",
-    "footnote",
-    "endnote",
-    "memo",
-    "master_page",
-    "hidden_comment",
-)
+_PII_PARAGRAPH_PLACES = PARAGRAPH_PLACES
 
-#: 문서 정보에서 글이 드는 칸 (``doc.parts.metadata``).
-_PII_DOCUMENT_INFO_FIELDS = ("title", "creator", "subject", "description", "keyword", "lastsaveby")
-
-_PII_PREVIEW_TEXT_PART = "Preview/PrvText.txt"
+_PII_PREVIEW_TEXT_PART = PREVIEW_TEXT_PART
 
 #: ``scan_personal_info`` 가 어느 문서에서도 읽지 않는 자리.
 _PII_NEVER_SCANNED = (
@@ -531,22 +522,8 @@ def _pii_equation_scripts(doc: Any) -> list[str]:
     return [equation.script or "" for equation in doc.shapes.equations]
 
 
-def _pii_document_info(doc: Any) -> list[str]:
-    metadata = doc.parts.metadata
-    return [str(getattr(metadata, name, None) or "") for name in _PII_DOCUMENT_INFO_FIELDS]
-
-
-def _pii_preview_text(doc: Any) -> list[str]:
-    """The preview text part: UTF-8, or UTF-16 as an ``.hwp`` keeps it."""
-
-    if not doc.package.has_part(_PII_PREVIEW_TEXT_PART):
-        return []
-    data = doc.package.read(_PII_PREVIEW_TEXT_PART)
-    try:
-        return [data.decode("utf-8-sig")]
-    except UnicodeDecodeError:
-        has_bom = data[:2] in (b"\xff\xfe", b"\xfe\xff")
-        return [data.decode("utf-16" if has_bom else "utf-16-le")]
+_pii_document_info = document_info_texts
+_pii_preview_text = preview_texts
 
 
 #: 문단이 아닌 자리: (자리 이름, 읽지 못했을 때 적을 이름, 읽는 함수).
@@ -587,12 +564,20 @@ def _check_seal_compliance_impl(
         boxes, _sizes, backend = render_glyph_boxes(path, out_pdf=pdf)
         seal_rects = extract_image_boxes(pdf)
     except OracleUnavailable as exc:
-        return {
-            "ok": False,
-            "renderChecked": False,
-            "note": "한컴 오라클이 없어 직인 배치를 검증할 수 없습니다.",
-            "reason": str(exc),
-        }
+        # Not measured: unverified, never a pass and never a failed call (#244).
+        return quality_contract.with_verdict(
+            {
+                "renderChecked": False,
+                "anchorFound": None,
+                "centered": None,
+                "offsetPt": None,
+                "occludedGlyphs": None,
+                "note": "한컴 오라클이 없어 직인 배치를 검증할 수 없습니다.",
+                "reason": str(exc),
+            },
+            measured=False,
+            passed=None,
+        )
     finally:
         try:
             os.unlink(pdf)
@@ -600,11 +585,16 @@ def _check_seal_compliance_impl(
             pass
 
     if not seal_rects:
-        return {
-            "ok": False,
-            "renderChecked": True,
-            "note": "렌더에 직인 이미지가 없습니다 (isEmbeded 누락 또는 미배치).",
-        }
+        # Rendered, and no seal on the page: the check ran and failed.
+        return quality_contract.with_verdict(
+            {
+                "renderChecked": True,
+                "backend": backend,
+                "note": "렌더에 직인 이미지가 없습니다 (isEmbeded 누락 또는 미배치).",
+            },
+            measured=True,
+            passed=False,
+        )
     anchor = seal_ops.find_seal_anchor(boxes, sender_text)
     center = expected_center or (anchor.center if anchor is not None else None)
     seal_rect = (
@@ -613,9 +603,9 @@ def _check_seal_compliance_impl(
     verdict = seal_ops.check_seal_placement(
         boxes, seal_rect, sender_text, tol_pt=tol_pt
     )
-    out: dict[str, Any] = {"ok": verdict.ok, "renderChecked": True, "backend": backend}
+    out: dict[str, Any] = {"renderChecked": True, "backend": backend}
     out.update(verdict.to_dict())
-    return out
+    return quality_contract.with_verdict(out, measured=True, passed=bool(verdict.ok))
 
 
 def place_seal(
@@ -731,7 +721,7 @@ def check_seal_compliance(
 
     한컴으로 렌더해 직인 이미지의 실제 위치를 발신명의 앵커와 비교합니다(중심 tol 이내 +
     의도치 않은 글자 가림 없음). 평가자가 그대로 돌릴 수 있는 차별적 검사 — 잘 찍힌 직인은
-    pass, 어긋난 직인은 fail. 오라클이 없으면 ``renderChecked=false`` 로 degrade 합니다.
+    pass, 어긋난 직인은 fail. 오라클이 없으면 ``renderChecked=false`` 로 degrade 합니다. 판정은 status(verified|failed|unverified)로 답하고, 렌더하지 못해 잴 수 없던 값은 null입니다.
     """
     path = resolve_path(filename)
     return _check_seal_compliance_impl(path, sender_text, tol_pt=tol_pt)
@@ -836,7 +826,7 @@ def verify_question_splits(
     한컴이 본문을 벡터 커브로 export 해 추출 텍스트에 조판 문항이 0개면(학교 원안지
     양식에서 관측) ``splits=null`` + ``needsReview=true`` 로 보고하고 렌더 이미지 기반
     시각 검증을 요구합니다. ``valid_question_numbers`` 로 측정 대상 문항을 한정하면 양식
-    chrome(예: "2026." 연도)이 가짜 문항 블록을 열지 않습니다.
+    chrome(예: "2026." 연도)이 가짜 문항 블록을 열지 않습니다. 판정은 status(verified|failed|unverified)로 답하고, 렌더하지 못해 잴 수 없던 값은 null입니다.
     """
     if measure_question_splits is None:
         return {
@@ -853,6 +843,7 @@ def verify_question_splits(
         except re.error as exc:
             return {
                 "ok": False,
+                "errorCode": "INVALID_ARGUMENT",
                 "filename": filename,
                 "renderChecked": False,
                 "splits": None,
@@ -862,25 +853,21 @@ def verify_question_splits(
             }
     path = resolve_path(filename)
     oracle = resolve_oracle()
+    unmeasured = {"filename": filename, "renderChecked": False, "splits": None, "needsReview": True}
     if not oracle.available():
-        return {
-            "ok": True,
-            "filename": filename,
-            "renderChecked": False,
-            "splits": None,
-            "needsReview": True,
-            "note": "한컴 오라클이 없어 문항 split을 측정할 수 없습니다 (renderChecked=false).",
-        }
+        return quality_contract.with_verdict(
+            {**unmeasured, "note": "한컴 오라클이 없어 문항 split을 측정할 수 없습니다 (renderChecked=false)."},
+            measured=False,
+            passed=None,
+        )
     pdf = oracle.render_pdf(path)
     if not pdf:
-        return {
-            "ok": False,
-            "filename": filename,
-            "renderChecked": False,
-            "splits": None,
-            "needsReview": True,
-            "note": "한컴 렌더가 PDF를 생성하지 못했습니다 (renderChecked=false).",
-        }
+        # The render was tried and gave nothing: not measured, so unverified (#244).
+        return quality_contract.with_verdict(
+            {**unmeasured, "note": "한컴 렌더가 PDF를 생성하지 못했습니다 (renderChecked=false)."},
+            measured=False,
+            passed=None,
+        )
     kwargs: dict[str, Any] = {}
     if valid_question_numbers is not None:
         kwargs["valid_ids"] = {str(n) for n in valid_question_numbers}
@@ -888,8 +875,8 @@ def verify_question_splits(
         kwargs["marker_re"] = marker_re
     report = measure_question_splits(pdf, **kwargs)
     if report.n_blocks == 0:
-        return {
-            "ok": True,
+        # Rendered, but no question found in the text layer: the split check could not run.
+        return quality_contract.with_verdict({
             "filename": filename,
             "renderChecked": True,
             "splits": None,
@@ -900,18 +887,21 @@ def verify_question_splits(
                 " 추정). 문항-split은 텍스트 게이트로 검증할 수 없습니다 — 렌더 이미지로 시각"
                 " 검증이 필요합니다."
             ),
-        }
-    return {
-        "ok": True,
-        "filename": filename,
-        "renderChecked": True,
-        "splits": report.n_splits,
-        "kinds": dict(report.kinds),
-        "splitIds": list(report.split_ids),
-        "nBlocks": report.n_blocks,
-        "nGlyphs": report.n_glyphs,
-        "needsReview": report.n_splits > 0,
-    }
+        }, measured=False, passed=None)
+    return quality_contract.with_verdict(
+        {
+            "filename": filename,
+            "renderChecked": True,
+            "splits": report.n_splits,
+            "kinds": dict(report.kinds),
+            "splitIds": list(report.split_ids),
+            "nBlocks": report.n_blocks,
+            "nGlyphs": report.n_glyphs,
+            "needsReview": report.n_splits > 0,
+        },
+        measured=True,
+        passed=report.n_splits == 0,
+    )
 
 
 __all__ = [

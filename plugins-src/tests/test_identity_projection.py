@@ -47,9 +47,12 @@ EXEMPT = (
 # 12 while the source is `released`; a `release-approved` source also names the
 # candidate train next to the public one (the validator requires both), so it
 # reads 15 until the promotion commit takes those lines out again.
+# 8.1.0 `unreleased-candidate`: the README note names the candidate train next to
+# the public one (+2 lines); in api.md the candidate rows no longer repeat the
+# public train, so it reads 11. Promotion to `released` lowers README again.
 PENDING_PROSE = {
-    "README.md": 11,
-    "references/api.md": 15,
+    "README.md": 13,
+    "references/api.md": 11,
 }
 
 SCANNED_GLOBS = (

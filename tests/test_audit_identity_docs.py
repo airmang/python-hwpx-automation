@@ -68,8 +68,11 @@ def test_readme_candidate_line_matches_identity() -> None:
     if STATUS == "released":
         # The promoted README names one train: verified and public at once.
         line = next(line for line in readme.splitlines() if "검증·공개 트레인:" in line)
-    else:
+    elif STATUS == "release-approved":
         line = next(line for line in readme.splitlines() if "발행이 승인된" in line and "후보 (" in line)
+    else:
+        # unreleased-candidate: the README says plainly that the candidate is not public yet.
+        line = next(line for line in readme.splitlines() if "아직 공개되지 않은" in line and "후보 (" in line)
     assert train in line
 
 

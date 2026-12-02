@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import difflib
 import hashlib
 import json
 import os
@@ -15,7 +16,11 @@ from hwpx import (
     doc_diff as build_hwpx_doc_diff,
 )
 
+from .. import quality as quality_contract
 from ..configuration import env_float, env_value
+from ..core.document import open_doc
+from ..core.locations import PARAGRAPH_PLACES, PLACE_LABELS
+from .read_export import mask_read_result
 from ..identity import product_identity
 from ..fastmcp_adapter import snapshot_runtime_tools
 from ..office.authoring import (
@@ -68,6 +73,26 @@ def _fastmcp_tool_names() -> list[str]:
     return list(snapshot_runtime_tools(RUNTIME_SERVICES.require_mcp()))
 
 
+def _with_inspection_verdict(report: Any) -> Any:
+    """A quality report as a check tool's result (#244): ``status`` is ``failed`` when a check
+    failed (``pass`` false), ``unverified`` when the checks passed but the report still needs a
+    visual review it did not render, else ``verified``. A report's own ``status`` word is kept
+    as ``qualityStatus``."""
+
+    if not isinstance(report, dict):
+        return report
+    payload = dict(report)
+    if "status" in payload:
+        payload["qualityStatus"] = payload.pop("status")
+    passed = payload.get("pass")
+    visual_pending = bool(payload.get("visual_review_required")) and payload.get("render_checked") is not True
+    if passed is False:
+        return quality_contract.with_verdict(payload, measured=True, passed=False)
+    if not isinstance(passed, bool) or visual_pending:
+        return quality_contract.with_verdict(payload, measured=False, passed=None)
+    return quality_contract.with_verdict(payload, measured=True, passed=True)
+
+
 def inspect_document_authoring_quality(
     filename: str,
     document_plan: dict = None,
@@ -76,11 +101,13 @@ def inspect_document_authoring_quality(
 ) -> dict:
     """document-plan 기반 생성물의 reopen/package/schema 품질 근거를 조회합니다."""
     path = resolve_path(filename)
-    return _inspect_authoring_quality(
-        path,
-        document_plan=document_plan,
-        quality_profile=quality_profile,
-        profile=profile,
+    return _with_inspection_verdict(
+        _inspect_authoring_quality(
+            path,
+            document_plan=document_plan,
+            quality_profile=quality_profile,
+            profile=profile,
+        )
     )
 
 
@@ -92,34 +119,41 @@ def inspect_operating_plan_quality(
     """운영 계획서 제출 후보의 file-only 품질 프로필을 반환합니다."""
     path = resolve_path(filename)
     if inspect_operating_plan_document_quality is not None:
-        return inspect_operating_plan_document_quality(
-            path, plan=document_plan, profile=profile
+        return _with_inspection_verdict(
+            inspect_operating_plan_document_quality(path, plan=document_plan, profile=profile)
         )
     report = _inspect_authoring_quality(
         path,
         document_plan=document_plan,
         quality_profile={"name": "operating_plan", **dict(profile or {})},
     )
-    return report.get("profiles", {}).get("operating_plan", report)
+    return _with_inspection_verdict(report.get("profiles", {}).get("operating_plan", report))
 
 
 def inspect_official_document_style(
     filename: str = None,
     paragraphs: list[str] = None,
     document_plan: dict = None,
+    mask: bool = False,
 ) -> dict:
-    """공문서 작성규정 lint를 실행하고 위반별 수정 제안을 반환합니다."""
+    """공문서 작성규정 lint를 실행하고 위반별 수정 제안을 반환합니다. mask=True면 결과 글의 개인정보(기계세트: 주민등록번호·휴대폰·이메일·카드)를 가립니다(기본 False: 원문이 이 도구의 계약)."""
     if inspect_hwpx_official_document_style is None:
         raise RuntimeError(
             "installed python-hwpx does not provide official-document lint"
         )
     if filename:
         path = resolve_path(filename)
-        return _with_document_state(inspect_hwpx_official_document_style(path), path)
+        return _with_inspection_verdict(
+            _with_document_state(mask_read_result(inspect_hwpx_official_document_style(path), mask), path)
+        )
     if document_plan is not None:
-        return inspect_hwpx_official_document_style(document_plan or {})
+        return _with_inspection_verdict(
+            mask_read_result(inspect_hwpx_official_document_style(document_plan or {}), mask)
+        )
     if paragraphs is not None:
-        return inspect_hwpx_official_document_style(paragraphs or [])
+        return _with_inspection_verdict(
+            mask_read_result(inspect_hwpx_official_document_style(paragraphs or []), mask)
+        )
     raise ValueError("filename, document_plan, or paragraphs is required")
 
 
@@ -128,8 +162,14 @@ def doc_diff(
     new_filename: str = None,
     old_paragraphs: list[str] = None,
     new_paragraphs: list[str] = None,
+    mask: bool = False,
 ) -> dict:
-    """두 문서 또는 문단 목록의 LCS 기반 신구 paragraph diff를 반환합니다."""
+    """두 문서 또는 문단 목록의 LCS 기반 신구 paragraph diff를 반환합니다.
+
+    summary·changes는 본문 문단의 비교입니다. 두 문서를 주면 표 칸(칸 안 표 포함)·글상자·캡션·
+    머리말·꼬리말·각주·미주·메모·바탕쪽·숨은 설명의 문단도 비교해 placeChanges(자리 where와 함께)에
+    싣고, 비교한 자리를 scanned, 비교하지 않은 자리를 notScanned에 적습니다. 표 칸만 바뀐 문서도
+    summary.identical이 false입니다. mask=True면 결과 글의 개인정보(기계세트: 주민등록번호·휴대폰·이메일·카드)를 가립니다(기본 False: 원문이 이 도구의 계약)."""
     if build_hwpx_doc_diff is None:
         raise RuntimeError("installed python-hwpx does not provide doc_diff")
     old_source, new_source = _diff_sources(
@@ -138,7 +178,68 @@ def doc_diff(
         old_paragraphs=old_paragraphs,
         new_paragraphs=new_paragraphs,
     )
-    return build_hwpx_doc_diff(old_source, new_source)
+    report = build_hwpx_doc_diff(old_source, new_source)
+    if not (old_filename and new_filename):
+        report["scanned"] = ["paragraphs"]
+        report["notScanned"] = []
+        return mask_read_result(report, mask)
+    place_changes = _place_diff(_place_paragraphs(old_source), _place_paragraphs(new_source))
+    body_counts = report.get("summary", {}).get("counts", {})
+    body_changed = any(body_counts.get(tag) for tag in ("added", "removed", "changed"))
+    place_changed = any(place_changes["counts"][tag] for tag in ("added", "removed", "changed"))
+    report["placeChanges"] = place_changes
+    report.setdefault("summary", {})["identical"] = not body_changed and not place_changed
+    report["scanned"] = list(PARAGRAPH_PLACES)
+    report["notScanned"] = [
+        {"place": place, "label": PLACE_LABELS[place]} for place in ("document_info", "preview_text")
+    ]
+    return mask_read_result(report, mask)
+
+
+def _place_paragraphs(path: Any) -> list[tuple[str, str]]:
+    """``(where, text)`` of every non-empty paragraph of the document at *path* outside the body,
+    in document order (core ``doc.text.iter_paragraphs()``)."""
+
+    doc = open_doc(path)
+    try:
+        return [
+            (place.where, place.paragraph.text or "")
+            for place in doc.text.iter_paragraphs()
+            if place.where != "body" and (place.paragraph.text or "").strip()
+        ]
+    finally:
+        close = getattr(doc, "close", None)
+        if callable(close):
+            close()
+
+
+def _place_diff(old: list[tuple[str, str]], new: list[tuple[str, str]]) -> dict[str, Any]:
+    """An LCS diff of two ``(where, text)`` lists: changes with ``where`` and counts per tag."""
+
+    counts = {"equal": 0, "added": 0, "removed": 0, "changed": 0}
+    changes: list[dict[str, Any]] = []
+    matcher = difflib.SequenceMatcher(a=old, b=new, autojunk=False)
+    for tag, i1, i2, j1, j2 in matcher.get_opcodes():
+        if tag == "equal":
+            counts["equal"] += i2 - i1
+            continue
+        if tag == "replace":
+            paired = min(i2 - i1, j2 - j1)
+            for offset in range(paired):
+                old_where, old_text = old[i1 + offset]
+                new_where, new_text = new[j1 + offset]
+                counts["changed"] += 1
+                changes.append(
+                    {"tag": "changed", "where": new_where, "oldWhere": old_where, "old_text": old_text, "new_text": new_text}
+                )
+            i1, j1 = i1 + paired, j1 + paired
+        for where, text in old[i1:i2]:
+            counts["removed"] += 1
+            changes.append({"tag": "removed", "where": where, "old_text": text, "new_text": ""})
+        for where, text in new[j1:j2]:
+            counts["added"] += 1
+            changes.append({"tag": "added", "where": where, "old_text": "", "new_text": text})
+    return {"counts": counts, "changes": changes}
 
 
 def inspect_reference_consistency(
@@ -149,11 +250,13 @@ def inspect_reference_consistency(
     """붙임 참조와 표/그림 번호 연속성의 의미 수준 정합성을 검사합니다."""
     if filename:
         path = resolve_path(filename)
-        return _with_document_state(inspect_hwpx_reference_consistency(path), path)
+        return _with_inspection_verdict(
+            _with_document_state(inspect_hwpx_reference_consistency(path), path)
+        )
     if document_plan is not None:
-        return inspect_hwpx_reference_consistency(document_plan or {})
+        return _with_inspection_verdict(inspect_hwpx_reference_consistency(document_plan or {}))
     if paragraphs is not None:
-        return inspect_hwpx_reference_consistency(paragraphs or [])
+        return _with_inspection_verdict(inspect_hwpx_reference_consistency(paragraphs or []))
     raise ValueError("filename, document_plan, or paragraphs is required")
 
 
@@ -163,8 +266,8 @@ def inspect_document_quality(filename: str, rubric: str = "proposal") -> dict:
         raise ValueError("rubric must be 'proposal'")
     path = resolve_path(filename)
     if inspect_proposal_document_quality is not None:
-        return inspect_proposal_document_quality(path)
-    return _proposal_quality_fallback(path)
+        return _with_inspection_verdict(inspect_proposal_document_quality(path))
+    return _with_inspection_verdict(_proposal_quality_fallback(path))
 
 
 def render_preview(

@@ -15,7 +15,7 @@ from hwpx.oxml.namespaces import HH, OPF_NS
 
 from ..catalog import catalog_hash
 from ..document import HwpxAgentDocument, NodeRecord
-from ..model import AGENT_CATALOG_SCHEMA_V2, NODE_KINDS, AgentContractError
+from ..model import AGENT_CATALOG_SCHEMA_V2, NODE_KINDS, TABLE_PAGE_FLOW_PROPERTIES, AgentContractError
 from .bundle import (
     ALLOWED_MEDIA_TYPES,
     build_blueprint_bundle,
@@ -323,6 +323,12 @@ def _portable_properties(record: NodeRecord) -> dict[str, Any]:
         # Like cell addresses, the row index is determined by the target
         # insertion point and is not part of the portable row payload.
         properties.pop("index", None)
+    elif record.kind == "table":
+        # A table's page flow (treatAsChar, pageSplit, repeatHeader, headerRows) is read and set
+        # by agent-command v2 but is not part of the blueprint payload: blueprints made before
+        # it existed replay and compare as they did.
+        for name in TABLE_PAGE_FLOW_PROPERTIES:
+            properties.pop(name, None)
     elif record.kind == "picture":
         pos = _first_descendant(record.native, "pos")
         if pos is not None:
