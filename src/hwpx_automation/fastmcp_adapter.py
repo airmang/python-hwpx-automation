@@ -494,6 +494,15 @@ def tool_annotations(meta: Mapping[str, Any]) -> dict[str, Any] | None:
     return {"readOnlyHint": not bool(meta["hwpxMutates"])}
 
 
+def _annotation_kwargs(meta: Mapping[str, Any], parameters: Mapping[str, Any]) -> dict[str, Any]:
+    annotations = tool_annotations(meta)
+    if annotations is None:
+        return {}
+    if "annotations" not in parameters:
+        raise FastMcpAdapterError("FastMCP.tool lacks the annotations parameter")
+    return {"annotations": mcp_types.ToolAnnotations(**annotations)}
+
+
 def _annotations_payload(tool: Any) -> dict[str, Any] | None:
     raw = getattr(tool, "annotations", None)
     if raw is None:
@@ -538,11 +547,7 @@ def _register(
         "meta": dict(meta),
         "structured_output": structured_output,
     }
-    annotations = tool_annotations(meta)
-    if annotations is not None:
-        if "annotations" not in parameters:
-            raise FastMcpAdapterError("FastMCP.tool lacks the annotations parameter")
-        kwargs["annotations"] = mcp_types.ToolAnnotations(**annotations)
+    kwargs.update(_annotation_kwargs(meta, parameters))
     cast(Callable[..., Any], tool_method)(**kwargs)(adapted)
 
     tool = _manager_tools(mcp).get(name)
