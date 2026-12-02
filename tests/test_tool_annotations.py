@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import asyncio
 
-import hwpx_automation.server as server
+from hwpx_automation import server
 from hwpx_automation.fastmcp_adapter import snapshot_runtime_tools, tool_annotations
 from hwpx_automation.tool_contract import TOOL_SPECS, contract_payload
 
@@ -23,11 +23,11 @@ def test_every_listed_tool_carries_read_only_hint_matching_mutates() -> None:
     specs = {spec.name: spec for spec in TOOL_SPECS}
     listed = _listed()
     assert listed, "no tools listed"
-    for name, annotations in listed.items():
-        assert annotations is not None, name
-        assert annotations.readOnlyHint is (not specs[name].mutates), name
+    for name, hint in listed.items():
+        assert hint is not None, name
+        assert hint.readOnlyHint is (not specs[name].mutates), name
         # Only the read-only hint is claimed; the other hints keep MCP defaults.
-        assert annotations.model_dump(exclude_none=True) == {
+        assert hint.model_dump(exclude_none=True) == {
             "readOnlyHint": not specs[name].mutates
         }, name
 
