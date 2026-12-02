@@ -18,7 +18,7 @@ from hwpx import HwpxDocument
 from hwpx_automation.office.agent import AGENT_BATCH_SCHEMA, HwpxAgentDocument, apply_document_commands
 from hwpx_automation.office.form_fill.fill_residue import inspect_fill_residue
 from hwpx_automation.office.form_fill.guidance import scan_form_guidance
-from hwpx_automation.ops_services.preview_export import PAGE_COUNT_IS_ESTIMATE
+from hwpx_automation.preview_output_models import PAGE_COUNT_IS_ESTIMATE
 from hwpx_automation.upstream import numbered_fill_targets
 from hwpx_automation.workflow.rendering import NullRenderClientV2
 

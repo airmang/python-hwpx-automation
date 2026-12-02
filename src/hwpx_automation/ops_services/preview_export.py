@@ -16,6 +16,7 @@ from ..hwp_converter import HwpConversionError, convert_hwp_to_hwpx
 from ..preview import latex2mathml_available as _latex2mathml_available
 from ..preview import render_document_viewer as render_hwpx_document_viewer
 from ..preview import render_layout_preview as render_hwpx_layout_preview
+from ..preview_output_models import PAGE_COUNT_IS_ESTIMATE
 from ..preview._chrome import capture_page as capture_chrome_page
 from ..upstream import (
     export_document,
@@ -124,16 +125,6 @@ def _lean_disk_manifest(manifest: Dict[str, Any]) -> Dict[str, Any]:
             key: value for key, value in viewer_block.items() if key != "html"
         }
     return disk_manifest
-
-
-
-#: Said by every render_preview: its pages are the engine's estimate of Hancom's page breaks, which can be
-#: off by a page or more (a filled application form came out at 10 pages here and 8 in Hancom, 2026-12-01).
-PAGE_COUNT_IS_ESTIMATE = (
-    "pageCount and the page breaks are the engine's estimate, not Hancom's: before reporting a page count or a "
-    "page limit (\"N쪽 이내\"), render the file with Hancom (`hwpx render-pdf in.hwpx out.pdf --json`, from "
-    "python-hwpx-automation[oracle]) and count its pages (page-count-is-estimate)"
-)
 
 
 class PreviewExportService:
@@ -501,8 +492,7 @@ class PreviewExportService:
             "manifestPath": self._context._relative_path(manifest_path),
             "visualReviewPath": self._context._relative_path(evidence_path),
             "mode": mode,
-            "pageCount": len(pages),
-            "pageCountAuthority": "estimate",
+            "pageCount": len(pages), "pageCountAuthority": "estimate",  # never Hancom's: PAGE_COUNT_IS_ESTIMATE
             "pages": pages,
             "screenshots": screenshots,
             "screenshotEngine": screenshot_engine,

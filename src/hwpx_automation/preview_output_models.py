@@ -8,6 +8,15 @@ from typing import Any, Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 
+#: Said by every render_preview: its pages are the engine's estimate of Hancom's page breaks, which can be
+#: off by a page or more (a filled application form came out at 10 pages here and 8 in Hancom, 2026-12-01).
+PAGE_COUNT_IS_ESTIMATE = (
+    "pageCount and the page breaks are the engine's estimate, not Hancom's: before reporting a page count or a "
+    "page limit (\"N쪽 이내\"), render the file with Hancom (`hwpx render-pdf in.hwpx out.pdf --json`, from "
+    "python-hwpx-automation[oracle]) and count its pages (page-count-is-estimate)"
+)
+
+
 class _StrictOutput(BaseModel):
     model_config = ConfigDict(extra="forbid", populate_by_name=True)
 
@@ -64,6 +73,7 @@ class RenderPreviewOutput(_StrictOutput):
 
 
 __all__ = [
+    "PAGE_COUNT_IS_ESTIMATE",
     "RenderPreviewOutput",
     "RenderPreviewScreenshotEngine",
     "RenderPreviewViewer",
