@@ -280,7 +280,8 @@ def test_extract_json_format_detail_masks_a_value_split_across_runs() -> None:
     result = hwpx_extract_json(hwpx_base64=_split_run_payload(), format_detail=True, output="chunks")
 
     blob = json.dumps(result, ensure_ascii=False)
-    for fragment in ("010-5550-", "0131", "0132"):
+    # 숫자만 있는 조각("0131")은 무작위 각주 instId에 우연히 들어갈 수 있어 런 글자 그대로 찾는다.
+    for fragment in ("010-5550-", "0131 끝", "0132 끝"):
         assert fragment not in blob
     for runs in (_runs_of(result, "연락처"), _runs_of({"chunks": result["chunks"]}, "연락처")):
         assert "".join(run["text"] for run in runs) == "연락처 010-****-**** 끝"
