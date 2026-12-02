@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+- ChatGPT 플러그인을 1.1.1로 올립니다. 묶인 엔진이 python-hwpx 7.0.3·python-hwpx-automation 8.0.2가 됩니다
+  (1.1.0은 7.0.0·8.0.0). 고정값(`packaging/chatgpt/lock.json`)은 8.0.2 승격 때 이미 바뀌었고, 같은 번호로 다른 ZIP이
+  나오지 않도록 판 번호만 올립니다. 샌드박스 모의 실행(`lxml`·`pydantic`만 깐 Python 3.12, 인덱스 차단) 15/15와
+  core 단독 환경을 통과했습니다.
 - `scripts/zip_replace_all.py`와 `scripts/fix_namespaces.py`가 python-hwpx 공개 API(`hwpx.patch.replace_package_text`,
   `hwpx.tools.repair.normalize_package_namespaces`)의 얇은 래퍼가 됩니다(airmang/python-hwpx-automation#243, #62를 이음).
   스크립트가 ZIP·XML을 직접 다시 쓰지 않으므로, 자체 줄 배치 캐시 정규식이 주석 안의 글까지 지우던 일이 없어집니다.
