@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Gate: run the Claude bundle's no-MCP path the way a claude.ai chat sandbox would.
 
-The sandbox has a Python with lxml/pydantic/cryptography but no python-hwpx, no
+The sandbox has a Python with lxml/pydantic but no python-hwpx, no
 reachable package index, no MCP server, and a read-only skill directory.  The
 simulation copies the built Claude bundle, runs the start block of
 ``skills/hwpx/chat-engine.md`` (which imports the vendored engine from

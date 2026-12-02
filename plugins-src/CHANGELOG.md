@@ -6,6 +6,10 @@
   (1.1.0은 7.0.0·8.0.0). 고정값(`packaging/chatgpt/lock.json`)은 8.0.2 승격 때 이미 바뀌었고, 같은 번호로 다른 ZIP이
   나오지 않도록 판 번호만 올립니다. 샌드박스 모의 실행(`lxml`·`pydantic`만 깐 Python 3.12, 인덱스 차단) 15/15와
   core 단독 환경을 통과했습니다.
+- Claude 번들의 MCP 없는 경로(`skills/hwpx/chat-engine.md`, claude.ai 채팅 등)가 더 이상 `cryptography`를 요구하지 않습니다.
+  python-hwpx-automation 8.0은 `cryptography` 없이 설치되고 돌아가는데, 시작 블록이 없는 패키지로 세어 사용자에게 설치를
+  권할 수 있었습니다. 필요한 패키지는 `lxml`(필수)과 `pydantic` 2.11 이상(표 라벨 칸 채우기·새 문서 만들기)입니다.
+  채팅 모의 실행(`lxml`·`pydantic`만 깐 Python 3.12, 인덱스 차단) 15/15와 탐색·가림·`lxml`만·`lxml` 없음 검사를 통과했습니다.
 - `scripts/zip_replace_all.py`와 `scripts/fix_namespaces.py`가 python-hwpx 공개 API(`hwpx.patch.replace_package_text`,
   `hwpx.tools.repair.normalize_package_namespaces`)의 얇은 래퍼가 됩니다(airmang/python-hwpx-automation#243, #62를 이음).
   스크립트가 ZIP·XML을 직접 다시 쓰지 않으므로, 자체 줄 배치 캐시 정규식이 주석 안의 글까지 지우던 일이 없어집니다.
