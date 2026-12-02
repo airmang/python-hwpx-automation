@@ -41,30 +41,46 @@ _TEST_ID = re.compile(r"^(?P<file>[\w./-]+\.py)::(?P<name>test_\w+)(?:\[.*\])?$"
 def description_claims(description: str) -> list[str]:
     """The prose sentences of one description, whitespace-normalized.
 
-    Indented, list and table lines are structure, not prose; a paragraph that
-    titles a shared catalog (``HWPX ... v1`` without a full stop) ends the
-    prose part.  Catalog fingerprints (``sha256:``) are not claims.
+    Wrapped lines join the line before them, even when they open with a code
+    span; a ``- `` line is a list item and stands on its own, and indented
+    lines continue the list item above them.  Table rows and indented catalog
+    structure are not prose; a paragraph that titles a shared catalog
+    (``HWPX ... v1`` without a full stop) ends the prose part.  Catalog
+    fingerprints (``sha256:``) are not claims.
     """
 
     claims: list[str] = []
     for paragraph in re.split(r"\n\s*\n", description):
-        lines = [
-            line.strip()
-            for line in paragraph.splitlines()
-            if line.strip() and not line.startswith((" ", "\t", "-", "|", "`"))
-        ]
-        if not lines:
+        units: list[list[str]] = []
+        in_item = False
+        for line in paragraph.splitlines():
+            stripped = line.strip()
+            if not stripped or line.startswith(("\t", "|")):
+                continue
+            if stripped.startswith(("- ", "* ")):
+                units.append([stripped[2:].strip()])
+                in_item = True
+            elif line.startswith(" "):
+                if in_item:
+                    units[-1].append(stripped)
+            elif units and not in_item:
+                units[-1].append(stripped)
+            else:
+                units.append([stripped])
+                in_item = False
+        if not units:
             continue
-        text = " ".join(lines)
-        if text.startswith("HWPX ") and not text.endswith((".", ")")):
+        head = " ".join(units[0])
+        if head.startswith("HWPX ") and not head.endswith((".", ")")):
             break
-        for sentence in _SENTENCE_END.split(text):
-            sentence = sentence.strip()
-            if "sha256:" in sentence or len(sentence) < 6:
-                continue
-            if not sentence.endswith((".", ")", "다", "!", "?")):
-                continue
-            claims.append(sentence)
+        for unit in units:
+            for sentence in _SENTENCE_END.split(" ".join(unit)):
+                sentence = sentence.strip()
+                if "sha256:" in sentence or len(sentence) < 6:
+                    continue
+                if not sentence.endswith((".", ")", "다", "!", "?")):
+                    continue
+                claims.append(sentence)
     return claims
 
 
