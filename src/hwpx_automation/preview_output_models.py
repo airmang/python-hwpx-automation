@@ -54,6 +54,7 @@ class RenderPreviewOutput(_StrictOutput):
     visual_review_path: str = Field(alias="visualReviewPath")
     mode: Literal["pages", "long"]
     page_count: int = Field(alias="pageCount", ge=0)
+    page_count_authority: Literal["estimate"] = Field(alias="pageCountAuthority")
     pages: list[dict[str, Any]]
     screenshots: list[dict[str, Any]]
     screenshot_engine: RenderPreviewScreenshotEngine = Field(alias="screenshotEngine")

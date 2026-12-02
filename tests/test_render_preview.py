@@ -30,6 +30,7 @@ def test_render_preview_tool_is_bound_to_the_canonical_registry() -> None:
         "visualReviewPath",
         "mode",
         "pageCount",
+        "pageCountAuthority",
         "pages",
         "screenshots",
         "screenshotEngine",

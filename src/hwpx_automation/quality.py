@@ -248,11 +248,17 @@ def save_through_pipeline(
     else:
         policy = quality
     from .office.rendering import hancom_save_pipeline, save_gate_report
-    from .upstream import flow_tables_cut_at_page_end, sections_with_settings_not_first
+    from .upstream import (
+        flow_tables_cut_at_page_end,
+        numbered_fill_targets,
+        numbered_fill_warning,
+        sections_with_settings_not_first,
+    )
 
     settings_not_first = sections_with_settings_not_first(document)
     # A table Hancom would cut at a page end is made to run across pages before every write.
     flowed = flow_tables_cut_at_page_end(document) or []
+    numbered = numbered_fill_targets(document)
     report = save_gate_report(
         document, output_path, quality=policy, pipeline=hancom_save_pipeline()
     )
@@ -275,6 +281,7 @@ def save_through_pipeline(
         "run across pages (treatAsChar false, pageSplit CELL) (table-page-overflow-fixed)"
         for entry in flowed
     )
+    report.warnings.extend(numbered_fill_warning(entry) for entry in numbered)
     return report
 
 

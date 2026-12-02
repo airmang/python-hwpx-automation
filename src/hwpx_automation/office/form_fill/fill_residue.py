@@ -46,7 +46,7 @@ _MIN_SAMPLE_LEN = 4  # 이보다 짧은 수정색 텍스트(숫자·기호 등)�
 
 @dataclass(slots=True)
 class ResidueFinding:
-    kind: str  # delete_color_residue / unmodified_sample / placeholder / marker_only
+    kind: str  # delete_color_residue / unmodified_sample / colored_example_residue / placeholder / marker_only
     severity: str  # error / needs_review
     location: str
     text_preview: str
@@ -163,51 +163,95 @@ def _scan_paragraphs(source: str | Path | HwpxDocument):
     return out
 
 
-def _collect_blank_residue_texts(
-    blank: str | Path,
-) -> tuple[list[tuple[str, str]], list[tuple[str, str]]]:
-    """(blank_delete_texts, blank_modify_texts) -- (text, 위치 힌트) pairs from the
-    blank's legend-declared delete/modify color families."""
+_PLAIN_FAMILIES = frozenset({"black", "gray", "white", "other"})
+
+
+@dataclass(slots=True)
+class _BlankResidue:
+    delete_families: set[str] = field(default_factory=set)
+    delete_texts: list[tuple[str, str]] = field(default_factory=list)
+    modify_texts: list[tuple[str, str]] = field(default_factory=list)
+    #: (text, colour family, location) of every other coloured run of the blank: a form's example is often
+    #: coloured without a legend saying so.
+    colored_texts: list[tuple[str, str, str]] = field(default_factory=list)
+
+
+def _collect_blank_residue(blank: str | Path) -> _BlankResidue:
+    """The blank's legend-declared delete/modify texts and its other coloured texts."""
 
     blank_report = scan_form_guidance(blank)
-    delete_families = {b.family for b in blank_report.legend if b.action == "delete"}
+    found = _BlankResidue(delete_families={b.family for b in blank_report.legend if b.action == "delete"})
     modify_families = {b.family for b in blank_report.legend if b.action == "modify"}
-    blank_delete_texts: list[tuple[str, str]] = []
-    blank_modify_texts: list[tuple[str, str]] = []
+    keep_families = {b.family for b in blank_report.legend if b.action == "keep"}
     for bp in _scan_paragraphs(blank):
         for _, hex_color, text in bp.spans:
             t = text.strip()
             if not t:
                 continue
             fam = _color_family(hex_color)
-            if fam in delete_families:
-                blank_delete_texts.append((t, bp.location()))
-            elif fam in modify_families and len(t) >= _MIN_SAMPLE_LEN:
-                blank_modify_texts.append((t, bp.location()))
-    return blank_delete_texts, blank_modify_texts
+            if fam in found.delete_families:
+                found.delete_texts.append((t, bp.location()))
+            elif fam in modify_families:
+                if len(t) >= _MIN_SAMPLE_LEN:
+                    found.modify_texts.append((t, bp.location()))
+            elif fam not in _PLAIN_FAMILIES and fam not in keep_families:
+                found.colored_texts.append((t, fam, bp.location()))
+    return found
+
+
+def _colored_spans(paras: list) -> dict[str, set[str]]:
+    """Each colour family of the produced file -> the texts of its runs in that colour."""
+
+    spans: dict[str, set[str]] = {}
+    for paragraph in paras:
+        for _, hex_color, text in getattr(paragraph, "spans", ()):  # a story paragraph has its text only
+            if text.strip():
+                spans.setdefault(_color_family(hex_color), set()).add(text.strip())
+    return spans
 
 
 def _check_delete_color_residue(
-    blank_delete_texts: list[tuple[str, str]], produced_text: str
-) -> list[ResidueFinding]:
-    """삭제색 잔존: blank의 삭제색 텍스트가 produced에 남음."""
+    blank: _BlankResidue, produced_text: str, produced_colored: dict[str, set[str]], uncolored_text: str = ""
+) -> tuple[list[ResidueFinding], list[ResidueFinding]]:
+    """삭제색 잔존: blank의 삭제색 텍스트가 produced에 **그 색 그대로** 남으면 오류, 색만 바꿔 남으면(4자 이상) 검토.
+    색을 읽지 않는 문단(머리말·꼬리말·주석 등, *uncolored_text*)에 남은 것은 전처럼 오류."""
 
-    findings: list[ResidueFinding] = []
+    errors: list[ResidueFinding] = []
+    review: list[ResidueFinding] = []
+    still_colored = set().union(*(produced_colored.get(f, set()) for f in blank.delete_families))
     seen: set[str] = set()
-    for t, loc in blank_delete_texts:
+    for t, loc in blank.delete_texts:
         if t in seen:
             continue
         seen.add(t)
-        if t in produced_text:
-            findings.append(
-                ResidueFinding(
-                    "delete_color_residue",
-                    "error",
-                    loc,
-                    t[:80],
-                    "blank 범례가 '삭제'로 선언한 색의 텍스트가 잔존",
-                )
-            )
+        if t in still_colored or t in uncolored_text:
+            errors.append(ResidueFinding(
+                "delete_color_residue", "error", loc, t[:80],
+                "blank 범례가 '삭제'로 선언한 색의 텍스트가 잔존",
+            ))
+        elif len(t) >= _MIN_SAMPLE_LEN and t in produced_text:
+            review.append(ResidueFinding(
+                "delete_color_residue", "needs_review", loc, t[:80],
+                "blank 범례가 '삭제'로 선언한 색의 텍스트와 같은 글이 다른 색으로 남음(예시를 그대로 옮겼는지 확인)",
+            ))
+    return errors, review
+
+
+def _check_colored_example_residue(
+    blank: _BlankResidue, produced_colored: dict[str, set[str]]
+) -> list[ResidueFinding]:
+    """색 예시 잔존(범례 없음): blank의 색 글자(검정·회색 아님)가 produced에 같은 색으로 그대로 남음."""
+
+    findings: list[ResidueFinding] = []
+    seen: set[str] = set()
+    for t, fam, loc in blank.colored_texts:
+        if t in seen or t not in produced_colored.get(fam, set()):
+            continue
+        seen.add(t)
+        findings.append(ResidueFinding(
+            "colored_example_residue", "needs_review", loc, t[:80],
+            f"blank의 {fam} 색 글자가 같은 색으로 그대로 남음(양식의 색 예시·안내일 수 있음)",
+        ))
     return findings
 
 
@@ -291,13 +335,15 @@ def inspect_fill_residue(
     paras = list(_scan_paragraphs(doc)) + _story_paragraphs(doc)
     produced_text = "\n".join(p.text for p in paras)
 
-    blank_delete_texts: list[tuple[str, str]] = []
-    blank_modify_texts: list[tuple[str, str]] = []
-    if blank is not None:
-        blank_delete_texts, blank_modify_texts = _collect_blank_residue_texts(blank)
+    found = _collect_blank_residue(blank) if blank is not None else _BlankResidue()
+    produced_colored = _colored_spans(paras)
 
-    report.errors.extend(_check_delete_color_residue(blank_delete_texts, produced_text))
-    report.errors.extend(_check_unmodified_sample(blank_modify_texts, produced_text))
+    uncolored_text = "\n".join(p.text for p in paras if not hasattr(p, "spans"))
+    delete_errors, delete_review = _check_delete_color_residue(found, produced_text, produced_colored, uncolored_text)
+    report.errors.extend(delete_errors)
+    report.needs_review.extend(delete_review)
+    report.errors.extend(_check_unmodified_sample(found.modify_texts, produced_text))
+    report.needs_review.extend(_check_colored_example_residue(found, produced_colored))
 
     placeholder_errors, placeholder_needs_review = _check_placeholder_residue(paras)
     report.errors.extend(placeholder_errors)
@@ -307,8 +353,9 @@ def inspect_fill_residue(
     report.not_scanned = [dict(entry) for entry in NOT_SCANNED_PLACES]
     report.stats = {
         "paragraphs": len(paras),
-        "blankDeleteTexts": len({t for t, _ in blank_delete_texts}),
-        "blankModifyTexts": len({t for t, _ in blank_modify_texts}),
+        "blankDeleteTexts": len({t for t, _ in found.delete_texts}),
+        "blankModifyTexts": len({t for t, _ in found.modify_texts}),
+        "blankColoredTexts": len({t for t, _, _ in found.colored_texts}),
         "errors": len(report.errors),
         "needsReview": len(report.needs_review),
     }

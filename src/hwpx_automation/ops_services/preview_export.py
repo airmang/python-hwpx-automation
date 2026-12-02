@@ -126,6 +126,16 @@ def _lean_disk_manifest(manifest: Dict[str, Any]) -> Dict[str, Any]:
     return disk_manifest
 
 
+
+#: Said by every render_preview: its pages are the engine's estimate of Hancom's page breaks, which can be
+#: off by a page or more (a filled application form came out at 10 pages here and 8 in Hancom, 2026-12-01).
+PAGE_COUNT_IS_ESTIMATE = (
+    "pageCount and the page breaks are the engine's estimate, not Hancom's: before reporting a page count or a "
+    "page limit (\"N쪽 이내\"), render the file with Hancom (`hwpx render-pdf in.hwpx out.pdf --json`, from "
+    "python-hwpx-automation[oracle]) and count its pages (page-count-is-estimate)"
+)
+
+
 class PreviewExportService:
     def __init__(self, context: DocumentContext) -> None:
         self._context = context
@@ -492,10 +502,11 @@ class PreviewExportService:
             "visualReviewPath": self._context._relative_path(evidence_path),
             "mode": mode,
             "pageCount": len(pages),
+            "pageCountAuthority": "estimate",
             "pages": pages,
             "screenshots": screenshots,
             "screenshotEngine": screenshot_engine,
-            "warnings": list(preview.warnings),
+            "warnings": [*preview.warnings, PAGE_COUNT_IS_ESTIMATE],
             "suggestion": suggestion,
         }
         if viewer:
