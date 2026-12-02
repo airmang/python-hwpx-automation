@@ -1,7 +1,7 @@
 {
   "skillName": "hwpx",
   "pluginName": "python-hwpx",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "coreRepository": "airmang/python-hwpx",
   "runtimeDependencies": [],
   "coreDocs": [
