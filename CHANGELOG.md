@@ -104,6 +104,9 @@
 
 ### Contract
 
+- MCP `tools/list`가 도구마다 표준 `annotations.readOnlyHint`를 싣는다. 값은 계약의 `mutates`를 뒤집은 것이라,
+  파일을 쓰거나 저장 상태를 바꿀 수 있는 도구는 읽기 전용으로 표시되지 않는다. 다른 힌트(`destructiveHint` 등)는 MCP
+  기본값 그대로 두었다. 계약 파일에는 새 필드를 넣지 않아 계약 해시는 바뀌지 않는다(python-hwpx#833).
 - 도구 계약을 `c895883d5f4350ae`에서 `ef2f5a9eab7871ca`로 다시 얼렸다(`docs/tool-contract-delta-8.1.0.json`). 도구 이름·수
   (기본 128, 고급 136, skill-required 29)와 하한(core 7.0.0)은 그대로다. 입력 스키마가 바뀐 도구 21개(`mask` 추가),
   출력 스키마가 바뀐 도구 6개, 설명이 바뀐 도구 29개이고, delta의 `changes`에 도구마다 무엇이 바뀌었는지(스키마는 같고 결과의

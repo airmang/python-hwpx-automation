@@ -44,6 +44,8 @@ class FastMcpToolSnapshot:
     input_schema: dict[str, Any]
     output_schema: dict[str, Any]
     meta: dict[str, Any]
+    # Standard MCP ``annotations`` as ``tools/list`` publishes them.
+    annotations: dict[str, Any] | None = None
 
 
 StrictCallHandler = Callable[[mcp_types.CallToolRequest], Awaitable[Any]]
@@ -478,6 +480,27 @@ def _manager_tools(mcp: Any) -> dict[str, Any]:
     return tools
 
 
+def tool_annotations(meta: Mapping[str, Any]) -> dict[str, Any] | None:
+    """Standard MCP annotations derived from the canonical ToolSpec metadata.
+
+    ``readOnlyHint`` is the negation of ``hwpxMutates``: a tool that can write
+    a file or change stored state is never advertised as read-only.  Only that
+    one hint is published; the others would claim more than the contract knows
+    (``destructiveHint``/``openWorldHint`` keep the MCP defaults).
+    """
+
+    if "hwpxMutates" not in meta:
+        return None
+    return {"readOnlyHint": not bool(meta["hwpxMutates"])}
+
+
+def _annotations_payload(tool: Any) -> dict[str, Any] | None:
+    raw = getattr(tool, "annotations", None)
+    if raw is None:
+        return None
+    return dict(raw.model_dump(exclude_none=True))
+
+
 def _register(
     mcp: Any,
     *,
@@ -515,6 +538,11 @@ def _register(
         "meta": dict(meta),
         "structured_output": structured_output,
     }
+    annotations = tool_annotations(meta)
+    if annotations is not None:
+        if "annotations" not in parameters:
+            raise FastMcpAdapterError("FastMCP.tool lacks the annotations parameter")
+        kwargs["annotations"] = mcp_types.ToolAnnotations(**annotations)
     cast(Callable[..., Any], tool_method)(**kwargs)(adapted)
 
     tool = _manager_tools(mcp).get(name)
@@ -597,6 +625,7 @@ def _register(
         input_schema=input_json,
         output_schema=output_json,
         meta=dict(tool.meta),
+        annotations=_annotations_payload(tool),
     )
 
 
@@ -732,6 +761,7 @@ def snapshot_runtime_tools(mcp: Any) -> Mapping[str, FastMcpToolSnapshot]:
             input_schema=input_schema,
             output_schema=normalize_schema(raw_output, input_schema=False),
             meta=dict(meta),
+            annotations=_annotations_payload(tool),
         )
     return MappingProxyType(snapshots)
 
@@ -746,6 +776,7 @@ __all__ = [
     "normalize_schema",
     "original_callable",
     "register_canonical_tool",
+    "tool_annotations",
     "runtime_server_version",
     "snapshot_runtime_tools",
 ]
