@@ -9,7 +9,7 @@
   },
   "target": {
     "release": "8.1.0",
-    "contractHash": "ef2f5a9eab7871ca",
+    "contractHash": "0b00885ed2e90541",
     "defaultToolCount": 128,
     "advancedToolCount": 136,
     "skillRequiredToolCount": 29
@@ -51,9 +51,17 @@
       "verify_form_fill"
     ],
     "changedDescriptions": [
+      "add_chart",
+      "add_equation",
+      "add_form_field",
       "apply_document_commands",
+      "apply_evalplan_fill",
       "batch_replace",
       "check_seal_compliance",
+      "compute_report_value",
+      "create_custom_style",
+      "create_document_from_plan",
+      "delete_paragraph",
       "doc_diff",
       "find_cell_by_label",
       "find_text",
@@ -74,6 +82,8 @@
       "package_get_text",
       "package_get_xml",
       "query_document_nodes",
+      "render_preview",
+      "run_edit_plan",
       "scan_form_guidance",
       "scan_personal_info",
       "search_and_replace",
@@ -83,6 +93,9 @@
     ]
   },
   "changedTools": [
+    "add_chart",
+    "add_equation",
+    "add_form_field",
     "analyze_form_fill",
     "apply_body_ops",
     "apply_document_commands",
@@ -91,6 +104,10 @@
     "apply_table_ops",
     "batch_replace",
     "check_seal_compliance",
+    "compute_report_value",
+    "create_custom_style",
+    "create_document_from_plan",
+    "delete_paragraph",
     "doc_diff",
     "find_cell_by_label",
     "find_text",
@@ -112,6 +129,8 @@
     "package_get_text",
     "package_get_xml",
     "query_document_nodes",
+    "render_preview",
+    "run_edit_plan",
     "scan_form_guidance",
     "scan_personal_info",
     "search_and_replace",
@@ -744,6 +763,90 @@
       "kind": "output",
       "change": "옛 경로 분석이 apply_form_fill과 같이 이미 있는 .hwp 대상(HWP_OVERWRITE_EXISTING)과 원본 제자리 대상을 거부.",
       "issue": "python-hwpx-automation#246"
+    },
+    {
+      "tool": "get_document_text",
+      "kind": "description",
+      "change": "더 넓게 읽는 길(document_to_markdown)도 모든 자리를 싣지 않는다는 것과, 싣지 않은 자리를 그 결과의 meta.left_out에 센다는 것으로 고쳤다.",
+      "issue": "python-hwpx#833"
+    },
+    {
+      "tool": "hwpx_to_html",
+      "kind": "description",
+      "change": "hwpx_to_markdown과 같은 자리를 싣는다는 문장을 고쳤다: 각주·미주 글은 싣지 않는다.",
+      "issue": "python-hwpx#833"
+    },
+    {
+      "tool": "run_edit_plan",
+      "kind": "description",
+      "change": "중간 step 실패가 MCP에서는 도구 오류로 오고 details에 failedStepId·stepError가 실린다는 조건을 더했다.",
+      "issue": "python-hwpx#833"
+    },
+    {
+      "tool": "verify_form_fill",
+      "kind": "description",
+      "change": "plan 경로의 판정 값(verified|structurally-verified|failed|replayed)을 따로 적었다.",
+      "issue": "python-hwpx#833"
+    },
+    {
+      "tool": "add_form_field",
+      "kind": "description",
+      "change": "표 칸 배치 인자 이름을 실제 이름 table_index로 고쳤다.",
+      "issue": "python-hwpx#833"
+    },
+    {
+      "tool": "add_chart",
+      "kind": "description",
+      "change": "표 칸 배치 인자 이름을 실제 이름 table_index로 고쳤다.",
+      "issue": "python-hwpx#833"
+    },
+    {
+      "tool": "add_equation",
+      "kind": "description",
+      "change": "표 칸 배치 인자 이름을 실제 이름 table_index로 고쳤다.",
+      "issue": "python-hwpx#833"
+    },
+    {
+      "tool": "apply_evalplan_fill",
+      "kind": "description",
+      "change": "clean 정리가 core가 아니라 이 패키지의 정리라는 것에 맞춰 'core의'를 뺐다.",
+      "issue": "python-hwpx#833"
+    },
+    {
+      "tool": "create_document_from_plan",
+      "kind": "description",
+      "change": "실제 프로파일은 공문·가정통신문만이고 보고서는 보고서 모양이라는 것, 렌더 뒤에도 visual_complete는 unverified라는 것으로 고쳤다.",
+      "issue": "python-hwpx#833"
+    },
+    {
+      "tool": "compute_report_value",
+      "kind": "description",
+      "change": "계산 모듈이 python-hwpx가 아니라 python-hwpx-automation의 report_utils라는 것으로 고쳤다.",
+      "issue": "python-hwpx#833"
+    },
+    {
+      "tool": "delete_paragraph",
+      "kind": "description",
+      "change": "문서의 유일한 문단이면 남기고 글만 비운다는 조건을 더했다.",
+      "issue": "python-hwpx#833"
+    },
+    {
+      "tool": "create_custom_style",
+      "kind": "description",
+      "change": "같은 이름의 스타일이 있으면 새로 만들지 않고 created=false로 알린다는 조건을 더했다.",
+      "issue": "python-hwpx#833"
+    },
+    {
+      "tool": "verify_toc",
+      "kind": "description",
+      "change": "refresh가 macOS 전용이라는 문장을 고쳤다: Windows COM 오라클도 쓴다.",
+      "issue": "python-hwpx#833"
+    },
+    {
+      "tool": "render_preview",
+      "kind": "description",
+      "change": "PNG를 만드는 조건과 embed_images가 싣는 페이지의 조건을 더했다.",
+      "issue": "python-hwpx#833"
     }
   ],
   "previous": {
@@ -2321,6 +2424,9 @@
           "type": "object"
         }
       },
+      "run_edit_plan": {
+        "description": "선언적 편집 계획(hwpx.edit-plan/v1)을 all-or-nothing으로 실행합니다.\n\nplan.steps는 기존 바이트-스플라이스 op 이름 그대로(fill_cells·\napply_table_ops·apply_body_ops·paragraph_patch·recolor_runs_by_color·\nstrip_runs_by_color·strip_trailing_table_captions)를 지시합니다. 실행은\n정적 선검증→전 체인 인메모리→최종 open-safety 검증→단 1회 원자 쓰기 —\n중간 step 실패 시 output·source는 바이트 불변이고 ok=false 리포트\n(failedStepId·step error)가 돌아옵니다. dry_run=true는 동일 체인을 전부\n실행하되 쓰기만 생략합니다(미리보기=실행 정의상 동일). 반환은\nhwpx.plan-report/v1(step별+원본→최종 mutation-report/v1 실측 사영 포함).\n스키마는 hwpx://schemas/edit-plan-v1 리소스로 구독 가능합니다."
+      },
       "inspect_fill_residue": {
         "description": "채움본의 삭제색 안내문·미수정 샘플·placeholder 잔존을 검사합니다.",
         "signature": "(filename: 'str', blank_path: 'str | None' = None) -> 'dict'",
@@ -2815,6 +2921,9 @@
           "title": "list_form_fieldsArguments",
           "type": "object"
         }
+      },
+      "add_form_field": {
+        "description": "누름틀(click-here) 필드를 생성합니다. 실한컴 CLICKHERE 형상 그대로 방출되어\n기존 list/fill/한컴이 특수분기 없이 소비합니다. prompt(안내문)는 화면 전용(미인쇄).\n배치: 기본=문서 끝 새 문단, paragraph_index=기존 문단, tableIndex+row+col=표 셀."
       },
       "find_cell_by_label": {
         "description": "양식 문서에서 라벨 기준 인접 셀 후보를 조회합니다. direction: right 또는 down.",
@@ -4258,6 +4367,7 @@
         }
       },
       "apply_evalplan_fill": {
+        "description": "빈 평가계획 양식과 검토용 Markdown을 바이트 보존 채움본으로 만듭니다.\n\nphase: \"structural\"|\"all\"(기본)|\"clean\". \"clean\"은 채움 뒤 core의 결정론적\n정리(제목/교사/정의적 채움·지시문 스캐폴딩 prune·빨강 제거·파랑→검정·캡션 strip)까지\n한 번에 실행해 제출 가능한 채움본을 돌려줍니다(정리 리포트=contentReport.finalize).",
         "outputSchema": {
           "$defs": {
             "FormVerificationReceipt": {
@@ -4849,11 +4959,29 @@
           "type": "object"
         }
       },
+      "create_document_from_plan": {
+        "description": "선언형 document_plan으로 HWPX를 생성하고 즉시 저장/검증합니다.\n\ndocument_plan.metadata.document_type 이 '공문'/'보고서'/'가정통신문'이면 실제\n한컴-harvest 프로파일로 생성됩니다. 공문은 결문 메타\ndocument_plan.gyeolmun = {issuer, productionNumber, enforcementDate,\ndisclosure} 를 지원하고, 공문서 작성규정 구조 hard-gate 결과가\nquality.gongmun_structure(structure_pass)로 반환됩니다. 맞춤법은\nquality.korean_proofing_status(정직 'unverified', 거짓 통과 없음)로 보고합니다.\n출력은 **HWPX 전용**입니다(.odt/.docx/.pdf 등 비-HWPX 미지원; 기안문 ODT는\n별도 트랙). verify_render=True 이고 Mac 한컴 오라클이 가용하면\nquality.render_checked/visual_complete 가 실제 렌더 영수증이 됩니다."
+      },
+      "compute_report_value": {
+        "description": "정부보고서 표/문장에 넣을 계산값을 python-hwpx report_utils로 계산합니다."
+      },
+      "delete_paragraph": {
+        "description": "지정 문단을 삭제합니다. dry_run=True이면 원본을 저장하지 않습니다."
+      },
       "search_and_replace": {
         "description": "문서에서 텍스트를 치환합니다. dry_run=True이면 원본을 저장하지 않습니다."
       },
       "batch_replace": {
         "description": "여러 치환 규칙을 순서대로 적용합니다. dry_run=True이면 원본을 저장하지 않습니다."
+      },
+      "add_equation": {
+        "description": "네이티브 수식(<hp:equation>)을 삽입합니다. latex(권장) 또는 EqEdit script 중\n하나만 지정 — LaTeX는 렌더 검증된 토큰셋만 EqEdit로 변환하고, 밖이면\nEQUATION_LATEX_UNSUPPORTED로 거부합니다(무음 근사 없음). 산출 수식은 실한컴이\n조판하고 기존 리더(eqedit_to_latex)가 되읽습니다(응답 readerLatex).\n배치: 기본=문서 끝 새 문단, paragraph_index=기존 문단, tableIndex+row+col=표 셀."
+      },
+      "add_chart": {
+        "description": "네이티브 차트(<hp:chart>+ECMA-376 chartML part)를 삽입합니다. 렌더 검증된\nMVP 3종(bar·line·pie)만 지원 — 밖이면 CHART_UNSUPPORTED로 typed 거부(무음\n근사 없음). series=[{\"name\": str, \"values\": [number,...]}], values 길이는\ncategories와 일치해야 합니다. 실한컴은 chartML만으로 차트를 그립니다(OLE\n폴백·사전렌더 이미지 불요). 배치: 기본=문서 끝 새 문단(float),\nparagraph_index=기존 문단, tableIndex+row+col=표 셀, treat_as_char=인라인."
+      },
+      "create_custom_style": {
+        "description": "문서에 커스텀 스타일을 생성합니다. dry_run=True이면 원본을 저장하지 않습니다."
       },
       "verify_toc": {
         "description": "네이티브 차례/상호참조의 캐시 쪽번호를 검증합니다.\n\nverify_render=True면 실제 한컴 렌더로 캐시 vs 실제 페이지를 대조해\ntoc_correctness_ratio를 산출합니다(오라클 없으면 정직하게 unverified).\nrefresh=True면 검증 전에 한컴을 열어 dirty 필드를 재계산·저장합니다\n(macOS GUI 오라클 필요; dirty 재생성 직후 같은 세션 렌더는 이 한컴\n빌드가 크래시하므로 refresh와 render는 별도 세션으로 수행됩니다)."
@@ -4866,6 +4994,9 @@
       },
       "check_seal_compliance": {
         "description": "직인이 발신명의 끝글자에 규칙대로 찍혔는지 pass/fail 검사 (FR-003).\n\n한컴으로 렌더해 직인 이미지의 실제 위치를 발신명의 앵커와 비교합니다(중심 tol 이내 +\n의도치 않은 글자 가림 없음). 평가자가 그대로 돌릴 수 있는 차별적 검사 — 잘 찍힌 직인은\npass, 어긋난 직인은 fail. 오라클이 없으면 ``renderChecked=false`` 로 degrade 합니다."
+      },
+      "render_preview": {
+        "description": "레이아웃 충실 HTML과 headless browser PNG 프리뷰 산출물을 생성합니다.\n\nembed_images 가 참이면 각 페이지 PNG 를 인라인 이미지 콘텐츠 블록으로 함께\n반환해 (한컴/ComputerUse 없이) 모델이 레이아웃을 직접 볼 수 있습니다. 구조화\n매니페스트(JSON)는 structuredContent 로 그대로 유지됩니다.\n\nviewer 가 참이면 매니페스트에 자체완결 스크롤 문서 뷰어(수식은\npython-hwpx[preview] 설치 시 네이티브 MathML)를 workspace 안의\nviewer.html 로 쓰고 structuredContent.viewer 로 함께 반환합니다. 뷰어는\n래스터화와 독립이므로 가벼운 텍스트 경로에는 screenshot=\"off\" 와 함께\n쓰세요. viewer.equationRendering 은 MathML/latex/script 폴백 개수로 충실도\n티어를 정직하게 표면화합니다."
       },
       "doc_diff": {
         "description": "두 문서 또는 문단 목록의 LCS 기반 신구 paragraph diff를 반환합니다.",

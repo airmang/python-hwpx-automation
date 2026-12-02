@@ -71,7 +71,7 @@ def test_generated_contract_covers_recovered_skill_tools() -> None:
     assert BLUEPRINT_TOOLS <= names
     assert BLUEPRINT_TOOLS <= required
     assert REMOVED_PRIVATE_PRACTICE_TOOLS.isdisjoint(required)
-    assert contract["contractHash"] == "ef2f5a9eab7871ca"  # 8.1: ok/status split, default masking
+    assert contract["contractHash"] == "0b00885ed2e90541"  # 8.1: ok/status split, default masking
     assert contract["defaultToolCount"] == 128
     assert contract["advancedToolCount"] == 136
     assert len(contract["skillRequiredTools"]) == 29

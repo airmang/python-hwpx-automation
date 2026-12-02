@@ -16,7 +16,7 @@
 - 도구 등록, 입력·출력 스키마, health/capability 표면과 생성 문서는 하나의
   `ToolSpec` 레지스트리에서 만들어집니다. 현재 소스(`python-hwpx-automation`
   8.1.0 후보, 아직 공개되지 않음)는 기본 128개, 고급 모드 포함 136개 도구와 29개 skill-required
-  도구를 유지하며 계약 해시는 `ef2f5a9eab7871ca`입니다. 최소 좌표는 core `7.0.0`,
+  도구를 유지하며 계약 해시는 `0b00885ed2e90541`입니다. 최소 좌표는 core `7.0.0`,
   automation `7.2.0`, skill `2.0.0`입니다. 이 줄의 숫자는
   `hwpx_automation.tool_contract`의 값과 같아야 하며
   `tests/test_audit_identity_docs.py`가 대조합니다.

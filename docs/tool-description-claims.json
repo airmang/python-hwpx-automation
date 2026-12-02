@@ -1,6 +1,6 @@
 {
   "schemaVersion": "hwpx.tool-description-claims.v1",
-  "untestedCeiling": 55,
+  "untestedCeiling": 47,
   "claims": [
     {
       "tool": "get_document_node",
@@ -172,8 +172,10 @@
     },
     {
       "tool": "get_document_text",
-      "claim": "모든 자리의 글은 document_to_markdown으로 읽습니다.",
-      "tests": []
+      "claim": "더 많은 자리는 document_to_markdown으로 읽고, 거기서도 싣지 않은 자리는 그 결과의 meta.left_out에 셉니다.",
+      "tests": [
+        "tests/test_read_scope.py::test_ingest_counts_a_hidden_comment_left_out"
+      ]
     },
     {
       "tool": "get_document_info",
@@ -463,7 +465,12 @@
     },
     {
       "tool": "hwpx_to_html",
-      "claim": "hwpx_to_markdown과 같은 자리를 싣고, 싣지 않은 자리는 meta.left_out에 셉니다.",
+      "claim": "hwpx_to_markdown과 달리 각주·미주 글은 싣지 않습니다.",
+      "tests": []
+    },
+    {
+      "tool": "hwpx_to_html",
+      "claim": "싣지 않은 자리는 meta.left_out에 셉니다.",
       "tests": []
     },
     {
@@ -541,8 +548,10 @@
     },
     {
       "tool": "run_edit_plan",
-      "claim": "실행은 정적 선검증→전 체인 인메모리→최종 open-safety 검증→단 1회 원자 쓰기 — 중간 step 실패 시 output·source는 바이트 불변이고 ok=false 리포트 (failedStepId·step error)가 돌아옵니다.",
-      "tests": []
+      "claim": "실행은 정적 선검증→전 체인 인메모리→최종 open-safety 검증→단 1회 원자 쓰기 — 중간 step 실패 시 output·source는 바이트 불변이고 ok=false 리포트 (failedStepId·step error)가 돌아옵니다(MCP로 부르면 도구 오류로 오고, 오류 details에 failedStepId·stepError가 실립니다).",
+      "tests": [
+        "tests/test_core_save_refusal.py::test_an_edit_plan_step_refused_as_a_save_keeps_its_code_and_step"
+      ]
     },
     {
       "tool": "run_edit_plan",
@@ -608,8 +617,17 @@
     },
     {
       "tool": "verify_form_fill",
-      "claim": "판정은 status(verified|failed|unverified)로 답하고, 렌더하지 못해 잴 수 없던 값은 null입니다.",
-      "tests": []
+      "claim": "plan 경로의 판정은 status(verified|structurally-verified|failed|replayed)입니다.",
+      "tests": [
+        "tests/test_mixed_form_mcp.py::test_analyze_and_apply_four_targets_with_receipt_and_member_preservation"
+      ]
+    },
+    {
+      "tool": "verify_form_fill",
+      "claim": "filename/before_path 경로의 판정은 status(verified|failed|unverified)로 답하고, 렌더하지 못해 잴 수 없던 값은 null입니다.",
+      "tests": [
+        "tests/test_verdict_tools_without_oracle.py::test_a_check_tool_without_a_render_never_reads_as_a_pass"
+      ]
     },
     {
       "tool": "list_form_fields",
@@ -640,8 +658,11 @@
     },
     {
       "tool": "add_form_field",
-      "claim": "배치: 기본=문서 끝 새 문단, paragraph_index=기존 문단, tableIndex+row+col=표 셀.",
-      "tests": []
+      "claim": "배치: 기본=문서 끝 새 문단, paragraph_index=기존 문단, table_index+row+col=표 셀.",
+      "tests": [
+        "tests/test_add_form_field_tool.py::test_add_form_field_in_table_cell",
+        "tests/test_add_form_field_tool.py::test_add_form_field_target_validation"
+      ]
     },
     {
       "tool": "fill_form_field",
@@ -756,8 +777,10 @@
     },
     {
       "tool": "apply_evalplan_fill",
-      "claim": "\"clean\"은 채움 뒤 core의 결정론적 정리(제목/교사/정의적 채움·지시문 스캐폴딩 prune·빨강 제거·파랑→검정·캡션 strip)까지 한 번에 실행해 제출 가능한 채움본을 돌려줍니다(정리 리포트=contentReport.finalize).",
-      "tests": []
+      "claim": "\"clean\"은 채움 뒤 결정론적 정리(제목/교사/정의적 채움·지시문 스캐폴딩 prune·빨강 제거·파랑→검정·캡션 strip)까지 한 번에 실행해 제출 가능한 채움본을 돌려줍니다(정리 리포트=contentReport.finalize).",
+      "tests": [
+        "tests/test_evalplan_fill_mcp.py::test_apply_evalplan_fill_clean_phase_runs_finalize"
+      ]
     },
     {
       "tool": "score_form_fill",
@@ -782,8 +805,17 @@
     },
     {
       "tool": "create_document_from_plan",
-      "claim": "document_plan.metadata.document_type 이 '공문'/'보고서'/'가정통신문'이면 실제 한컴-harvest 프로파일로 생성됩니다.",
-      "tests": []
+      "claim": "document_plan.metadata.document_type 이 '공문'/'가정통신문'이면 실제 한컴-harvest 프로파일로 생성됩니다.",
+      "tests": [
+        "tests/test_audit_plan_profile_blocks.py::test_report_document_type_takes_the_report_look_unless_a_profile_is_named"
+      ]
+    },
+    {
+      "tool": "create_document_from_plan",
+      "claim": "'보고서'는 정해 둔 보고서 모양으로 씁니다.",
+      "tests": [
+        "tests/test_audit_plan_profile_blocks.py::test_report_document_type_takes_the_report_look_unless_a_profile_is_named"
+      ]
     },
     {
       "tool": "create_document_from_plan",
@@ -810,8 +842,10 @@
     },
     {
       "tool": "create_document_from_plan",
-      "claim": "verify_render=True 이고 Mac 한컴 오라클이 가용하면 quality.render_checked/visual_complete 가 실제 렌더 영수증이 됩니다.",
-      "tests": []
+      "claim": "verify_render=True 이고 Mac 한컴 오라클이 가용하면 quality.render_checked 가 실제 렌더 영수증이 됩니다(visual_complete 는 렌더 뒤에도 'unverified' 로 남습니다).",
+      "tests": [
+        "tests/test_feature072_result_truth.py::test_render_does_not_claim_visual_completion"
+      ]
     },
     {
       "tool": "copy_document",
@@ -906,8 +940,10 @@
     },
     {
       "tool": "compute_report_value",
-      "claim": "정부보고서 표/문장에 넣을 계산값을 python-hwpx report_utils로 계산합니다.",
-      "tests": []
+      "claim": "정부보고서 표/문장에 넣을 계산값을 python-hwpx-automation의 report_utils로 계산합니다.",
+      "tests": [
+        "tests/test_government_report_tools.py::test_compute_report_value_delegates_to_report_utils"
+      ]
     },
     {
       "tool": "register_template",
@@ -976,6 +1012,13 @@
       "tool": "delete_paragraph",
       "claim": "지정 문단을 삭제합니다.",
       "tests": []
+    },
+    {
+      "tool": "delete_paragraph",
+      "claim": "문서의 유일한 문단이면 남기고 글만 비웁니다.",
+      "tests": [
+        "tests/test_content.py::test_delete_only_paragraph_clears_layout_cache"
+      ]
     },
     {
       "tool": "delete_paragraph",
@@ -1157,10 +1200,9 @@
     },
     {
       "tool": "add_equation",
-      "claim": "배치: 기본=문서 끝 새 문단, paragraph_index=기존 문단, tableIndex+row+col=표 셀.",
+      "claim": "배치: 기본=문서 끝 새 문단, paragraph_index=기존 문단, table_index+row+col=표 셀.",
       "tests": [
         "tests/test_add_equation_tool.py::test_add_equation_in_table_cell",
-        "tests/test_add_equation_tool.py::test_add_equation_from_latex_end_to_end",
         "tests/test_add_equation_tool.py::test_add_equation_input_and_target_validation"
       ]
     },
@@ -1193,7 +1235,7 @@
     },
     {
       "tool": "add_chart",
-      "claim": "배치: 기본=문서 끝 새 문단(float), paragraph_index=기존 문단, tableIndex+row+col=표 셀, treat_as_char=인라인.",
+      "claim": "배치: 기본=문서 끝 새 문단(float), paragraph_index=기존 문단, table_index+row+col=표 셀, treat_as_char=인라인.",
       "tests": [
         "tests/test_add_chart_tool.py::test_add_chart_in_table_cell_and_sequential_parts",
         "tests/test_add_chart_tool.py::test_add_chart_end_to_end"
@@ -1293,6 +1335,13 @@
       "tool": "create_custom_style",
       "claim": "문서에 커스텀 스타일을 생성합니다.",
       "tests": []
+    },
+    {
+      "tool": "create_custom_style",
+      "claim": "같은 이름의 스타일이 이미 있으면 새로 만들지 않고 그것을 쓰며 created=false로 알립니다.",
+      "tests": [
+        "tests/test_formatting.py::test_create_custom_style_reuses_existing_name"
+      ]
     },
     {
       "tool": "create_custom_style",
@@ -1454,7 +1503,7 @@
     },
     {
       "tool": "verify_toc",
-      "claim": "refresh=True면 검증 전에 한컴을 열어 dirty 필드를 재계산·저장합니다 (macOS GUI 오라클 필요; dirty 재생성 직후 같은 세션 렌더는 이 한컴 빌드가 크래시하므로 refresh와 render는 별도 세션으로 수행됩니다).",
+      "claim": "refresh=True면 검증 전에 한컴을 열어 dirty 필드를 재계산·저장합니다 (한컴 오라클 필요: macOS GUI 또는 Windows COM; macOS 한컴 빌드는 dirty 재생성 직후 같은 세션 렌더에서 크래시하므로 refresh와 render는 별도 세션으로 수행됩니다).",
       "tests": []
     },
     {
@@ -1857,8 +1906,18 @@
     },
     {
       "tool": "render_preview",
-      "claim": "embed_images 가 참이면 각 페이지 PNG 를 인라인 이미지 콘텐츠 블록으로 함께 반환해 (한컴/ComputerUse 없이) 모델이 레이아웃을 직접 볼 수 있습니다.",
-      "tests": []
+      "claim": "PNG는 screenshot 이 \"off\"가 아니고 headless browser 를 찾았을 때만 만들고, 아니면 status 가 html_only 또는 blocked 입니다.",
+      "tests": [
+        "tests/test_render_preview.py::test_render_preview_html_only_creates_manifest_and_visual_evidence"
+      ]
+    },
+    {
+      "tool": "render_preview",
+      "claim": "embed_images 가 참이면 브라우저가 찍은 페이지 PNG 중 max_image_bytes 안에 드는 것을 인라인 이미지 콘텐츠 블록으로 함께 반환해(나머지는 imageEmbedded=false) (한컴/ComputerUse 없이) 모델이 레이아웃을 직접 볼 수 있습니다.",
+      "tests": [
+        "tests/test_render_preview_inline_images.py::test_render_preview_lifts_base64_into_image_content",
+        "tests/test_render_preview_inline_images.py::test_embed_screenshot_image_respects_byte_cap"
+      ]
     },
     {
       "tool": "render_preview",

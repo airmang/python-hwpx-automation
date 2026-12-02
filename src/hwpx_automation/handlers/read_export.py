@@ -936,7 +936,7 @@ def get_document_text(
 
     싣는 자리는 `scanned`, 글이 있는데 싣지 않은 자리(머리말·꼬리말·각주·미주·메모·글상자·캡션·
     숨은 설명·본문 밖 표, 문서 정보·미리 보기 글)는 `notScanned`에 글자 수와 함께 적습니다.
-    모든 자리의 글은 document_to_markdown으로 읽습니다."""
+    더 많은 자리는 document_to_markdown으로 읽고, 거기서도 싣지 않은 자리는 그 결과의 meta.left_out에 셉니다."""
     path = resolve_path(filename)
     doc = open_doc(path)
     text = _mask_pii_text(collect_full_text(doc), mask)
@@ -1178,7 +1178,7 @@ def hwpx_to_html(
 ) -> dict:
     """HWPX payload 또는 URL을 HTML로 변환합니다. (기본: 기계검증 PII 마스킹 ON — `mask=False`로 원본)
 
-    hwpx_to_markdown과 같은 자리를 싣고, 싣지 않은 자리는 meta.left_out에 셉니다."""
+    hwpx_to_markdown과 달리 각주·미주 글은 싣지 않습니다. 싣지 않은 자리는 meta.left_out에 셉니다."""
     mode = _normalize_output_mode(output)
     strategy = _normalize_chunk_strategy(chunk_strategy)
     chunk_size = _resolve_chunk_size(max_chars_per_chunk)

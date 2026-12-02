@@ -281,9 +281,11 @@ def render_preview(
     viewer: bool = False,
 ) -> Annotated[mcp_types.CallToolResult, RenderPreviewOutput]:
     """레이아웃 충실 HTML과 headless browser PNG 프리뷰 산출물을 생성합니다.
+    PNG는 screenshot 이 "off"가 아니고 headless browser 를 찾았을 때만 만들고, 아니면
+    status 가 html_only 또는 blocked 입니다.
 
-    embed_images 가 참이면 각 페이지 PNG 를 인라인 이미지 콘텐츠 블록으로 함께
-    반환해 (한컴/ComputerUse 없이) 모델이 레이아웃을 직접 볼 수 있습니다. 구조화
+    embed_images 가 참이면 브라우저가 찍은 페이지 PNG 중 max_image_bytes 안에 드는 것을
+    인라인 이미지 콘텐츠 블록으로 함께 반환해(나머지는 imageEmbedded=false) (한컴/ComputerUse 없이) 모델이 레이아웃을 직접 볼 수 있습니다. 구조화
     매니페스트(JSON)는 structuredContent 로 그대로 유지됩니다.
 
     viewer 가 참이면 매니페스트에 자체완결 스크롤 문서 뷰어(수식은

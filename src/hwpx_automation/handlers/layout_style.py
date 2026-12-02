@@ -218,8 +218,8 @@ def verify_toc(
     verify_render=True면 실제 한컴 렌더로 캐시 vs 실제 페이지를 대조해
     toc_correctness_ratio를 산출합니다(오라클 없으면 정직하게 unverified).
     refresh=True면 검증 전에 한컴을 열어 dirty 필드를 재계산·저장합니다
-    (macOS GUI 오라클 필요; dirty 재생성 직후 같은 세션 렌더는 이 한컴
-    빌드가 크래시하므로 refresh와 render는 별도 세션으로 수행됩니다). 판정은 status(verified|failed|unverified)로 답하고, 렌더하지 못해 잴 수 없던 값은 null입니다."""
+    (한컴 오라클 필요: macOS GUI 또는 Windows COM; macOS 한컴 빌드는 dirty 재생성
+    직후 같은 세션 렌더에서 크래시하므로 refresh와 render는 별도 세션으로 수행됩니다). 판정은 status(verified|failed|unverified)로 답하고, 렌더하지 못해 잴 수 없던 값은 null입니다."""
     from hwpx.tools.toc_fidelity import structural_report, toc_verify
 
     path = resolve_path(filename)
@@ -641,7 +641,7 @@ def create_custom_style(
     dry_run: bool = False,
     expected_revision: str = None,
 ) -> dict:
-    """문서에 커스텀 스타일을 생성합니다. dry_run=True이면 원본을 저장하지 않습니다."""
+    """문서에 커스텀 스타일을 생성합니다. 같은 이름의 스타일이 이미 있으면 새로 만들지 않고 그것을 쓰며 created=false로 알립니다. dry_run=True이면 원본을 저장하지 않습니다."""
     path = resolve_path(filename)
     guard = _revision_guard(path, expected_revision)
     if guard is not None:

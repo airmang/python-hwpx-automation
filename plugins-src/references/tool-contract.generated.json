@@ -1318,7 +1318,7 @@
         "read",
         "public"
       ],
-      "description": "본문 문단과 본문 표의 칸 글을 조회합니다. (기본: 기계검증 PII 마스킹 ON — `mask=False`로 원본)\n\n싣는 자리는 `scanned`, 글이 있는데 싣지 않은 자리(머리말·꼬리말·각주·미주·메모·글상자·캡션·\n숨은 설명·본문 밖 표, 문서 정보·미리 보기 글)는 `notScanned`에 글자 수와 함께 적습니다.\n모든 자리의 글은 document_to_markdown으로 읽습니다.",
+      "description": "본문 문단과 본문 표의 칸 글을 조회합니다. (기본: 기계검증 PII 마스킹 ON — `mask=False`로 원본)\n\n싣는 자리는 `scanned`, 글이 있는데 싣지 않은 자리(머리말·꼬리말·각주·미주·메모·글상자·캡션·\n숨은 설명·본문 밖 표, 문서 정보·미리 보기 글)는 `notScanned`에 글자 수와 함께 적습니다.\n더 많은 자리는 document_to_markdown으로 읽고, 거기서도 싣지 않은 자리는 그 결과의 meta.left_out에 셉니다.",
       "signature": "(filename: 'str', max_chars: 'int | None' = None, mask: 'bool' = True) -> 'dict'",
       "inputSchema": {
         "additionalProperties": false,
@@ -2176,7 +2176,7 @@
         "read",
         "public"
       ],
-      "description": "HWPX payload 또는 URL을 HTML로 변환합니다. (기본: 기계검증 PII 마스킹 ON — `mask=False`로 원본)\n\nhwpx_to_markdown과 같은 자리를 싣고, 싣지 않은 자리는 meta.left_out에 셉니다.",
+      "description": "HWPX payload 또는 URL을 HTML로 변환합니다. (기본: 기계검증 PII 마스킹 ON — `mask=False`로 원본)\n\nhwpx_to_markdown과 달리 각주·미주 글은 싣지 않습니다. 싣지 않은 자리는 meta.left_out에 셉니다.",
       "signature": "(hwpx_base64: 'str | None' = None, url: 'str | None' = None, output: 'str' = 'full', chunk_strategy: 'str' = 'section', max_chars_per_chunk: 'int | None' = None, mask: 'bool' = True) -> 'dict'",
       "inputSchema": {
         "additionalProperties": false,
@@ -4942,7 +4942,7 @@
         "mutation",
         "skill-required"
       ],
-      "description": "선언적 편집 계획(hwpx.edit-plan/v1)을 all-or-nothing으로 실행합니다.\n\nplan.steps는 기존 바이트-스플라이스 op 이름 그대로(fill_cells·\napply_table_ops·apply_body_ops·paragraph_patch·recolor_runs_by_color·\nstrip_runs_by_color·strip_trailing_table_captions)를 지시합니다. 실행은\n정적 선검증→전 체인 인메모리→최종 open-safety 검증→단 1회 원자 쓰기 —\n중간 step 실패 시 output·source는 바이트 불변이고 ok=false 리포트\n(failedStepId·step error)가 돌아옵니다. dry_run=true는 동일 체인을 전부\n실행하되 쓰기만 생략합니다(미리보기=실행 정의상 동일). 반환은\nhwpx.plan-report/v1(step별+원본→최종 mutation-report/v1 실측 사영 포함).\n스키마는 hwpx://schemas/edit-plan-v1 리소스로 구독 가능합니다.",
+      "description": "선언적 편집 계획(hwpx.edit-plan/v1)을 all-or-nothing으로 실행합니다.\n\nplan.steps는 기존 바이트-스플라이스 op 이름 그대로(fill_cells·\napply_table_ops·apply_body_ops·paragraph_patch·recolor_runs_by_color·\nstrip_runs_by_color·strip_trailing_table_captions)를 지시합니다. 실행은\n정적 선검증→전 체인 인메모리→최종 open-safety 검증→단 1회 원자 쓰기 —\n중간 step 실패 시 output·source는 바이트 불변이고 ok=false 리포트\n(failedStepId·step error)가 돌아옵니다(MCP로 부르면 도구 오류로 오고,\n오류 details에 failedStepId·stepError가 실립니다). dry_run=true는 동일 체인을 전부\n실행하되 쓰기만 생략합니다(미리보기=실행 정의상 동일). 반환은\nhwpx.plan-report/v1(step별+원본→최종 mutation-report/v1 실측 사영 포함).\n스키마는 hwpx://schemas/edit-plan-v1 리소스로 구독 가능합니다.",
       "signature": "(plan: 'dict', dry_run: 'bool' = False) -> 'dict'",
       "inputSchema": {
         "additionalProperties": false,
@@ -5064,7 +5064,7 @@
         "public",
         "skill-required"
       ],
-      "description": "Compiled mixed-form 결과를 검증합니다. filename/before_path는 렌더 호환 경로입니다. 판정은 status(verified|failed|unverified)로 답하고, 렌더하지 못해 잴 수 없던 값은 null입니다.",
+      "description": "Compiled mixed-form 결과를 검증합니다. filename/before_path는 렌더 호환 경로입니다. plan 경로의 판정은 status(verified|structurally-verified|failed|replayed)입니다. filename/before_path 경로의 판정은 status(verified|failed|unverified)로 답하고, 렌더하지 못해 잴 수 없던 값은 null입니다.",
       "signature": "(filename: 'str' = None, before_path: 'str' = None, require: 'bool' = False, plan: 'MixedFormCompiledPlanInput' = None, expected_output_revision: \"Annotated[str | None, Field(pattern='^sha256:[0-9a-f]{64}$')]\" = None) -> 'VerifyFormFillOutput'",
       "inputSchema": {
         "$defs": {
@@ -6163,7 +6163,7 @@
         "public",
         "mutation"
       ],
-      "description": "누름틀(click-here) 필드를 생성합니다. 실한컴 CLICKHERE 형상 그대로 방출되어\n기존 list/fill/한컴이 특수분기 없이 소비합니다. prompt(안내문)는 화면 전용(미인쇄).\n배치: 기본=문서 끝 새 문단, paragraph_index=기존 문단, tableIndex+row+col=표 셀.",
+      "description": "누름틀(click-here) 필드를 생성합니다. 실한컴 CLICKHERE 형상 그대로 방출되어\n기존 list/fill/한컴이 특수분기 없이 소비합니다. prompt(안내문)는 화면 전용(미인쇄).\n배치: 기본=문서 끝 새 문단, paragraph_index=기존 문단, table_index+row+col=표 셀.",
       "signature": "(filename: 'str', name: 'str', prompt: 'str' = '', memo: 'str' = '', paragraph_index: 'int' = None, table_index: 'int' = None, row: 'int' = None, col: 'int' = None, dry_run: 'bool' = False, expected_revision: 'str' = None) -> 'dict'",
       "inputSchema": {
         "additionalProperties": false,
@@ -10588,7 +10588,7 @@
         "mutation",
         "skill-required"
       ],
-      "description": "빈 평가계획 양식과 검토용 Markdown을 바이트 보존 채움본으로 만듭니다.\n\nphase: \"structural\"|\"all\"(기본)|\"clean\". \"clean\"은 채움 뒤 core의 결정론적\n정리(제목/교사/정의적 채움·지시문 스캐폴딩 prune·빨강 제거·파랑→검정·캡션 strip)까지\n한 번에 실행해 제출 가능한 채움본을 돌려줍니다(정리 리포트=contentReport.finalize).",
+      "description": "빈 평가계획 양식과 검토용 Markdown을 바이트 보존 채움본으로 만듭니다.\n\nphase: \"structural\"|\"all\"(기본)|\"clean\". \"clean\"은 채움 뒤 결정론적\n정리(제목/교사/정의적 채움·지시문 스캐폴딩 prune·빨강 제거·파랑→검정·캡션 strip)까지\n한 번에 실행해 제출 가능한 채움본을 돌려줍니다(정리 리포트=contentReport.finalize).",
       "signature": "(filename: 'str', review_md: 'str', output: 'str | None' = None, render_check: 'str' = 'off', score_gold_path: 'str | None' = None, expected_pages: 'int | None' = None, phase: 'str' = 'all') -> 'ApplyEvalplanFillOutput'",
       "inputSchema": {
         "additionalProperties": false,
@@ -11443,7 +11443,7 @@
         "mutation",
         "skill-required"
       ],
-      "description": "선언형 document_plan으로 HWPX를 생성하고 즉시 저장/검증합니다.\n\ndocument_plan.metadata.document_type 이 '공문'/'보고서'/'가정통신문'이면 실제\n한컴-harvest 프로파일로 생성됩니다. 공문은 결문 메타\ndocument_plan.gyeolmun = {issuer, productionNumber, enforcementDate,\ndisclosure} 를 지원하고, 공문서 작성규정 구조 hard-gate 결과가\nquality.gongmun_structure(structure_pass)로 반환됩니다. 맞춤법은\nquality.korean_proofing_status(정직 'unverified', 거짓 통과 없음)로 보고합니다.\n출력은 **HWPX 전용**입니다(.odt/.docx/.pdf 등 비-HWPX 미지원; 기안문 ODT는\n별도 트랙). verify_render=True 이고 Mac 한컴 오라클이 가용하면\nquality.render_checked/visual_complete 가 실제 렌더 영수증이 됩니다.",
+      "description": "선언형 document_plan으로 HWPX를 생성하고 즉시 저장/검증합니다.\n\ndocument_plan.metadata.document_type 이 '공문'/'가정통신문'이면 실제\n한컴-harvest 프로파일로 생성됩니다. '보고서'는 정해 둔 보고서 모양으로 씁니다. 공문은 결문 메타\ndocument_plan.gyeolmun = {issuer, productionNumber, enforcementDate,\ndisclosure} 를 지원하고, 공문서 작성규정 구조 hard-gate 결과가\nquality.gongmun_structure(structure_pass)로 반환됩니다. 맞춤법은\nquality.korean_proofing_status(정직 'unverified', 거짓 통과 없음)로 보고합니다.\n출력은 **HWPX 전용**입니다(.odt/.docx/.pdf 등 비-HWPX 미지원; 기안문 ODT는\n별도 트랙). verify_render=True 이고 Mac 한컴 오라클이 가용하면\nquality.render_checked 가 실제 렌더 영수증이 됩니다(visual_complete 는 렌더 뒤에도\n'unverified' 로 남습니다).",
       "signature": "(filename: 'str', document_plan: 'dict', style_preset: 'str' = 'standard_korean_business', quality_profile: 'str' = None, profile: 'dict' = None, verify_render: 'bool' = False, verbosity: 'str' = 'compact') -> 'dict'",
       "inputSchema": {
         "additionalProperties": false,
@@ -12091,7 +12091,7 @@
         "author",
         "public"
       ],
-      "description": "정부보고서 표/문장에 넣을 계산값을 python-hwpx report_utils로 계산합니다.",
+      "description": "정부보고서 표/문장에 넣을 계산값을 python-hwpx-automation의 report_utils로 계산합니다.",
       "signature": "(operation: 'str', values: 'list | dict' = None) -> 'dict'",
       "inputSchema": {
         "additionalProperties": false,
@@ -12576,7 +12576,7 @@
         "public",
         "mutation"
       ],
-      "description": "지정 문단을 삭제합니다. dry_run=True이면 원본을 저장하지 않습니다.",
+      "description": "지정 문단을 삭제합니다. 문서의 유일한 문단이면 남기고 글만 비웁니다. dry_run=True이면 원본을 저장하지 않습니다.",
       "signature": "(filename: 'str', paragraph_index: 'int', dry_run: 'bool' = False, expected_revision: 'str' = None, idempotency_key: 'str' = None) -> 'dict'",
       "inputSchema": {
         "additionalProperties": false,
@@ -13908,7 +13908,7 @@
         "public",
         "mutation"
       ],
-      "description": "네이티브 수식(<hp:equation>)을 삽입합니다. latex(권장) 또는 EqEdit script 중\n하나만 지정 — LaTeX는 렌더 검증된 토큰셋만 EqEdit로 변환하고, 밖이면\nEQUATION_LATEX_UNSUPPORTED로 거부합니다(무음 근사 없음). 산출 수식은 실한컴이\n조판하고 기존 리더(eqedit_to_latex)가 되읽습니다(응답 readerLatex).\n배치: 기본=문서 끝 새 문단, paragraph_index=기존 문단, tableIndex+row+col=표 셀.",
+      "description": "네이티브 수식(<hp:equation>)을 삽입합니다. latex(권장) 또는 EqEdit script 중\n하나만 지정 — LaTeX는 렌더 검증된 토큰셋만 EqEdit로 변환하고, 밖이면\nEQUATION_LATEX_UNSUPPORTED로 거부합니다(무음 근사 없음). 산출 수식은 실한컴이\n조판하고 기존 리더(eqedit_to_latex)가 되읽습니다(응답 readerLatex).\n배치: 기본=문서 끝 새 문단, paragraph_index=기존 문단, table_index+row+col=표 셀.",
       "signature": "(filename: 'str', latex: 'str' = None, script: 'str' = None, paragraph_index: 'int' = None, table_index: 'int' = None, row: 'int' = None, col: 'int' = None, base_unit: 'int' = 1100, dry_run: 'bool' = False, expected_revision: 'str' = None) -> 'dict'",
       "inputSchema": {
         "additionalProperties": false,
@@ -14002,7 +14002,7 @@
         "public",
         "mutation"
       ],
-      "description": "네이티브 차트(<hp:chart>+ECMA-376 chartML part)를 삽입합니다. 렌더 검증된\nMVP 3종(bar·line·pie)만 지원 — 밖이면 CHART_UNSUPPORTED로 typed 거부(무음\n근사 없음). series=[{\"name\": str, \"values\": [number,...]}], values 길이는\ncategories와 일치해야 합니다. 실한컴은 chartML만으로 차트를 그립니다(OLE\n폴백·사전렌더 이미지 불요). 배치: 기본=문서 끝 새 문단(float),\nparagraph_index=기존 문단, tableIndex+row+col=표 셀, treat_as_char=인라인.",
+      "description": "네이티브 차트(<hp:chart>+ECMA-376 chartML part)를 삽입합니다. 렌더 검증된\nMVP 3종(bar·line·pie)만 지원 — 밖이면 CHART_UNSUPPORTED로 typed 거부(무음\n근사 없음). series=[{\"name\": str, \"values\": [number,...]}], values 길이는\ncategories와 일치해야 합니다. 실한컴은 chartML만으로 차트를 그립니다(OLE\n폴백·사전렌더 이미지 불요). 배치: 기본=문서 끝 새 문단(float),\nparagraph_index=기존 문단, table_index+row+col=표 셀, treat_as_char=인라인.",
       "signature": "(filename: 'str', chart_type: 'str', categories: 'list', series: 'list', title: 'str' = None, paragraph_index: 'int' = None, table_index: 'int' = None, row: 'int' = None, col: 'int' = None, treat_as_char: 'bool' = False, dry_run: 'bool' = False, expected_revision: 'str' = None) -> 'dict'",
       "inputSchema": {
         "additionalProperties": false,
@@ -14699,7 +14699,7 @@
         "public",
         "mutation"
       ],
-      "description": "문서에 커스텀 스타일을 생성합니다. dry_run=True이면 원본을 저장하지 않습니다.",
+      "description": "문서에 커스텀 스타일을 생성합니다. 같은 이름의 스타일이 이미 있으면 새로 만들지 않고 그것을 쓰며 created=false로 알립니다. dry_run=True이면 원본을 저장하지 않습니다.",
       "signature": "(filename: 'str', style_name: 'str', bold: 'bool' = None, italic: 'bool' = None, font_size: 'float' = None, font_name: 'str' = None, color: 'str' = None, dry_run: 'bool' = False, expected_revision: 'str' = None) -> 'dict'",
       "inputSchema": {
         "additionalProperties": false,
@@ -16096,7 +16096,7 @@
         "public",
         "mutation"
       ],
-      "description": "네이티브 차례/상호참조의 캐시 쪽번호를 검증합니다.\n\nverify_render=True면 실제 한컴 렌더로 캐시 vs 실제 페이지를 대조해\ntoc_correctness_ratio를 산출합니다(오라클 없으면 정직하게 unverified).\nrefresh=True면 검증 전에 한컴을 열어 dirty 필드를 재계산·저장합니다\n(macOS GUI 오라클 필요; dirty 재생성 직후 같은 세션 렌더는 이 한컴\n빌드가 크래시하므로 refresh와 render는 별도 세션으로 수행됩니다). 판정은 status(verified|failed|unverified)로 답하고, 렌더하지 못해 잴 수 없던 값은 null입니다.",
+      "description": "네이티브 차례/상호참조의 캐시 쪽번호를 검증합니다.\n\nverify_render=True면 실제 한컴 렌더로 캐시 vs 실제 페이지를 대조해\ntoc_correctness_ratio를 산출합니다(오라클 없으면 정직하게 unverified).\nrefresh=True면 검증 전에 한컴을 열어 dirty 필드를 재계산·저장합니다\n(한컴 오라클 필요: macOS GUI 또는 Windows COM; macOS 한컴 빌드는 dirty 재생성\n직후 같은 세션 렌더에서 크래시하므로 refresh와 render는 별도 세션으로 수행됩니다). 판정은 status(verified|failed|unverified)로 답하고, 렌더하지 못해 잴 수 없던 값은 null입니다.",
       "signature": "(filename: 'str', refresh: 'bool' = False, verify_render: 'bool' = False) -> 'dict'",
       "inputSchema": {
         "additionalProperties": false,
@@ -17534,7 +17534,7 @@
         "mutation",
         "skill-required"
       ],
-      "description": "레이아웃 충실 HTML과 headless browser PNG 프리뷰 산출물을 생성합니다.\n\nembed_images 가 참이면 각 페이지 PNG 를 인라인 이미지 콘텐츠 블록으로 함께\n반환해 (한컴/ComputerUse 없이) 모델이 레이아웃을 직접 볼 수 있습니다. 구조화\n매니페스트(JSON)는 structuredContent 로 그대로 유지됩니다.\n\nviewer 가 참이면 매니페스트에 자체완결 스크롤 문서 뷰어(수식은\npython-hwpx[preview] 설치 시 네이티브 MathML)를 workspace 안의\nviewer.html 로 쓰고 structuredContent.viewer 로 함께 반환합니다. 뷰어는\n래스터화와 독립이므로 가벼운 텍스트 경로에는 screenshot=\"off\" 와 함께\n쓰세요. viewer.equationRendering 은 MathML/latex/script 폴백 개수로 충실도\n티어를 정직하게 표면화합니다.",
+      "description": "레이아웃 충실 HTML과 headless browser PNG 프리뷰 산출물을 생성합니다.\nPNG는 screenshot 이 \"off\"가 아니고 headless browser 를 찾았을 때만 만들고, 아니면\nstatus 가 html_only 또는 blocked 입니다.\n\nembed_images 가 참이면 브라우저가 찍은 페이지 PNG 중 max_image_bytes 안에 드는 것을\n인라인 이미지 콘텐츠 블록으로 함께 반환해(나머지는 imageEmbedded=false) (한컴/ComputerUse 없이) 모델이 레이아웃을 직접 볼 수 있습니다. 구조화\n매니페스트(JSON)는 structuredContent 로 그대로 유지됩니다.\n\nviewer 가 참이면 매니페스트에 자체완결 스크롤 문서 뷰어(수식은\npython-hwpx[preview] 설치 시 네이티브 MathML)를 workspace 안의\nviewer.html 로 쓰고 structuredContent.viewer 로 함께 반환합니다. 뷰어는\n래스터화와 독립이므로 가벼운 텍스트 경로에는 screenshot=\"off\" 와 함께\n쓰세요. viewer.equationRendering 은 MathML/latex/script 폴백 개수로 충실도\n티어를 정직하게 표면화합니다.",
       "signature": "(filename: 'str', output_dir: 'str | None' = None, mode: 'str' = 'pages', screenshot: 'str' = 'auto', max_pages: 'int | None' = None, embed_images: 'bool' = True, max_image_bytes: 'int | None' = None, viewer: 'bool' = False) -> 'Annotated[mcp_types.CallToolResult, RenderPreviewOutput]'",
       "inputSchema": {
         "additionalProperties": false,
@@ -22689,7 +22689,7 @@
       }
     ]
   },
-  "contractHash": "ef2f5a9eab7871ca",
+  "contractHash": "0b00885ed2e90541",
   "defaultToolCount": 128,
   "advancedToolCount": 136,
   "baselineToolCount": 140,

@@ -559,7 +559,7 @@ def delete_paragraph(
     expected_revision: str = None,
     idempotency_key: str = None,
 ) -> dict:
-    """지정 문단을 삭제합니다. dry_run=True이면 원본을 저장하지 않습니다."""
+    """지정 문단을 삭제합니다. 문서의 유일한 문단이면 남기고 글만 비웁니다. dry_run=True이면 원본을 저장하지 않습니다."""
     path = resolve_path(filename)
     scope = _idempotency_scope("delete_paragraph", path, idempotency_key)
     fingerprint = _idempotency_fingerprint(
@@ -740,7 +740,7 @@ def add_chart(
     근사 없음). series=[{"name": str, "values": [number,...]}], values 길이는
     categories와 일치해야 합니다. 실한컴은 chartML만으로 차트를 그립니다(OLE
     폴백·사전렌더 이미지 불요). 배치: 기본=문서 끝 새 문단(float),
-    paragraph_index=기존 문단, tableIndex+row+col=표 셀, treat_as_char=인라인."""
+    paragraph_index=기존 문단, table_index+row+col=표 셀, treat_as_char=인라인."""
     path = resolve_path(filename)
     guard = _revision_guard(path, expected_revision)
     if guard is not None:
@@ -777,7 +777,7 @@ def add_equation(
     하나만 지정 — LaTeX는 렌더 검증된 토큰셋만 EqEdit로 변환하고, 밖이면
     EQUATION_LATEX_UNSUPPORTED로 거부합니다(무음 근사 없음). 산출 수식은 실한컴이
     조판하고 기존 리더(eqedit_to_latex)가 되읽습니다(응답 readerLatex).
-    배치: 기본=문서 끝 새 문단, paragraph_index=기존 문단, tableIndex+row+col=표 셀."""
+    배치: 기본=문서 끝 새 문단, paragraph_index=기존 문단, table_index+row+col=표 셀."""
     path = resolve_path(filename)
     guard = _revision_guard(path, expected_revision)
     if guard is not None:
