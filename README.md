@@ -41,6 +41,7 @@ MCP 서버와 Claude Code·Codex 플러그인도 여기 있습니다. 한컴오�
 | 쓰는 방식 | 설치 |
 |---|---|
 | Claude Code·Codex 같은 에이전트 | 아래 [플러그인](#에이전트에서-쓰기-claude-codecodex). pip 설치는 필요 없습니다 |
+| claude.ai·ChatGPT 웹 채팅, Antigravity | 아래 [웹 채팅과 Antigravity](#웹-채팅과-antigravity) |
 | 파이썬 코드 | `pip install -U python-hwpx-automation` (python-hwpx 7.0도 함께 설치됩니다) |
 | 그 밖의 MCP 클라이언트 | `pip install -U "python-hwpx-automation[mcp]"` 후 [MCP 서버](#mcp-서버)로 등록 |
 
@@ -63,6 +64,18 @@ codex plugin add hwpx-plugin@hwpx
 에이전트에게 "https://github.com/airmang/python-hwpx-automation 플러그인을 설치해 줘"라고 부탁해도 됩니다.
 플러그인은 새 세션부터 쓰입니다. 예전 주소 `airmang/hwpx-plugins`로 설치한 플러그인도 같은 번들을 받으므로
 그대로 업데이트됩니다.
+
+### 웹 채팅과 Antigravity
+
+- **claude.ai**: 플러그인 → 추가 → 마켓플레이스 추가 → 저장소에서 추가에 `airmang/python-hwpx-automation`을 넣고
+  hwpx-plugin을 추가합니다. 웹 채팅에서는 MCP 서버 대신 플러그인에 함께 든 엔진으로 문서를 다룹니다.
+- **ChatGPT**: [ChatGPT 플러그인 Release](https://github.com/airmang/hwpx-plugins/releases?q=chatgpt-plugin)에서
+  가장 새 ZIP을 받아 Plugins → Upload plugin으로 올립니다. 압축은 풀지 않습니다.
+- **Antigravity**(Gemini CLI의 후속):
+
+  ```bash
+  agy plugin install https://github.com/airmang/python-hwpx-automation/tree/plugins-dist/claude/hwpx-plugin
+  ```
 
 ## 파이썬에서 쓰기
 
