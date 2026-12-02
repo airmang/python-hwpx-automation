@@ -267,7 +267,7 @@ def _without_delta(payload: dict, name: str) -> dict:
 
 
 V81_DELTA = "tool-contract-delta-8.1.0.json"
-V81_HASH = "ef2f5a9eab7871ca"
+V81_HASH = "0b00885ed2e90541"
 
 
 def test_8_1_0_delta_matches_live_contract() -> None:

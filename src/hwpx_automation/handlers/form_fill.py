@@ -174,7 +174,8 @@ def run_edit_plan(
     strip_runs_by_color·strip_trailing_table_captions)를 지시합니다. 실행은
     정적 선검증→전 체인 인메모리→최종 open-safety 검증→단 1회 원자 쓰기 —
     중간 step 실패 시 output·source는 바이트 불변이고 ok=false 리포트
-    (failedStepId·step error)가 돌아옵니다. dry_run=true는 동일 체인을 전부
+    (failedStepId·step error)가 돌아옵니다(MCP로 부르면 도구 오류로 오고,
+    오류 details에 failedStepId·stepError가 실립니다). dry_run=true는 동일 체인을 전부
     실행하되 쓰기만 생략합니다(미리보기=실행 정의상 동일). 반환은
     hwpx.plan-report/v1(step별+원본→최종 mutation-report/v1 실측 사영 포함).
     스키마는 hwpx://schemas/edit-plan-v1 리소스로 구독 가능합니다."""
@@ -231,7 +232,7 @@ def verify_form_fill(
         Field(pattern=r"^sha256:[0-9a-f]{64}$"),
     ] = None,
 ) -> VerifyFormFillOutput:
-    """Compiled mixed-form 결과를 검증합니다. filename/before_path는 렌더 호환 경로입니다. 판정은 status(verified|failed|unverified)로 답하고, 렌더하지 못해 잴 수 없던 값은 null입니다."""
+    """Compiled mixed-form 결과를 검증합니다. filename/before_path는 렌더 호환 경로입니다. plan 경로의 판정은 status(verified|structurally-verified|failed|replayed)입니다. filename/before_path 경로의 판정은 status(verified|failed|unverified)로 답하고, 렌더하지 못해 잴 수 없던 값은 null입니다."""
 
     if plan is not None:
         if filename is not None or before_path is not None:
@@ -360,7 +361,7 @@ def apply_evalplan_fill(
 ) -> ApplyEvalplanFillOutput:
     """빈 평가계획 양식과 검토용 Markdown을 바이트 보존 채움본으로 만듭니다.
 
-    phase: "structural"|"all"(기본)|"clean". "clean"은 채움 뒤 core의 결정론적
+    phase: "structural"|"all"(기본)|"clean". "clean"은 채움 뒤 결정론적
     정리(제목/교사/정의적 채움·지시문 스캐폴딩 prune·빨강 제거·파랑→검정·캡션 strip)까지
     한 번에 실행해 제출 가능한 채움본을 돌려줍니다(정리 리포트=contentReport.finalize)."""
 
@@ -472,7 +473,7 @@ def add_form_field(
 ) -> dict:
     """누름틀(click-here) 필드를 생성합니다. 실한컴 CLICKHERE 형상 그대로 방출되어
     기존 list/fill/한컴이 특수분기 없이 소비합니다. prompt(안내문)는 화면 전용(미인쇄).
-    배치: 기본=문서 끝 새 문단, paragraph_index=기존 문단, tableIndex+row+col=표 셀."""
+    배치: 기본=문서 끝 새 문단, paragraph_index=기존 문단, table_index+row+col=표 셀."""
     path = resolve_path(filename)
     guard = _revision_guard(path, expected_revision)
     if guard is not None:

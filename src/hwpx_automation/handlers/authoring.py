@@ -395,15 +395,16 @@ def create_document_from_plan(
 ) -> dict:
     """선언형 document_plan으로 HWPX를 생성하고 즉시 저장/검증합니다.
 
-    document_plan.metadata.document_type 이 '공문'/'보고서'/'가정통신문'이면 실제
-    한컴-harvest 프로파일로 생성됩니다. 공문은 결문 메타
+    document_plan.metadata.document_type 이 '공문'/'가정통신문'이면 실제
+    한컴-harvest 프로파일로 생성됩니다. '보고서'는 정해 둔 보고서 모양으로 씁니다. 공문은 결문 메타
     document_plan.gyeolmun = {issuer, productionNumber, enforcementDate,
     disclosure} 를 지원하고, 공문서 작성규정 구조 hard-gate 결과가
     quality.gongmun_structure(structure_pass)로 반환됩니다. 맞춤법은
     quality.korean_proofing_status(정직 'unverified', 거짓 통과 없음)로 보고합니다.
     출력은 **HWPX 전용**입니다(.odt/.docx/.pdf 등 비-HWPX 미지원; 기안문 ODT는
     별도 트랙). verify_render=True 이고 Mac 한컴 오라클이 가용하면
-    quality.render_checked/visual_complete 가 실제 렌더 영수증이 됩니다.
+    quality.render_checked 가 실제 렌더 영수증이 됩니다(visual_complete 는 렌더 뒤에도
+    'unverified' 로 남습니다).
     """
     return _create_document_from_plan_impl(
         filename,
@@ -565,7 +566,7 @@ def compute_report_value(
     operation: str,
     values: list | dict = None,  # type: ignore[assignment]  # Frozen ToolSpec default.
 ) -> dict:
-    """정부보고서 표/문장에 넣을 계산값을 python-hwpx report_utils로 계산합니다."""
+    """정부보고서 표/문장에 넣을 계산값을 python-hwpx-automation의 report_utils로 계산합니다."""
     normalized = str(operation or "").strip().lower().replace("-", "_")
     args, kwargs = _report_values(values)
     value: Any

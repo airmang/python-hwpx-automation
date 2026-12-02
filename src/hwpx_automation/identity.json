@@ -11,7 +11,7 @@
       "compatibilityDistribution": "hwpx-mcp-server",
       "compatibility": "8.1.0",
       "plugin": "8.1.0",
-      "contractHash": "ef2f5a9eab7871ca"
+      "contractHash": "0b00885ed2e90541"
     },
     "currentPublic": {
       "pythonHwpx": "7.0.3",

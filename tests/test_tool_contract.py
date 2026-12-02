@@ -171,8 +171,8 @@ def test_release_contract_versions_counts_and_hash_are_exact() -> None:
     assert len(expected_tool_names(advanced=True)) == 136
     assert len(skill_required_tool_names()) == 29
     # 8.1 (one result meaning, read scope, masking, table page flow): docs/tool-contract-delta-8.1.0.json.
-    assert RELEASED_CONTRACT_HASH == "ef2f5a9eab7871ca"
-    assert contract_hash() == RELEASED_CONTRACT_HASH == "ef2f5a9eab7871ca"
+    assert RELEASED_CONTRACT_HASH == "0b00885ed2e90541"
+    assert contract_hash() == RELEASED_CONTRACT_HASH == "0b00885ed2e90541"
     assert REMOVED_PRACTICE_TOOLS.isdisjoint(expected_tool_names(advanced=True))
 
 

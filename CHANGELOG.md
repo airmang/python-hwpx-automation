@@ -104,9 +104,17 @@
 
 ### Contract
 
-- 도구 계약을 `c895883d5f4350ae`에서 `ef2f5a9eab7871ca`로 다시 얼렸다(`docs/tool-contract-delta-8.1.0.json`). 도구 이름·수
+- 도구 설명 가운데 지금 코드와 어긋나거나 조건이 빠진 문장 16개를 고쳤다(python-hwpx#833). 표 칸 배치 인자 이름
+  (`table_index`), `create_document_from_plan`의 보고서 모양과 `visual_complete`, `verify_toc` refresh의 Windows COM 오라클,
+  `render_preview` PNG·인라인 이미지의 조건, `hwpx_to_html`이 각주·미주를 싣지 않는 것, `verify_form_fill` plan 경로의 판정 값,
+  `delete_paragraph`·`create_custom_style`의 경계 동작 들이다. 설명 문장 장부(`docs/tool-description-claims.json`)가 문장마다
+  확인 시험을 적고, 시험 없는 문장 수(지금 306개 중 47개)는 줄어들기만 한다(`scripts/description_claims.py --check`).
+- MCP `tools/list`가 도구마다 표준 `annotations.readOnlyHint`를 싣는다. 값은 계약의 `mutates`를 뒤집은 것이라,
+  파일을 쓰거나 저장 상태를 바꿀 수 있는 도구는 읽기 전용으로 표시되지 않는다. 다른 힌트(`destructiveHint` 등)는 MCP
+  기본값 그대로 두었다. 계약 파일에는 새 필드를 넣지 않는다(python-hwpx#833).
+- 도구 계약을 `c895883d5f4350ae`에서 `0b00885ed2e90541`로 다시 얼렸다(`docs/tool-contract-delta-8.1.0.json`). 도구 이름·수
   (기본 128, 고급 136, skill-required 29)와 하한(core 7.0.0)은 그대로다. 입력 스키마가 바뀐 도구 21개(`mask` 추가),
-  출력 스키마가 바뀐 도구 6개, 설명이 바뀐 도구 29개이고, delta의 `changes`에 도구마다 무엇이 바뀌었는지(스키마는 같고 결과의
+  출력 스키마가 바뀐 도구 6개, 설명이 바뀐 도구 39개이고, delta의 `changes`에 도구마다 무엇이 바뀌었는지(스키마는 같고 결과의
   뜻만 바뀐 도구 포함) 적었다. table 노드 목록이 바뀌어 `get_document_node`·`query_document_nodes`·`apply_document_commands`
   설명의 공유 catalog 해시도 바뀌었다(#264).
 - `identity.json`은 아직 공개되지 않은 8.1.0 후보(`unreleased-candidate`, core 7.0.3 위)다. 공개 좌표 7.0.3 / 8.0.2 / 8.0.2는
