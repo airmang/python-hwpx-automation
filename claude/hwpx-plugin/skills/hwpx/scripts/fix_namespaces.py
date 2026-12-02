@@ -2,15 +2,14 @@
 # SPDX-License-Identifier: Apache-2.0
 """fix_namespaces.py
 
-Re-serialize XML parts inside a .hwpx (ZIP) to normalize namespace
-prefix declarations after ZIP-level text replacements (hwpx skill v3).
+Normalize the namespace declarations of the XML parts inside a .hwpx.
 
-Why:
-- After raw string replacement inside XML parts, namespace declarations can
-  become inconsistent, duplicated, or partially removed.
-- Parsing with lxml and re-serializing makes namespace mappings consistent.
-
-This script is intentionally small and dependency-light.
+A thin command-line wrapper over python-hwpx's
+``hwpx.tools.repair.normalize_package_namespaces`` (python-hwpx 6.10.0 or
+newer). python-hwpx parses and re-serializes every ``.xml`` part; section and
+header roots get the full namespace surface Hancom declares. This script only
+reads the arguments, refuses unsafe outputs, and writes what python-hwpx
+returns. It never edits the ZIP or the XML itself.
 
 Usage:
   python3 scripts/fix_namespaces.py input.hwpx
@@ -19,172 +18,70 @@ Usage:
 
 Exit codes:
   0 success
-  2 invalid arguments / file not found
+  1 python-hwpx refused or failed (nothing written)
+  2 invalid arguments / file not found / an existing .hwp output
   3 not a valid HWPX zip
 """
 
 from __future__ import annotations
 
 import argparse
-import copy
 import os
-import shutil
 import sys
 import tempfile
 import zipfile
-
-HWPML_COMPAT_ROOT_NAMESPACES = {
-    "ha": "http://www.hancom.co.kr/hwpml/2011/app",
-    "hp": "http://www.hancom.co.kr/hwpml/2011/paragraph",
-    "hp10": "http://www.hancom.co.kr/hwpml/2016/paragraph",
-    "hs": "http://www.hancom.co.kr/hwpml/2011/section",
-    "hc": "http://www.hancom.co.kr/hwpml/2011/core",
-    "hh": "http://www.hancom.co.kr/hwpml/2011/head",
-    "hhs": "http://www.hancom.co.kr/hwpml/2011/history",
-    "hm": "http://www.hancom.co.kr/hwpml/2011/master-page",
-    "hpf": "http://www.hancom.co.kr/schema/2011/hpf",
-    "dc": "http://purl.org/dc/elements/1.1/",
-    "opf": "http://www.idpf.org/2007/opf/",
-    "ooxmlchart": "http://www.hancom.co.kr/hwpml/2016/ooxmlchart",
-    "hwpunitchar": "http://www.hancom.co.kr/hwpml/2016/HwpUnitChar",
-    "epub": "http://www.idpf.org/2007/ops",
-    "config": "urn:oasis:names:tc:opendocument:xmlns:config:1.0",
-}
+from pathlib import Path
 
 
-def _clone_zipinfo(info: zipfile.ZipInfo, *, force_stored: bool = False) -> zipfile.ZipInfo:
-    cloned = copy.copy(info)
-    if force_stored:
-        cloned.compress_type = zipfile.ZIP_STORED
-    return cloned
+def fix_namespaces(in_hwpx: str, out_hwpx: str) -> dict:
+    """Normalize namespace declarations with python-hwpx and write the result to *out_hwpx*.
 
+    Nothing is written unless the result passes the open-safety check and every XML part
+    parsed. Returns stats::
 
-def _is_hwpml_root_part(path: str) -> bool:
-    name = path.replace("\\", "/").rsplit("/", 1)[-1].lower()
-    return (name.startswith("section") or name.startswith("header")) and name.endswith(".xml")
-
-
-def _local_name(element) -> str:
-    tag = getattr(element, "tag", "")
-    if not isinstance(tag, str):
-        return ""
-    if "}" in tag:
-        return tag.rsplit("}", 1)[1]
-    return tag
-
-
-def _serialize_xml_part(path: str, root, etree) -> bytes:
-    if _is_hwpml_root_part(path) and _local_name(root) in {"sec", "head"}:
-        wrapped = etree.Element(root.tag, nsmap=HWPML_COMPAT_ROOT_NAMESPACES)
-        wrapped.attrib.update(root.attrib)
-        wrapped.text = root.text
-        wrapped.tail = root.tail
-        for child in root:
-            wrapped.append(child)
-        return etree.tostring(
-            wrapped,
-            encoding="UTF-8",
-            xml_declaration=True,
-            standalone=True,
-        )
-    return etree.tostring(
-        root,
-        encoding="utf-8",
-        xml_declaration=True,
-        standalone=None,
-    )
-
-
-def normalize_hwpml_root_bytes(path: str, data: bytes) -> bytes:
-    """Normalize section/header root declarations when the payload is parseable XML."""
-
-    if not _is_hwpml_root_part(path):
-        return data
-    try:
-        from lxml import etree  # type: ignore
-    except Exception:
-        return data
-    try:
-        root = etree.fromstring(data)
-    except Exception:
-        return data
-    if _local_name(root) not in {"sec", "head"}:
-        return data
-    return _serialize_xml_part(path, root, etree)
-
-
-def fix_namespaces(
-    in_hwpx: str,
-    out_hwpx: str,
-) -> dict:
-    """Normalize namespace declarations by parsing+serializing XML parts.
-
-    Returns stats:
-      {
-        "total_parts": int,
-        "xml_parts": int,
-        "xml_fixed": int,
-        "xml_failed": int,
-      }
+      {"total_parts": int, "xml_parts": int, "xml_fixed": int, "xml_failed": int,
+       "fixed_parts": [names], "failed_parts": [names]}
     """
 
     final_hwpx = os.path.abspath(out_hwpx)
     refuse_existing_hwp_output(final_hwpx)
-    temp_dir = os.path.dirname(final_hwpx) or os.getcwd()
-    temp_hwpx = _make_temp_hwpx_path(temp_dir, "hwpx-ns-")
-    try:
-        stats = _fix_namespaces_unchecked(in_hwpx, temp_hwpx)
-        validate_open_safety(temp_hwpx)
-        os.replace(temp_hwpx, final_hwpx)
-        return stats
-    except BaseException:
-        try:
-            os.unlink(temp_hwpx)
-        except OSError:
-            pass
-        raise
-
-
-def _fix_namespaces_unchecked(in_hwpx: str, out_hwpx: str) -> dict:
-    """Write a namespace-normalized ZIP without replacing a user target."""
-
-    # Import lazily so --help works without lxml installed.
-    try:
-        from lxml import etree  # type: ignore
-    except Exception as e:
-        raise RuntimeError(
-            "lxml is required. Install: pip install lxml\n" f"Import error: {e}"
-        )
-
-    stats = {"total_parts": 0, "xml_parts": 0, "xml_fixed": 0, "xml_failed": 0}
-
-    # Copy across ZIP entries while normalizing XML parts.
-    with zipfile.ZipFile(in_hwpx, "r") as zin:
-        with zipfile.ZipFile(out_hwpx, "w", compression=zipfile.ZIP_DEFLATED) as zout:
-            for item in zin.infolist():
-                stats["total_parts"] += 1
-                data = zin.read(item.filename)
-
-                if item.filename.lower().endswith(".xml"):
-                    stats["xml_parts"] += 1
-                    try:
-                        # lxml accepts bytes; keep encoding as UTF-8 on output.
-                        root = etree.fromstring(data)
-                        data2 = _serialize_xml_part(item.filename, root, etree)
-                        if data2 != data:
-                            stats["xml_fixed"] += 1
-                        data = data2
-                    except Exception:
-                        # Keep original bytes if parsing fails.
-                        stats["xml_failed"] += 1
-
-                force_stored = item.filename == "mimetype"
-                zout.writestr(_clone_zipinfo(item, force_stored=force_stored), data)
-
+    data, stats = normalized_package(Path(in_hwpx).read_bytes())
+    write_atomically(final_hwpx, data)
     return stats
 
 
-def validate_open_safety(hwpx_path: str) -> None:
+def normalized_package(source: bytes) -> tuple[bytes, dict]:
+    """python-hwpx's namespace normalization of *source*, checked; raises when it is unsafe."""
+
+    normalize_package_namespaces = _engine_normalize_package_namespaces()
+    result = normalize_package_namespaces(source)
+    stats = {
+        "total_parts": len(result.entries),
+        "xml_parts": len(result.xml_parts),
+        "xml_fixed": len(result.normalized_parts),
+        "xml_failed": len(result.unparsed_parts),
+        "fixed_parts": list(result.normalized_parts),
+        "failed_parts": list(result.unparsed_parts),
+    }
+    if result.unparsed_parts:
+        raise RuntimeError(
+            "XML parts that do not parse were not normalized: " + ", ".join(result.unparsed_parts)
+        )
+    validate_open_safety(result.data)
+    return result.data, stats
+
+
+def _engine_normalize_package_namespaces():
+    try:
+        from hwpx.tools.repair import normalize_package_namespaces
+    except Exception as exc:
+        raise RuntimeError(
+            "python-hwpx>=6.10.0 is required (hwpx.tools.repair.normalize_package_namespaces)"
+        ) from exc
+    return normalize_package_namespaces
+
+
+def validate_open_safety(source: str | os.PathLike[str] | bytes) -> None:
     """Raise when a generated HWPX should not replace an editor-openable file."""
 
     try:
@@ -194,7 +91,7 @@ def validate_open_safety(hwpx_path: str) -> None:
             "python-hwpx>=2.10.3 is required for HWPX open-safety validation"
         ) from exc
 
-    report = validate_editor_open_safety(hwpx_path)
+    report = validate_editor_open_safety(source)
     if not report.ok:
         raise RuntimeError(
             "generated HWPX failed open-safety validation: " + report.summary
@@ -214,17 +111,40 @@ def refuse_existing_hwp_output(path: str | os.PathLike[str]) -> None:
         )
 
 
-def _make_temp_hwpx_path(directory: str, prefix: str) -> str:
+def write_atomically(path: str | os.PathLike[str], data: bytes) -> None:
+    """Put *data* at *path* through a temporary file beside it, so *path* is never half written."""
+
+    target = os.path.abspath(path)
+    directory = os.path.dirname(target) or os.getcwd()
     os.makedirs(directory, exist_ok=True)
-    fd, temp_path = tempfile.mkstemp(prefix=prefix, suffix=".hwpx", dir=directory)
-    os.close(fd)
-    return temp_path
+    descriptor, temporary = tempfile.mkstemp(prefix="hwpx-out-", suffix=".tmp", dir=directory)
+    try:
+        with os.fdopen(descriptor, "wb") as stream:
+            stream.write(data)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temporary, target)
+    except BaseException:
+        try:
+            os.unlink(temporary)
+        except OSError:
+            pass
+        raise
+
+
+def keep_backup(path: str | os.PathLike[str]) -> str:
+    """Keep the bytes of *path* as ``<path>.bak`` (called once the new bytes passed every check)."""
+
+    backup = os.fspath(path) + ".bak"
+    write_atomically(backup, Path(path).read_bytes())
+    return backup
 
 
 def _parse_args(argv: list[str]) -> argparse.Namespace:
     p = argparse.ArgumentParser(
         description=(
-            "Normalize XML namespaces inside a .hwpx by parsing+re-serializing XML parts. "
+            "Normalize XML namespaces inside a .hwpx with python-hwpx "
+            "(hwpx.tools.repair.normalize_package_namespaces). "
             "Useful after ZIP-level string replacement."
         )
     )
@@ -238,12 +158,12 @@ def _parse_args(argv: list[str]) -> argparse.Namespace:
     p.add_argument(
         "--inplace",
         action="store_true",
-        help="Write back to the input file (uses a temporary file internally)",
+        help="Write back to the input file (only after the result passed every check)",
     )
     p.add_argument(
         "--backup",
         action="store_true",
-        help="When using --inplace, create <input>.bak before overwriting",
+        help="When using --inplace, keep <input>.bak (made only once the result passed every check)",
     )
     return p.parse_args(argv)
 
@@ -268,36 +188,29 @@ def main(argv: list[str]) -> int:
     except FileExistsError as exc:
         print(f"[ERR] {exc}", file=sys.stderr)
         return 2
-    temp_dir = os.path.dirname(final_hwpx) or os.getcwd()
-    out_hwpx = _make_temp_hwpx_path(temp_dir, "hwpx-ns-")
 
     try:
-        stats = _fix_namespaces_unchecked(in_hwpx, out_hwpx)
-        validate_open_safety(out_hwpx)
+        data, stats = normalized_package(Path(in_hwpx).read_bytes())
     except Exception as e:
         print(f"[ERR] failed: {e}", file=sys.stderr)
-        try:
-            os.unlink(out_hwpx)
-        except OSError:
-            pass
         return 1
 
-    if args.inplace:
-        if args.backup:
-            bak = in_hwpx + ".bak"
-            shutil.copy2(in_hwpx, bak)
-            print(f"[OK] backup: {bak}")
-        os.replace(out_hwpx, final_hwpx)
-        print(f"[OK] wrote (inplace): {in_hwpx}")
-    else:
-        os.replace(out_hwpx, final_hwpx)
-        print(f"[OK] wrote: {final_hwpx}")
+    try:
+        if args.inplace and args.backup:
+            print(f"[OK] backup: {keep_backup(in_hwpx)}")
+        write_atomically(final_hwpx, data)
+    except OSError as e:
+        print(f"[ERR] could not write {final_hwpx}: {e}", file=sys.stderr)
+        return 1
+    print(f"[OK] wrote{' (inplace)' if args.inplace else ''}: {final_hwpx}")
 
     print(
         "[STATS] "
         f"parts={stats['total_parts']} xml={stats['xml_parts']} "
         f"fixed={stats['xml_fixed']} failed={stats['xml_failed']}"
     )
+    if stats["fixed_parts"]:
+        print("[FIXED] " + ", ".join(stats["fixed_parts"]))
     return 0
 
 

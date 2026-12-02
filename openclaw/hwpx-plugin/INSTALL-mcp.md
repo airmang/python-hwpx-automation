@@ -5,7 +5,7 @@ server is registered through your OpenClaw MCP configuration.
 
 ## Release coordinates
 
-Release state `release-approved`: the coordinates below (`python-hwpx 7.0.3` / `python-hwpx-automation 8.0.2` / `hwpx-plugin 8.0.2`) are carried for pre-release verification and are not yet the public release. The current public release is `python-hwpx 7.0.0` / `python-hwpx-automation 8.0.0` / `hwpx-plugin 8.0.0`.
+The coordinates below belong to the current public release: `python-hwpx 7.0.3` / `python-hwpx-automation 8.0.2` / `hwpx-plugin 8.0.2`. The install window follows newer engine releases inside the same major.
 
 ## Install the server once
 

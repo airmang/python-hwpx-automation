@@ -65,7 +65,7 @@ MCP 서버가 연결되어 있으면 작업 전에 `mcp_server_health()`를 호�
 시작하라고 안내한다 — Claude Code: `claude plugin marketplace update hwpx && claude plugin update hwpx-plugin@hwpx`,
 Codex: `codex plugin marketplace upgrade && codex plugin add hwpx-plugin@hwpx`. 그래도 같으면 stale
 모든 HWPX MCP 서버를 종료한 뒤 관리 런타임을 점검한다. 실행 중 환경을 삭제하지 않는다.
-응답에 `stackUpdate`가 있으면 세션당 한 번만 본다. 공개 automation 7.0.3에는 이 필드가 없으며 후속 버전부터 제공된다.
+응답에 `stackUpdate`가 있으면 세션당 한 번만 본다.
 `stackUpdate.pluginBundle.latestKnown`이 `installed`보다 높으면 위 호스트별 갱신 명령을 사용자에게
 **한 번** 안내하고 작업을 계속한다. `stackUpdate.lastError`는 런타임 자동 갱신이 마지막에 실패했다는
 기록이지 작업 차단 사유가 아니다 — 보고만 한다. 런타임(`python-hwpx`·`python-hwpx-automation`)은
@@ -87,16 +87,10 @@ Codex 관리 런처가 시작 시 점검 간격(기본 24시간)이 지났으면
 | 텍스트·개요·표 내용 읽기 | `get_document_text` · `get_document_outline` · `get_table_text` | [api](references/api.md) |
 | Markdown/HTML/JSON 변환·추출 | `hwpx_to_markdown` · `hwpx_to_html` · `hwpx_extract_json` · `document_to_markdown` · `document_extract_json` | [api](references/api.md) |
 | 런서식(굵게·색·크기·글꼴) + 각주/미주 본문까지 충실 읽기 | `hwpx_extract_json` (`format_detail`·`doc.notes[]`) · `hwpx_to_markdown` (각주 부록) | [workflows-reading](references/workflows-reading.md) |
-| 일반 텍스트 위치 찾기 | `find_text` | [workflows-editing](references/workflows-editing.md) |
 | 이미 canonical path가 확정된 본문·표 좌표와 기존 단순 머리글 story 편집 (2건 이상) | `apply_document_commands` (dry-run → commit) | [workflows-agent-document](references/workflows-agent-document.md) |
 | 바이트-스플라이스 다단 편집(표 구조+본문+셀 채움 혼합, 실패 시 부분 적용이 허용 안 되는 작업) | `run_edit_plan` (계획 1파일, `dry_run=true` → 실행 — all-or-nothing 원자, 개별 도구 연타 금지) | [workflows-editing](references/workflows-editing.md) |
-| 단건 치환·문단·표 셀 편집 | `search_and_replace` · `batch_replace` · `insert_paragraph` · `set_table_cell_text` | [workflows-editing](references/workflows-editing.md) |
-| 직전 편집 되돌리기 | `undo_last_edit` | [workflows-editing](references/workflows-editing.md) |
-| 줄간격·정렬·들여쓰기·문단 간격 변경 | `set_paragraph_format` | [workflows-editing](references/workflows-editing.md) |
-| 용지 크기·방향·여백·단 설정 | `set_page_setup` | [workflows-editing](references/workflows-editing.md) |
-| 머리글/바닥글 추가·수정 | `set_header_footer` | [workflows-editing](references/workflows-editing.md) |
-| 쪽번호 추가·수정 | `set_page_number` | [workflows-editing](references/workflows-editing.md) |
-| 기존 문단을 불릿/번호 목록으로 | `set_list_format` | [workflows-editing](references/workflows-editing.md) |
+| 위치 찾기·단건 치환·문단·표 셀 편집, 직전 편집 되돌리기 | `find_text` · `search_and_replace` · `batch_replace` · `insert_paragraph` · `set_table_cell_text` · `undo_last_edit` | [workflows-editing](references/workflows-editing.md) |
+| 문단 서식(줄간격·정렬·들여쓰기·간격) / 용지·방향·여백·단 / 머리글·바닥글 / 쪽번호 / 불릿·번호 목록 | `set_paragraph_format` · `set_page_setup` · `set_header_footer` · `set_page_number` · `set_list_format` | [workflows-editing](references/workflows-editing.md) |
 | 그림 삽입 / 그림만 교체 | `insert_picture` · `replace_picture` | [workflows-editing](references/workflows-editing.md) |
 | 굵게·색·글꼴 등 글자 서식, 사용자 스타일 | `format_text` · `create_custom_style` · `list_styles` | [workflows-editing](references/workflows-editing.md) |
 | 표 병합·분할·머리행·테두리(선 종류/색/굵기)·셀 음영 | `merge_table_cells` · `split_table_cell` · `format_table` | [workflows-editing](references/workflows-editing.md) |
@@ -125,10 +119,7 @@ Codex 관리 런처가 시작 시 점검 간격(기본 24시간)이 지났으면
 | **평가계획(교수학습운영 및 평가계획) 전문 채움** (J1~J6 두뇌 판단·붙여넣기용 MD 저작) | `apply_evalplan_fill(filename=..., review_md=..., output=..., phase="clean", render_check="required", score_gold_path=...)` → 필요 시 advanced `score_form_fill` | [workflows-evalplan](references/workflows-evalplan.md) |
 | 낯선 양식·누름틀·라벨 셀·경로 셀·표 밖 본문이 섞인 채움 | `analyze_form_fill(plan=...)` → plan 승인 → `apply_form_fill(plan=...)` (`plan.dryRun` dry-run → commit) → `verify_form_fill(plan=...)` | [workflows-forms](references/workflows-forms.md) |
 | 메일머지 N부 대량생산 (상장·수료증·안내장·명부 CSV/XLSX) · 셀 넘침 격리(fit) | `mail_merge` (`fit_mode`) | [workflows-bulk-compare](references/workflows-bulk-compare.md) |
-| 표 합계·평균·소계 계산 | `table_compute` | [workflows-bulk-compare](references/workflows-bulk-compare.md) |
-| 두 문서/문단 비교 (신구 diff) | `doc_diff` | [workflows-bulk-compare](references/workflows-bulk-compare.md) |
-| 신구대조표 문서 생성 | `doc_diff` → comparison document plan → `create_document_from_plan` | [workflows-bulk-compare](references/workflows-bulk-compare.md) |
-| 사진대지 생성 | `build_image_grid` → `create_document_from_plan` | [workflows-bulk-compare](references/workflows-bulk-compare.md) |
+| 표 합계·평균·소계 / 두 문서 비교 / 신구대조표 / 사진대지 | `table_compute` / `doc_diff` / `doc_diff` → comparison document plan → `create_document_from_plan` / `build_image_grid` → `create_document_from_plan` | [workflows-bulk-compare](references/workflows-bulk-compare.md) |
 | 조직도 생성(상자와 연결선) | `create_document_from_plan`(제목) → `add_boxed_org_chart(filename, hierarchy)` (노드 `label`·`sublabel`·`children`, 4단·40상자까지. `orgChart.fits=false`면 사용자에게 알린다) | [workflows-bulk-compare](references/workflows-bulk-compare.md) |
 | 참조 문서 서식 이식·템플릿 등록 | `extract_style_profile` · `apply_style_profile_to_plan` · `register_template` | [workflows-bulk-compare](references/workflows-bulk-compare.md) |
 | 붙임·표/그림 번호 정합성 검사 | `inspect_reference_consistency` | [workflows-bulk-compare](references/workflows-bulk-compare.md) |
@@ -165,80 +156,35 @@ canonical path, body anchor를 함께 넣고 **한 트랜잭션**으로 적용�
 - 깨졌거나 열리지 않는 파일은 편집 전에 `repair_hwpx`로 복구 복사본을 만든다.
 - 치환 키에 `<`, `>` 같은 XML 조각을 넣지 않는다. 태그가 아닌 텍스트 플레이스홀더만 치환한다.
 
-## 낯선 문서 구조 편집 루프
+## 편집 루프
 
-1. `get_document_node(filename, path="/", depth=2)`로 bounded 구조와 `revision`을 얻는다.
-2. `query_document_nodes(..., limit=<bounded>)`로 후보를 좁히고 한 canonical path를 확정한다.
-   여러 후보 중 첫 항목을 임의 선택하거나 `volatilePath`를 다른 revision에서 재사용하지 않는다.
-3. 관련 변경을 한 `apply_document_commands(..., dry_run=true)` batch로 검토한다.
-4. diff가 맞으면 **새 idempotency key**로 commit한다. commit 재시도에만 같은 key를 쓴다.
-5. `ok`, `rolledBack == false`, `verificationReport.openSafety.ok`, 선언한 검증 영수증을 확인한다.
-   머리글 story를 포함했다면 `verificationReport.storyPreservation.ok == true`와 대상 `stableId`도 확인한다.
-
-스키마·오류 복구·CLI replay는
-[`references/workflows-agent-document.md`](references/workflows-agent-document.md)를 본다. 양식·시험·PII·
-메일머지·lint 같은 도메인 작업은 이 generic 경로로 낮추지 않고 전문 도구를 유지한다.
-
-## 블루프린트 이식 루프
-
-1. source와 target을 각각 `get_document_node`/`query_document_nodes`로 읽어 revision-bound canonical
-   path를 확정한다. 여러 후보 중 첫 항목을 임의 선택하지 않는다.
-2. 교차 문서 이식은 `mode="portable"`로 `dump_document_blueprint`를 호출한다. 같은 source fingerprint에만
-   재생할 때만 `source-bound`를 쓴다.
-3. 반환 manifest의 `unsupported`, `fidelity`, dependency/resource 수, `blueprintHash`를 검토한다.
-   inspect/edit가 필요하면 `hwpx dump --inspect`로 typed JSON만 꺼내고 `hwpx dump --repack`으로 안전하게
-   재포장한다. ZIP/XML을 직접 고치지 않는다.
-4. `replay_document_blueprint`에 bundle hash, target input/output, targetParent, position, mode,
-   `expectedRevision`, strict mapping, idempotency key, 검증 요구사항을 모두 넣고 먼저 `dryRun=true`로 실행한다.
-5. dry-run의 node/dependency map, `exact|mapped|degraded|unsupported` fidelity와 semantic diff를 확인한다.
-   commit에는 새 idempotency key를 쓰고, 동일 요청 재시도에만 같은 key를 쓴다.
-6. commit에서 `rolledBack == false`, package/reopen/reference/resource/byte preservation,
-   `verificationReport.openSafety.ok`, domain 영수증을 확인한다. 실패하면 output이 보존됐는지 확인하고 성공으로 간주하지 않는다.
-7. 실제 한컴 검증이 요구되면 `render_health` → `render_submit` → `render_status`의 matching full-page
-   영수증까지 받아야 한다. oracle unavailable/mismatch는 `unverified`다.
-
-전체 envelope·CLI·실패 처리와 전문 workflow 경계는
-[`references/workflows-agent-blueprint.md`](references/workflows-agent-blueprint.md)를 본다.
-
-## 확정 좌표 편집 표준 루프
-
-1. `get_document_map(filename)` — 개요·표·양식 필드·앵커와 `document_revision`을 확보한다.
-2. 확정된 좌표·앵커를 command 목록으로 만들어 `apply_document_commands(filename, output,
-   commands=[...], dry_run=true)`를 호출한다 — `semanticDiff`와
-   `verificationReport.openSafety.ok`를 확인한다.
-3. diff가 의도와 일치하면 같은 commands를 `dry_run=false`, 새 idempotency key,
-   `expected_revision=<1의 document_revision>`으로 재실행해 확정한다.
-4. 응답의 `ok`, `rolledBack == false`, `verificationReport.openSafety.ok`, `semanticDiff`를
-   확인한다. `stale_revision`이면 문서를 다시 읽고 새 revision으로 재시도한다.
-5. dry-run과 commit은 request hash가 달라 idempotency key를 공유하지 않는다 — commit
-   재시도에만 같은 key를 쓴다.
-
-연산 스키마·selector·실패 코드 상세는
-[`references/workflows-agent-document.md`](references/workflows-agent-document.md)를 본다.
-기존 호출자를 위한 compatibility facade `apply_edits`(operation-list 스키마,
-`undo_last_edit` 1단계 되돌리기)는 [`references/workflows-editing.md`](references/workflows-editing.md)를 본다.
+편집은 늘 같은 순서다: 읽어서 `revision`과 canonical path 확정 → `dry_run=true`로 diff 검토 → 새 idempotency key로
+commit → `ok`·`rolledBack == false`·`verificationReport.openSafety.ok` 확인. 여러 후보 중 첫 항목을 임의 선택하지 않고,
+commit 재시도에만 같은 key를 쓴다. 양식·시험·PII·메일머지 같은 도메인 작업은 이 경로로 낮추지 않고 전문 도구를 유지한다.
+낯선 문서 구조 편집·블루프린트 이식·확정 좌표 편집의 단계별 루프는
+[`references/workflows-edit-loops.md`](references/workflows-edit-loops.md)를 본다.
 
 ## 참조 인덱스
 
-- [`references/workflows-autonomous.md`](references/workflows-autonomous.md) — 서버 강제 5-family workflow, decision/재개/needs_review/사전 렌더 영수증 계약.
-- [`references/workflows-agent-document.md`](references/workflows-agent-document.md) — 낯선 문서 semantic view/query, canonical path, 본문·표 셀·기존 단순 머리글 story의 원자 set과 add/remove/move/copy batch, structured failure와 CLI replay.
-- [`references/workflows-agent-blueprint.md`](references/workflows-agent-blueprint.md) — typed `.hwpxbp` dump/inspect/repack, portable/source-bound dependency mapping, atomic replay, strict fidelity와 real-Hancom 검증.
-- [`references/workflows-real-hancom-render.md`](references/workflows-real-hancom-render.md) — 비동기 실한컴 제출·폴링·artifact provenance·취소·degraded 처리.
-- [`references/workflows-editing.md`](references/workflows-editing.md) — 트랜잭션 편집 루프, 서식 5종, 그림, byte patch, render_preview.
-- [`references/workflows-creation.md`](references/workflows-creation.md) — document-plan, builder, 정부보고서, 운영계획서, 제안서, 공문서 레시피.
-- [`references/workflows-redline.md`](references/workflows-redline.md) — 변경추적 저작(insert/delete/replace + 코멘트), 사람이 한컴서 수락/거부, verify 영수증. `add_tracked_edit`.
-- [`references/workflows-pii.md`](references/workflows-pii.md) — 개인정보(PII) 검사(보는 자리·안 보는 자리), 가리는 추출 도구 5개와 원문을 주는 읽기 도구, 탐지하는 표기의 한계, 폼필·메일머지 입력 사전 정제 + 가명/비식별. `scan_personal_info` · 추출 도구의 `mask`.
-- [`references/workflows-reading.md`](references/workflows-reading.md) — 런서식(굵게·색·크기·글꼴)+각주/미주 본문 충실 읽기. `hwpx_extract_json`(`format_detail`·`doc.notes[]`)·`hwpx_to_markdown` 각주 부록, `document_to_markdown` 로컬 ingest.
-- [`references/workflows-toc.md`](references/workflows-toc.md) — 네이티브 자동 차례·상호참조(재페이지네이션 시 한컴이 재번호). `add_toc`·`add_cross_reference`·`verify_toc`.
-- [`references/workflows-preview.md`](references/workflows-preview.md) — 한컴 없는 스크롤 통독 문서 뷰어(수식 MathML 렌더 fail-closed 3단계), 환경별 전달(Claude Code=Artifact/Codex=local open), 충실도 티어 정직 라벨. `render_preview(viewer=true)`.
-- **처음 이 스킬로 HWPX 작업 시작 시**: `describe_capabilities`로 실제 FastMCP 작업군을 확인한다. 정확한 default/advanced/필수 도구 계약은 자동 생성된 [`tool-contract.generated.md`](references/tool-contract.generated.md)가 정본이다.
-- [`references/workflows-forms.md`](references/workflows-forms.md) — canonical mixed-form plan/apply/verify, 평가계획 facade, legacy replacement 경계.
-- [`references/workflows-evalplan.md`](references/workflows-evalplan.md) — 평가계획 실채움 두뇌 판단(J1~J6): 붙여넣기용 MD 저작, `phase="clean"` 대표 경로, 신규 지시문·정상 본문 구별·측면 매핑·변형 선택·렌더 해석. 스코어≠제출가능·오너 검수 권위.
-- [`references/workflows-exam.md`](references/workflows-exam.md) — 시험지 조판: 출제 md→학교 양식 재조판, 문항 keep-together, 커브-export 정직 게이트(시각 증거).
-- [`references/workflows-bulk-compare.md`](references/workflows-bulk-compare.md) — 메일머지, 표 계산, 신구대조, 생성기 3종, 스타일 프로파일/템플릿.
-- [`references/evidence-contract.md`](references/evidence-contract.md) — openSafety·visual-review v1·hard gates·제출 증거 계약.
-- [`references/api.md`](references/api.md) — python-hwpx 시그니처, MCP 도구 표, repair/recover, 번들 스크립트.
-- [`references/migration-mcp-5.0.md`](references/migration-mcp-5.0.md) — 5.0 경계: 제거 5종 대체표, DEPRECATED 1군, 2군 권장 경로.
-- [`references/official-document-rules.md`](references/official-document-rules.md) — 공문서 항목 표시·끝 표시·붙임·날짜/금액 규칙.
-- [`references/migration-core-5.0.md`](references/migration-core-5.0.md) — python-hwpx 5.0에서 응용 워크플로가 MCP로 이동한 내역과 직접 import 사용자를 위한 대체표.
+- **처음 작업을 시작할 때**: `describe_capabilities`로 실제 작업군을 확인한다. 도구 계약의 정본은 [`tool-contract.generated.md`](references/tool-contract.generated.md)다.
+- [`workflows-edit-loops.md`](references/workflows-edit-loops.md) — 낯선 문서 구조 편집·블루프린트 이식·확정 좌표 편집 루프.
+- [`workflows-autonomous.md`](references/workflows-autonomous.md) — 서버 강제 workflow, decision·재개·needs_review·렌더 영수증.
+- [`workflows-agent-document.md`](references/workflows-agent-document.md) — semantic view/query, canonical path, 원자 batch, 실패 코드, CLI replay.
+- [`workflows-agent-blueprint.md`](references/workflows-agent-blueprint.md) — `.hwpxbp` dump/inspect/repack, 의존성 매핑, replay, fidelity.
+- [`workflows-real-hancom-render.md`](references/workflows-real-hancom-render.md) — 실한컴 렌더 제출·폴링·취소·degraded.
+- [`workflows-editing.md`](references/workflows-editing.md) — 트랜잭션 편집, 서식, 그림, byte patch, `apply_edits`·`undo_last_edit`, render_preview.
+- [`workflows-creation.md`](references/workflows-creation.md) — document-plan, builder, 정부보고서·운영계획서·제안서·공문서.
+- [`workflows-redline.md`](references/workflows-redline.md) — 변경추적 저작과 코멘트(`add_tracked_edit`).
+- [`workflows-pii.md`](references/workflows-pii.md) — 개인정보 검사·가림(`scan_personal_info`, 추출 도구의 `mask`), 입력 사전 정제.
+- [`workflows-reading.md`](references/workflows-reading.md) — 런 서식·각주/미주까지 충실히 읽기.
+- [`workflows-toc.md`](references/workflows-toc.md) — 자동 차례·상호참조(`add_toc`·`add_cross_reference`·`verify_toc`).
+- [`workflows-preview.md`](references/workflows-preview.md) — 한컴 없는 문서 뷰어(`render_preview(viewer=true)`)와 충실도 라벨.
+- [`workflows-forms.md`](references/workflows-forms.md) — 양식 plan/apply/verify, 평가계획 facade.
+- [`workflows-evalplan.md`](references/workflows-evalplan.md) — 평가계획 실채움 판단(J1~J6). 점수≠제출 가능, 오너 검수가 권위.
+- [`workflows-exam.md`](references/workflows-exam.md) — 시험지 조판, 문항 keep-together, 시각 증거 게이트.
+- [`workflows-bulk-compare.md`](references/workflows-bulk-compare.md) — 메일머지, 표 계산, 신구대조, 생성기, 스타일 프로파일.
+- [`evidence-contract.md`](references/evidence-contract.md) — openSafety·visual-review·hard gate·제출 증거.
+- [`api.md`](references/api.md) — python-hwpx 시그니처, MCP 도구 표, repair/recover, 번들 스크립트.
+- [`official-document-rules.md`](references/official-document-rules.md) — 공문서 항목 표시·끝 표시·붙임·날짜/금액.
+- 옛 판에서 옮겨 올 때: [`migration-mcp-5.0.md`](references/migration-mcp-5.0.md), [`migration-core-5.0.md`](references/migration-core-5.0.md).
 - 설치 직후 최소 검증: `python3 examples/01_create_and_save.py` → `python3 scripts/text_extract.py examples/out/01_created.hwpx`.

@@ -5,37 +5,37 @@
   "files": [
     {
       "source": "SKILL.md",
-      "sourceSha256": "dda5c9fe7ab0a3fb751a9690a456b5af00e4c81b3d3ef6298e26a04e9d9cb319",
+      "sourceSha256": "24974515dbb869ffa117761095dbc8b6d0d289325c04ca38f30fd8e22419402f",
       "dest": "plugins/claude/hwpx-plugin/skills/hwpx/SKILL.md",
-      "destSha256": "32296bda8ff8602bff7012821e9249e64843a86e638b95e6419eb12cd1b814d9",
+      "destSha256": "b1b38788f78969a2a2ab2d9673c0acb7167954810f0ae24fc384871abac35247",
       "transformed": true
     },
     {
       "source": "packaging/templates/claude-render-notice.md",
       "sourceSha256": "e650c35552fdae6f05e8be8419ce70580f4f0ff9ef16bddbbf9e16ea0ceba97f",
       "dest": "plugins/claude/hwpx-plugin/skills/hwpx/SKILL.md",
-      "destSha256": "32296bda8ff8602bff7012821e9249e64843a86e638b95e6419eb12cd1b814d9",
+      "destSha256": "b1b38788f78969a2a2ab2d9673c0acb7167954810f0ae24fc384871abac35247",
       "transformed": true
     },
     {
       "source": "README.md",
-      "sourceSha256": "0752a6e4fadc57b1aa7f01b6c3d41b1bd211390f46bf8e69bc4261846c63b9d7",
+      "sourceSha256": "d5fc31312befb36a03a266e12987861e8d8308c7774e6ddeb3b10131bcdc1c9c",
       "dest": "plugins/claude/hwpx-plugin/skills/hwpx/README.md",
-      "destSha256": "0752a6e4fadc57b1aa7f01b6c3d41b1bd211390f46bf8e69bc4261846c63b9d7",
+      "destSha256": "d5fc31312befb36a03a266e12987861e8d8308c7774e6ddeb3b10131bcdc1c9c",
       "transformed": false
     },
     {
       "source": "CHANGELOG.md",
-      "sourceSha256": "db81648fdc3662b4a3c1bf7c8769e0d13698a0daaaed1527163ccf126a1f1916",
+      "sourceSha256": "875ce3bdbd7cbf723802959c0e51cee8e900a5c11b6483eec985b17f88c431c1",
       "dest": "plugins/claude/hwpx-plugin/skills/hwpx/CHANGELOG.md",
-      "destSha256": "db81648fdc3662b4a3c1bf7c8769e0d13698a0daaaed1527163ccf126a1f1916",
+      "destSha256": "875ce3bdbd7cbf723802959c0e51cee8e900a5c11b6483eec985b17f88c431c1",
       "transformed": false
     },
     {
       "source": "packaging/product-identity.json",
-      "sourceSha256": "780cab3d5d138f6fcd5d564600ee20690820b250f2bcfde77f63ab191bb0d1a8",
+      "sourceSha256": "1a0d62132d8bc4b1e5775d2167c42def9ed00e00feb1189f147b21979c280540",
       "dest": "plugins/claude/hwpx-plugin/skills/hwpx/packaging/product-identity.json",
-      "destSha256": "780cab3d5d138f6fcd5d564600ee20690820b250f2bcfde77f63ab191bb0d1a8",
+      "destSha256": "1a0d62132d8bc4b1e5775d2167c42def9ed00e00feb1189f147b21979c280540",
       "transformed": false
     },
     {
@@ -47,9 +47,9 @@
     },
     {
       "source": "references/api.md",
-      "sourceSha256": "6d8a02a40f6396e9b0646c2e46af0813a17b441123ddedec434208524f5a645f",
+      "sourceSha256": "548ca41e73ca9868e7cdef45f657c248f7ee9093fba0716f9e35d0d9c7a3c15b",
       "dest": "plugins/claude/hwpx-plugin/skills/hwpx/references/api.md",
-      "destSha256": "6d8a02a40f6396e9b0646c2e46af0813a17b441123ddedec434208524f5a645f",
+      "destSha256": "548ca41e73ca9868e7cdef45f657c248f7ee9093fba0716f9e35d0d9c7a3c15b",
       "transformed": false
     },
     {
@@ -106,6 +106,13 @@
       "sourceSha256": "e9122daa4a1625ae3abbcabcdc898b2f7c990f885b5bc7cf0c5531038fd80595",
       "dest": "plugins/claude/hwpx-plugin/skills/hwpx/references/workflows-agent-blueprint.md",
       "destSha256": "e9122daa4a1625ae3abbcabcdc898b2f7c990f885b5bc7cf0c5531038fd80595",
+      "transformed": false
+    },
+    {
+      "source": "references/workflows-edit-loops.md",
+      "sourceSha256": "2aa5a1e6eb43f70bd38ea75c0c7edcf7b8b9fcefdacb2bc199ebb5e2f7e9c111",
+      "dest": "plugins/claude/hwpx-plugin/skills/hwpx/references/workflows-edit-loops.md",
+      "destSha256": "2aa5a1e6eb43f70bd38ea75c0c7edcf7b8b9fcefdacb2bc199ebb5e2f7e9c111",
       "transformed": false
     },
     {
@@ -166,9 +173,9 @@
     },
     {
       "source": "references/workflows-editing.md",
-      "sourceSha256": "1e115c7abc4ff28c5611d728f3816c7098a70d6fc12ed461c4d0d7c3307d0d92",
+      "sourceSha256": "dc4f7f303200f6d573b1b38ef0d2e4a8a7f5b64e06a78ad0b1e52ec9876ce858",
       "dest": "plugins/claude/hwpx-plugin/skills/hwpx/references/workflows-editing.md",
-      "destSha256": "1e115c7abc4ff28c5611d728f3816c7098a70d6fc12ed461c4d0d7c3307d0d92",
+      "destSha256": "dc4f7f303200f6d573b1b38ef0d2e4a8a7f5b64e06a78ad0b1e52ec9876ce858",
       "transformed": false
     },
     {
@@ -355,9 +362,9 @@
     },
     {
       "source": "scripts/fix_namespaces.py",
-      "sourceSha256": "da94af201b6f06c1f7dae67a2dadf11e361a256fb9f9a6dcb7be034737407a6c",
+      "sourceSha256": "39047a4f96a9d5a002c3759519d9f999dda2622d4aad51135dec832b412ccd72",
       "dest": "plugins/claude/hwpx-plugin/skills/hwpx/scripts/fix_namespaces.py",
-      "destSha256": "da94af201b6f06c1f7dae67a2dadf11e361a256fb9f9a6dcb7be034737407a6c",
+      "destSha256": "39047a4f96a9d5a002c3759519d9f999dda2622d4aad51135dec832b412ccd72",
       "transformed": false
     },
     {
@@ -397,9 +404,9 @@
     },
     {
       "source": "scripts/zip_replace_all.py",
-      "sourceSha256": "f457cec0515d8feb9a91435a8c1bbc6db5ecf79b3c546509547446fde57c912f",
+      "sourceSha256": "215c422aa18ecd7f477feaa2f4623663bed3544287f7167639c9c6ef9777a06d",
       "dest": "plugins/claude/hwpx-plugin/skills/hwpx/scripts/zip_replace_all.py",
-      "destSha256": "f457cec0515d8feb9a91435a8c1bbc6db5ecf79b3c546509547446fde57c912f",
+      "destSha256": "215c422aa18ecd7f477feaa2f4623663bed3544287f7167639c9c6ef9777a06d",
       "transformed": false
     },
     {
@@ -411,23 +418,23 @@
     },
     {
       "source": "packaging/templates/claude-chat-engine.md",
-      "sourceSha256": "00dcfd92390698b3d04dea6d5a87a997c41db87f07ebed4d9979652d2504a6cb",
+      "sourceSha256": "4ec44f66be45f8cb676cb359589e72adb1aea2e70a60be89615a7ff6bcc7d239",
       "dest": "plugins/claude/hwpx-plugin/skills/hwpx/chat-engine.md",
-      "destSha256": "ecf57dfa19de36532bb26af80fbef4dc3ed17955345692df164e4b2f88855559",
+      "destSha256": "5e1dc1efaf270f5144444ca4c8a45c9c20a4190b0b5e3ca533d1a37b234feac5",
       "transformed": true
     },
     {
       "source": "packaging/chatgpt/skill/references/web-workflows.md",
       "sourceSha256": "ef5be80799f6ed2a49a4ac79205a66eb6f248ff13897383792cc4892ad515e6d",
       "dest": "plugins/claude/hwpx-plugin/skills/hwpx/chat-engine.md",
-      "destSha256": "ecf57dfa19de36532bb26af80fbef4dc3ed17955345692df164e4b2f88855559",
+      "destSha256": "5e1dc1efaf270f5144444ca4c8a45c9c20a4190b0b5e3ca533d1a37b234feac5",
       "transformed": true
     },
     {
       "source": "packaging/chatgpt/skill/references/automation-python-api.md",
       "sourceSha256": "e2589b54a91c0a4d4ae016d850053b930bbd8ed5520c255b946b5f286516f4ce",
       "dest": "plugins/claude/hwpx-plugin/skills/hwpx/chat-engine.md",
-      "destSha256": "ecf57dfa19de36532bb26af80fbef4dc3ed17955345692df164e4b2f88855559",
+      "destSha256": "5e1dc1efaf270f5144444ca4c8a45c9c20a4190b0b5e3ca533d1a37b234feac5",
       "transformed": true
     },
     {

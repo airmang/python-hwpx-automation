@@ -14,13 +14,12 @@
   </p>
 </p>
 
-<!-- release-state: release-approved -->
+<!-- release-state: released -->
 
 > [!NOTE]
-> 발행 승인 후보 (release-approved; 원격 발행 대기): `python-hwpx 7.0.3` · `python-hwpx-automation 8.0.2` · `hwpx-plugin 8.0.2`.
-> 현재 공개 트레인은 `python-hwpx 7.0.0` · `python-hwpx-automation 8.0.0` · `hwpx-plugin 8.0.0`입니다.
-> 2026-11-21에 그 공개 발행과 실제 Claude Code·Codex marketplace 설치(새 설치와 기존 설치의 갱신)를 관찰했습니다.
-> [설치 검증 영수증](https://github.com/airmang/python-hwpx-automation/blob/main/plugins-src/references/release-2026-11-21-engine-7-automation-8.md)
+> 현재 공개 트레인은 `python-hwpx 7.0.3` · `python-hwpx-automation 8.0.2` · `hwpx-plugin 8.0.2`입니다.
+> 2026-11-29에 공개 발행과 실제 Claude Code·Codex marketplace 새 설치를 관찰했습니다.
+> [설치 검증 영수증](https://github.com/airmang/python-hwpx-automation/blob/main/plugins-src/references/release-2026-11-29-layout-preview.md)
 
 HWPX를 잘 몰라도 됩니다. 스킬을 설치하면 Claude Code·Codex·Cursor 같은
 에이전트에게 자연어로 말하는 것만으로 한글 문서를 다룰 수 있습니다. 에이전트는
@@ -75,7 +74,7 @@ Claude Code는 `/plugin` → Marketplaces → `hwpx`에서 자동 업데이트�
 스킬에는 같은 버전의 `python-hwpx`·`python-hwpx-automation`이 원본 그대로 `skills/hwpx/engine/`에 들어 있고,
 MCP 도구가 없으면 스킬이 `chat-engine.md` 절차로 이 엔진을 불러와 쓰기 시작합니다(설치·인터넷 접속 없음).
 Claude Code·Cowork에서 MCP 서버가 뜨지 않을 때(`uv`가 없을 때 등)도 같은 경로를 씁니다. 환경의 Python 3.10 이상에
-`lxml`이 있어야 하며, 새 문서 만들기는 `pydantic`·`cryptography`도 있어야 합니다. 없으면 스킬이 사용자 동의를 받은 뒤
+`lxml`이 있어야 하며, 표 라벨 칸 채우기·새 문서 만들기는 `pydantic`(2.11 이상)도 있어야 합니다. 없으면 스킬이 사용자 동의를 받은 뒤
 같은 Python에 그 패키지만 설치합니다(네트워크가 막힌 환경에서는 알리고 멈춥니다). 엔진 사본은 손으로
 고치지 않습니다. `plugins-dist` 작업이 `server/uv.lock`을 다시 잠글 때(`scripts/refresh_claude_runtime.py`) 같은 wheel에서 다시 풀고(`scripts/vendor_claude_engine.py`) 파일마다 해시를 `engine/VENDOR.json`에 남기므로,
 MCP 서버와 채팅 경로는 항상 같은 엔진 버전으로 함께 바뀝니다.
@@ -161,9 +160,9 @@ codex plugin marketplace upgrade
 
 | 구분 | 의미 | 현재 값 |
 |---|---|---|
-| 완전한 공개 트레인 | 현재 공개 릴리스 — 실제 설치까지 관찰한 조합 | `python-hwpx 7.0.0` · `python-hwpx-automation 8.0.0` · `hwpx-plugin 8.0.0` |
+| 완전한 공개 트레인 | 현재 공개 릴리스 — 실제 설치까지 관찰한 조합 | `python-hwpx 7.0.3` · `python-hwpx-automation 8.0.2` · `hwpx-plugin 8.0.2` |
 | 최소 호환 버전 | 도구 계약이 구성요소마다 따로 선언한 하한. 함께 설치되는 조합이 아님 — `python-hwpx` 7.x와 함께 설치되는 `python-hwpx-automation`은 8.x이고, 7.2~7.5는 `python-hwpx<7`을 요구 | `python-hwpx >= 7.0.0` · `python-hwpx-automation >= 7.2.0` · skill `>= 2.0.0` |
-| 검증 좌표 | 이 플러그인 후보가 함께 검증할 정확 조합. `HWPX_STACK_CHANNEL=verified`를 주면 이 조합만 설치하고 갱신하지 않음 | `python-hwpx 7.0.3` · `python-hwpx-automation 8.0.2` |
+| 검증 좌표 | 이 플러그인 릴리스가 함께 검증한 정확 조합. `HWPX_STACK_CHANNEL=verified`를 주면 이 조합만 설치하고 갱신하지 않음 | `python-hwpx 7.0.3` · `python-hwpx-automation 8.0.2` |
 | 플러그인 설치 제약 | Codex 번들 런처가 설치하고 하루 1회 자동 갱신하는 창 — 같은 메이저 안의 최신. Claude Code는 이 창 안의 한 조합을 `uv.lock`으로 고정(검증 좌표와 다를 수 있음. 값은 번들 `server/pyproject.toml`)하고 `oracle`을 번들의 `render` 그룹으로 뺀 `python-hwpx-automation[mcp,preview]`로 설치. `preview`는 미리보기 수식을 MathML로 그리는 `latex2mathml`이고 어느 호스트에서나 설치 | `python-hwpx[preview]>=7.0.3,<8` · `python-hwpx-automation[mcp,oracle,preview]>=8.0.2,<9` |
 
 - 코어 성숙도: 현재 공개 코어의 패키지 분류는 `Development Status :: 5 - Production/Stable`, 이전 공개 트레인의

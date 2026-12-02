@@ -7,7 +7,7 @@ Claude Code·Cowork에서 MCP 서버가 뜨지 않았을 때(`uv`가 없거나 �
 들어 있다(버전과 파일 해시는 `engine/VENDOR.json`). MCP 서버가 쓰는 것과 같은 버전이다. Python 3.10용 `tomli`도
 함께 있다. 아래 시작 블록은 이 폴더를 `sys.path` 맨 앞에 넣어 불러올 뿐, 아무것도 설치하지 않고 인터넷에 접속하지 않는다.
 엔진(`python-hwpx`·`python-hwpx-automation`)을 `pip install`로 따로 받지 않는다. 엔진이 쓰는 `lxml`은 실려 있지
-않으므로 코드 실행 환경에 있어야 하고, 새 문서 만들기·표 라벨 칸 채우기는 `pydantic`·`cryptography`도 있어야 한다.
+않으므로 코드 실행 환경에 있어야 하고, 새 문서 만들기·표 라벨 칸 채우기는 `pydantic`(2.11 이상)도 있어야 한다.
 없을 때의 절차는 아래 "필요한 패키지가 없을 때"에 있다.
 
 ## 1. 시작 — 대화마다 한 번
@@ -39,7 +39,7 @@ if sys.version_info < (3, 10):
 ENGINE = os.path.abspath(os.path.join(SKILL_DIR, "engine"))
 with open(os.path.join(ENGINE, "VENDOR.json"), encoding="utf-8") as handle:
     EXPECTED = {w["distribution"]: w["version"] for w in json.load(handle)["wheels"]}
-MISSING = [name for name in ("lxml", "pydantic", "cryptography") if importlib.util.find_spec(name) is None]
+MISSING = [name for name in ("lxml", "pydantic") if importlib.util.find_spec(name) is None]
 if "lxml" in MISSING:
     raise SystemExit(f"이 Python({sys.executable})에 lxml이 없어 엔진을 쓸 수 없다. 없는 패키지: {MISSING}. "
                      "chat-engine.md의 '필요한 패키지가 없을 때'를 따른다.")
@@ -65,7 +65,7 @@ try:
     from hwpx_automation import api  # noqa: F401  (패키지만으로는 pydantic 유무를 알 수 없다)
     AUTOMATION = hwpx_automation.__version__ == EXPECTED["python-hwpx-automation"]
     AUTOMATION_NOTE = "" if AUTOMATION else f"버전 불일치 {hwpx_automation.__version__}"
-except ImportError as exc:  # pydantic·cryptography가 없는 환경
+except ImportError as exc:  # pydantic이 없는 환경
     AUTOMATION, AUTOMATION_NOTE = False, f"{exc}; 없는 패키지 {MISSING}"
 
 IN_DIR = next((d for d in ("/mnt/user-data/uploads", "/mnt/data") if os.path.isdir(d)), os.getcwd())
@@ -84,14 +84,14 @@ print("결과 폴더:", OUT_DIR)
 
 ### 필요한 패키지가 없을 때
 
-엔진 자체는 스킬에 들어 있고, 환경에서 빌리는 것은 `lxml`(필수)과 `pydantic`·`cryptography`(새 문서 만들기)뿐이다.
+엔진 자체는 스킬에 들어 있고, 환경에서 빌리는 것은 `lxml`(필수)과 `pydantic`(표 라벨 칸 채우기·새 문서 만들기)뿐이다.
 
 1. 사용자에게 없는 패키지와 이유를 말하고 **설치해도 되는지 묻는다.** 동의 없이 설치하지 않는다.
 2. 동의하면 시작 블록이 출력한 **같은 Python**으로 PyPI에서 그 패키지만 설치하고, 시작 블록을 다시 실행한다.
 
    ```python
    import subprocess, sys
-   need = MISSING or ["lxml", "pydantic", "cryptography"]
+   need = MISSING or ["lxml", "pydantic"]
    done = subprocess.run([sys.executable, "-m", "pip", "install", "--user", *need], capture_output=True, text=True)
    print(done.returncode, (done.stdout + done.stderr)[-1500:])
    ```
