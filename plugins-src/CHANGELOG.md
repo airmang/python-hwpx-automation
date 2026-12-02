@@ -10,6 +10,12 @@
   python-hwpx-automation 8.0은 `cryptography` 없이 설치되고 돌아가는데, 시작 블록이 없는 패키지로 세어 사용자에게 설치를
   권할 수 있었습니다. 필요한 패키지는 `lxml`(필수)과 `pydantic` 2.11 이상(표 라벨 칸 채우기·새 문서 만들기)입니다.
   채팅 모의 실행(`lxml`·`pydantic`만 깐 Python 3.12, 인덱스 차단) 15/15와 탐색·가림·`lxml`만·`lxml` 없음 검사를 통과했습니다.
+- 스킬 본문(`SKILL.md`)을 24,000바이트 안으로 줄입니다. Antigravity(`agy plugin install`이 Claude 번들을 그대로 변환해 설치)는
+  스킬 본문의 앞 24,000바이트만 읽어서, 지금 본문(빌드 후 약 29,000바이트)의 끝인 참조 인덱스가 잘렸습니다.
+  편집 루프 세 절(낯선 문서 구조 편집·블루프린트 이식·확정 좌표 편집)을 새 참조 문서
+  `references/workflows-edit-loops.md`로 옮기고 본문에는 요약과 링크를 남깁니다. 같은 참조로 가는 라우팅 표 행을 합치고
+  참조 인덱스 설명을 줄였습니다. 도구 이름과 참조 링크는 하나도 빠지지 않습니다.
+  `scripts/check_bundle_limits.py`가 호스트 번들마다 본문 24,000바이트 한도를 검사합니다.
 - `scripts/zip_replace_all.py`와 `scripts/fix_namespaces.py`가 python-hwpx 공개 API(`hwpx.patch.replace_package_text`,
   `hwpx.tools.repair.normalize_package_namespaces`)의 얇은 래퍼가 됩니다(airmang/python-hwpx-automation#243, #62를 이음).
   스크립트가 ZIP·XML을 직접 다시 쓰지 않으므로, 자체 줄 배치 캐시 정규식이 주석 안의 글까지 지우던 일이 없어집니다.

@@ -12,6 +12,11 @@ one ordinary core or automation release that adds a few modules does not break
 the next bundle build: it fails at 481 files, while the directory only rejects
 at 513.
 
+It also keeps every host bundle's ``skills/hwpx/SKILL.md`` body (after the YAML
+frontmatter) at or under 24,000 bytes: Antigravity loads only the first 24,000
+bytes of a skill body (``agy plugin validate`` warns past that), and the Claude
+bundle installs there unchanged (``agy plugin install <tree URL>`` converts it).
+
 Two modes:
 
 * default: check the built bundle ``plugins/claude/hwpx-plugin`` (after
@@ -39,6 +44,8 @@ ENGINE_REL = Path("skills") / "hwpx" / "engine"
 MAX_FILE_BYTES = 256 * 1024
 MAX_PLUGIN_FILES = 512
 DEFAULT_MIN_HEADROOM = 32
+# Antigravity reads only this much of a SKILL.md body (agy 1.5.22 `plugin validate`).
+MAX_SKILL_BODY_BYTES = 24_000
 # Kept by vendoring besides the two packages: dist-info METADATA/LICENSE/NOTICE
 # per engine wheel, the two core documents, VENDOR.json, and tomli (4 modules +
 # METADATA + LICENSE). Measured on the 6.12/7.5 engine.
@@ -80,6 +87,21 @@ def _count_problems(total: int, min_headroom: int) -> list[str]:
     return []
 
 
+def skill_body_problems(plugins_root: Path) -> list[str]:
+    problems = []
+    for skill in sorted(plugins_root.glob("*/*/skills/*/SKILL.md")):
+        raw = skill.read_bytes()
+        end = raw.find(b"\n---", 4) if raw.startswith(b"---") else -1
+        body = raw[end + 4:] if end != -1 else raw
+        rel = skill.relative_to(plugins_root).as_posix()
+        if len(body) > MAX_SKILL_BODY_BYTES:
+            problems.append(f"{rel} body is {len(body)} bytes (> {MAX_SKILL_BODY_BYTES}, what Antigravity loads); "
+                            "move detail into references/")
+        else:
+            print(f"{rel}: body {len(body)} bytes (limit {MAX_SKILL_BODY_BYTES})")
+    return problems
+
+
 def check_built(bundle: Path, min_headroom: int) -> list[str]:
     if not bundle.is_dir():
         return [f"{bundle} missing; run scripts/build_hwpx_plugins.py first"]
@@ -89,6 +111,7 @@ def check_built(bundle: Path, min_headroom: int) -> list[str]:
         for p in files if p.stat().st_size > MAX_FILE_BYTES
     ]
     problems += _count_problems(len(files), min_headroom)
+    problems += skill_body_problems(bundle.parents[1])
     print(f"built bundle: {len(files)} files (headroom {MAX_PLUGIN_FILES - len(files)}), largest "
           f"{max((p.stat().st_size for p in files), default=0)} bytes")
     return problems
