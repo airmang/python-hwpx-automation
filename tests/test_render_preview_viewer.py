@@ -71,6 +71,7 @@ def test_render_preview_default_omits_viewer_block(tmp_path: Path) -> None:
         "visualReviewPath",
         "mode",
         "pageCount",
+        "pageCountAuthority",
         "pages",
         "screenshots",
         "screenshotEngine",

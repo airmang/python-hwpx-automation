@@ -779,6 +779,62 @@ __all__ = [
 ]
 
 
+_HP_NS = "{http://www.hancom.co.kr/hwpml/2011/paragraph}"
+_LIST_HEADS = {"OUTLINE": "outline", "NUMBER": "number", "BULLET": "bullet"}
+
+
+def numbered_fill_targets(document: Any) -> list[dict[str, Any]]:
+    """Table cell paragraphs this write filled whose paragraph shape has a number, bullet or outline head:
+    Hancom draws a number such as ``가)`` or ``1)`` before the value, which no text extraction shows (a filled
+    application form, 2026-12-01; Mac Hancom draws ``1) 수원`` for an outline-level-3 paragraph).
+
+    A paragraph counts as filled when it has text but no line layout cache in a section whose other
+    paragraphs have one: Hancom saves every paragraph with a cache and python-hwpx drops the cache of each
+    paragraph whose text it changes. Each entry: ``paragraphId``, ``section`` (from 0), ``text`` (the first
+    40 characters), ``head`` (outline, number or bullet) and ``level``."""
+
+    found: list[dict[str, Any]] = []
+    styles = getattr(document, "styles", None)
+    shapes: dict[str, Any] = {}
+    for index, section in enumerate(getattr(document, "sections", ())):
+        root = section.element
+        if next(root.iter(f"{_HP_NS}linesegarray"), None) is None:
+            continue  # never laid out by Hancom: nothing tells a filled paragraph from the rest
+        for cell in root.iter(f"{_HP_NS}tc"):
+            for paragraph in cell.iter(f"{_HP_NS}p"):
+                if paragraph.find(f"{_HP_NS}linesegarray") is not None:
+                    continue
+                text = "".join(t.text or "" for t in paragraph.iter(f"{_HP_NS}t")).strip()
+                ref = paragraph.get("paraPrIDRef")
+                if not text or ref is None or styles is None:
+                    continue
+                if ref not in shapes:
+                    shapes[ref] = getattr(styles.paragraph_property(ref), "heading", None)
+                heading = shapes[ref]
+                head = _LIST_HEADS.get(str(getattr(heading, "type", "") or "").upper())
+                if head is None:
+                    continue
+                found.append({
+                    "paragraphId": paragraph.get("id"),
+                    "section": index,
+                    "text": text[:40],
+                    "head": head,
+                    "level": int(getattr(heading, "level", 0) or 0) + 1,
+                })
+    return found
+
+
+def numbered_fill_warning(entry: dict[str, Any]) -> str:
+    """One line for a :func:`numbered_fill_targets` entry, saying how to take the number away."""
+
+    return (
+        f"section {entry['section']}, cell paragraph {entry['text']!r}: its paragraph shape has a {entry['head']} "
+        f"head (level {entry['level']}), so Hancom draws a number or bullet such as 가) or 1) before the value "
+        "(text extraction does not show it). If the form did not mean one, take it away with apply_document_commands "
+        "set listHead \"none\" on that paragraph (python-hwpx: paragraph.set_numbering(None)) (fill-target-numbered)"
+    )
+
+
 def flow_tables_cut_at_page_end(document: Any) -> list[dict[str, Any]] | None:
     """Let each body table Hancom would cut at a page end run across pages, through python-hwpx's
     ``doc.tables.fix_page_overflow()``; return what each fixed table was (``tableId``, ``treatAsChar``,

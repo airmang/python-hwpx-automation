@@ -13,7 +13,6 @@ from hwpx_automation.office.agent.model import (
     AgentContractError,
     AgentError,
     AgentNode,
-    NODE_PROPERTY_CATALOG_V1,
     NODE_PROPERTY_CATALOG_V2,
     agent_contract_manifest,
     validate_agent_batch,
@@ -72,8 +71,8 @@ def test_agent_node_golden_shape_is_bounded_and_explicit() -> None:
             "unsupportedChildren": 0,
             "truncatedChildren": 0,
         },
-        "readableProperties": list(NODE_PROPERTY_CATALOG_V1["paragraph"]["readable"]),
-        "editableProperties": list(NODE_PROPERTY_CATALOG_V1["paragraph"]["editable"]),
+        "readableProperties": list(NODE_PROPERTY_CATALOG_V2["paragraph"]["readable"]),
+        "editableProperties": list(NODE_PROPERTY_CATALOG_V2["paragraph"]["editable"]),
         "operations": ["set", "add", "remove", "move", "copy"],
         "revision": REVISION,
     }
@@ -215,7 +214,7 @@ def test_contract_manifest_is_deterministic_and_freezes_v1_surface() -> None:
     assert v1["nodeKinds"]["run"]["operations"] == ["set", "add", "remove", "copy"]
     manifest = agent_contract_manifest()
     encoded = json.dumps(manifest, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode()
-    assert hashlib.sha256(encoded).hexdigest() == "85435883e8136dbd8bf5d2042ae904396555515089dcb2fb56db07ef79890dc9"
+    assert hashlib.sha256(encoded).hexdigest() == "94dfe11887a2c9a12c1c80d11f462a5672589b4f9cfc9dcdd20a7a9ce1f6f2e1"
     assert manifest["schemas"]["command"] == "hwpx.agent-command/v2"
     assert manifest["nodeKinds"]["run"]["operations"] == ["set"]
     assert manifest["nodeKinds"]["text"]["operations"] == ["set", "add", "remove", "move", "copy"]

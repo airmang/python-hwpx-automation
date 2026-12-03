@@ -3818,6 +3818,7 @@
           "hidden_comment"
         ],
         "stats": {
+          "blankColoredTexts": 0,
           "blankDeleteTexts": 32,
           "blankModifyTexts": 151,
           "errors": 184,
@@ -3998,6 +3999,7 @@
           "hidden_comment"
         ],
         "stats": {
+          "blankColoredTexts": 0,
           "blankDeleteTexts": 0,
           "blankModifyTexts": 0,
           "errors": 0,
@@ -4487,7 +4489,36 @@
       },
       "residue": {
         "errors": [],
-        "needsReview": [],
+        "needsReview": [
+          {
+            "kind": "colored_example_residue",
+            "location": "§0¶1 표1 r0c1",
+            "severity": "needs_review",
+            "signal": "blank의 red 색 글자가 같은 색으로 그대로 남음(양식의 색 예시·안내일 수 있음)",
+            "textPreview": "(온라인)"
+          },
+          {
+            "kind": "colored_example_residue",
+            "location": "§0¶1 표1 r0c1",
+            "severity": "needs_review",
+            "signal": "blank의 red 색 글자가 같은 색으로 그대로 남음(양식의 색 예시·안내일 수 있음)",
+            "textPreview": "16:00"
+          },
+          {
+            "kind": "colored_example_residue",
+            "location": "§0¶1 표1 r1c1",
+            "severity": "needs_review",
+            "signal": "blank의 red 색 글자가 같은 색으로 그대로 남음(양식의 색 예시·안내일 수 있음)",
+            "textPreview": "(지  면)"
+          },
+          {
+            "kind": "colored_example_residue",
+            "location": "§0¶34 표10 r9c2",
+            "severity": "needs_review",
+            "signal": "blank의 green 색 글자가 같은 색으로 그대로 남음(양식의 색 예시·안내일 수 있음)",
+            "textPreview": "공공부문 인공지능 대전환"
+          }
+        ],
         "notScanned": [
           {
             "place": "document_info",
@@ -4517,10 +4548,11 @@
           "hidden_comment"
         ],
         "stats": {
+          "blankColoredTexts": 4,
           "blankDeleteTexts": 0,
           "blankModifyTexts": 0,
           "errors": 0,
-          "needsReview": 0,
+          "needsReview": 4,
           "paragraphs": 114
         }
       },
@@ -4633,6 +4665,6 @@
   },
   "frozenFrom": "python-hwpx 503d652a730c6d9e4ab27c274a641684dbf77cb7",
   "note": "Outputs of the core 4.x guidance/residue/score callables on the checked-in wild forms, recorded before those modules are removed. The gate compares the canonical automation owner against this record instead of against a live copy.",
-  "residueRefrozen": "automation 8.1 (#245): inspect_fill_residue also reads headers, footers, notes, memos, master pages and hidden comments, and its report names the places it read (scanned) and did not (notScanned). Only those keys and the paragraph count moved on these forms; guidance and score are the core 4.x record.",
+  "residueRefrozen": "automation 8.1 (#245): inspect_fill_residue also reads headers, footers, notes, memos, master pages and hidden comments, and its report names the places it read (scanned) and did not (notScanned). Only those keys and the paragraph count moved on these forms; guidance and score are the core 4.x record. 087: a text in the colour the legend says to delete is an error only while it is still in that colour (the same text in another colour is needs_review), and a coloured run of the blank left in its colour without a legend is needs_review (colored_example_residue); stats gained blankColoredTexts. On these forms only public_official_table gained four colored_example_residue entries (produced is the blank itself).",
   "schemaVersion": "hwpx.wild-form-parity-golden/v1"
 }

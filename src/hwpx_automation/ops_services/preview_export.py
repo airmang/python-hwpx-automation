@@ -16,6 +16,7 @@ from ..hwp_converter import HwpConversionError, convert_hwp_to_hwpx
 from ..preview import latex2mathml_available as _latex2mathml_available
 from ..preview import render_document_viewer as render_hwpx_document_viewer
 from ..preview import render_layout_preview as render_hwpx_layout_preview
+from ..preview_output_models import PAGE_COUNT_IS_ESTIMATE
 from ..preview._chrome import capture_page as capture_chrome_page
 from ..upstream import (
     export_document,
@@ -491,11 +492,11 @@ class PreviewExportService:
             "manifestPath": self._context._relative_path(manifest_path),
             "visualReviewPath": self._context._relative_path(evidence_path),
             "mode": mode,
-            "pageCount": len(pages),
+            "pageCount": len(pages), "pageCountAuthority": "estimate",  # never Hancom's: PAGE_COUNT_IS_ESTIMATE
             "pages": pages,
             "screenshots": screenshots,
             "screenshotEngine": screenshot_engine,
-            "warnings": list(preview.warnings),
+            "warnings": [*preview.warnings, PAGE_COUNT_IS_ESTIMATE],
             "suggestion": suggestion,
         }
         if viewer:

@@ -80,7 +80,8 @@ def is_form_instruction(text: str) -> bool:
 
 
 # ── 색 범례 ────────────────────────────────────────────────────────
-_LEGEND_HINT = re.compile(r"글씨|글자")
+# "예시": a form saying which coloured text is its example, as 「예시안(청색) 지우고 작성」 (교육청 신청 양식, 2026-12-01).
+_LEGEND_HINT = re.compile(r"글씨|글자|예시")
 _COLOR_WORDS: dict[str, str] = {
     "검정": "black",
     "검은": "black",
@@ -96,7 +97,7 @@ _COLOR_WORDS: dict[str, str] = {
 _ACTION_WORDS: list[tuple[re.Pattern[str], str]] = [
     (re.compile(r"그대로|유지"), "keep"),
     (re.compile(r"수정"), "modify"),
-    (re.compile(r"삭제"), "delete"),
+    (re.compile(r"삭제|지우"), "delete"),
 ]
 
 

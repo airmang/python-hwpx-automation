@@ -79,6 +79,7 @@ def _fake_manifest_with_image() -> dict:
         "visualReviewPath": "doc-preview/visual-review.json",
         "mode": "pages",
         "pageCount": 1,
+        "pageCountAuthority": "estimate",
         "pages": [{"index": 0}],
         "screenshots": [
             {

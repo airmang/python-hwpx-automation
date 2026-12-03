@@ -173,10 +173,10 @@ def test_private_story_path_keeps_public_catalog_and_projection_frozen() -> None
         "sha256:e1991f8cf51f9aa5f63f2d70139f98b7d418d16c3b80519cc7bae64eee1dc5f5"
     )
     assert catalog_hash() == (
-        "sha256:830c254f00328a89833ca42b5712050c2586905aef05d3951dcdc2148362e040"
+        "sha256:da26dcda2e6efdb56c4cbc83b63ed5b3bd11173cbe9eba260e48a3d7d1f1aa53"
     )
     assert hashlib.sha256(manifest).hexdigest() == (
-        "85435883e8136dbd8bf5d2042ae904396555515089dcb2fb56db07ef79890dc9"
+        "94dfe11887a2c9a12c1c80d11f462a5672589b4f9cfc9dcdd20a7a9ce1f6f2e1"
     )
 
     with pytest.raises(AgentContractError) as id_error:

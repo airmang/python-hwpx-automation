@@ -22,7 +22,13 @@ from hwpx.quality import SavePipeline
 
 from ._batch_publication import BatchPublication
 from ._text_scope import TextScope
-from ...upstream import content_seed, flow_tables_cut_at_page_end, stamp_save_dates
+from ...upstream import (
+    content_seed,
+    flow_tables_cut_at_page_end,
+    numbered_fill_targets,
+    numbered_fill_warning,
+    stamp_save_dates,
+)
 from .catalog import catalog_hash
 from .document import HwpxAgentDocument, NodeRecord, TextRange, place
 from .model import (
@@ -82,7 +88,12 @@ _TABLE_ALIGNMENTS = frozenset({"LEFT", "CENTER", "RIGHT", "INSIDE", "OUTSIDE"})
 _TABLE_PAGE_SPLITS = frozenset({"CELL", "TABLE", "NONE"})
 _VERTICAL_ALIGNMENTS = frozenset({"TOP", "CENTER", "BOTTOM"})
 #: Properties that take one of a fixed set of upper-case names (``alignment`` depends on the kind).
-_ENUM_PROPERTIES = {"verticalAlignment": _VERTICAL_ALIGNMENTS, "pageSplit": _TABLE_PAGE_SPLITS}
+#: ``listHead`` is read as none/outline/number/bullet and set only to "none" (the head is taken away).
+_ENUM_PROPERTIES = {
+    "verticalAlignment": _VERTICAL_ALIGNMENTS,
+    "pageSplit": _TABLE_PAGE_SPLITS,
+    "listHead": frozenset({"NONE"}),
+}
 #: Notes sit in an hp:ctrl: Hancom drops a note outside one and crashes on an empty one.
 _NOTE_TAGS = frozenset({"footNote", "endNote"})
 _SHAPE_KINDS = frozenset({"line", "rect", "ellipse", "arc", "polygon", "curve", "connectLine"})
@@ -956,6 +967,8 @@ def _apply_set_paragraph(document: HwpxDocument, native: Any, properties: Mappin
             ) from exc
     if "style" in properties:
         native.style_id_ref = _style_id(document, properties["style"])
+    if "listHead" in properties:  # validated: "none" -- no number, bullet or outline level before the text
+        native.set_numbering(None)
     format_kwargs: dict[str, Any] = {}
     if "alignment" in properties:
         format_kwargs["alignment"] = properties["alignment"]
@@ -1854,6 +1867,7 @@ def _apply_document_commands(
                 publication,
             )
             _report_table_page_flow(candidate_data, document, candidate_revision, verification, command_results, flowed)
+            _report_numbered_fill_targets(document, candidate_revision, verification, command_results)
             if not normalized["dryRun"]:
                 publication.keep_replaced_output(candidate_data, verification)
 
@@ -1889,6 +1903,44 @@ __all__ = [
     "IdempotencyStore",
     "apply_document_commands",
 ]
+
+
+def _report_numbered_fill_targets(
+    document: HwpxDocument,
+    revision: str,
+    verification: dict[str, Any],
+    command_results: Sequence[Mapping[str, Any]],
+) -> None:
+    """Report the cell paragraphs this batch filled that Hancom draws a number or bullet before
+    (``verificationReport.numberedFillTargets``, each with its path and the ``set`` that takes the head away),
+    and say so on each command result that wrote into one."""
+
+    numbered = numbered_fill_targets(document)
+    paths = {
+        str(record.attributes.get("id")): record.path
+        for record in HwpxAgentDocument.from_document(document, revision=revision).records
+        if record.kind == "paragraph" and record.attributes.get("id")
+    } if numbered else {}
+    entries = []
+    for entry in numbered:
+        path = paths.get(str(entry.get("paragraphId")))
+        entries.append({
+            **entry,
+            "path": path,
+            "suggestedCommand": (
+                {"op": "set", "path": path, "properties": {"listHead": "none"}} if path else None
+            ),
+        })
+        if not path:
+            continue
+        for result in command_results:
+            touched = [str(result.get(key) or "") for key in ("path", "parentPath")]
+            warnings = result.get("warnings")
+            if isinstance(warnings, list) and any(
+                item == path or path.startswith(item + "/") or item.startswith(path + "/") for item in touched if item
+            ):
+                warnings.append(f"{path}: {numbered_fill_warning(entry)}")
+    verification["numberedFillTargets"] = entries
 
 
 def _report_table_page_flow(

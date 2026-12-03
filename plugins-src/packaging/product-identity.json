@@ -10,7 +10,7 @@
       "compatibilityDistribution": "hwpx-mcp-server",
       "compatibility": "8.1.0",
       "plugin": "8.1.0",
-      "contractHash": "0b00885ed2e90541"
+      "contractHash": "4e596c1766fce332"
     },
     "currentPublic": {
       "pythonHwpx": "7.0.3",
@@ -110,7 +110,7 @@
     "pythonHwpx": "7.0.3",
     "automation": "8.1.0",
     "plugin": "8.1.0",
-    "contractHash": "0b00885ed2e90541",
+    "contractHash": "4e596c1766fce332",
     "verifiedAt": "2026-09-28"
   },
   "installConstraint": {

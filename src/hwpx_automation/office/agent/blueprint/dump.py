@@ -15,7 +15,13 @@ from hwpx.oxml.namespaces import HH, OPF_NS
 
 from ..catalog import catalog_hash
 from ..document import HwpxAgentDocument, NodeRecord
-from ..model import AGENT_CATALOG_SCHEMA_V2, NODE_KINDS, TABLE_PAGE_FLOW_PROPERTIES, AgentContractError
+from ..model import (
+    AGENT_CATALOG_SCHEMA_V2,
+    NODE_KINDS,
+    PARAGRAPH_LIST_PROPERTIES,
+    TABLE_PAGE_FLOW_PROPERTIES,
+    AgentContractError,
+)
 from .bundle import (
     ALLOWED_MEDIA_TYPES,
     build_blueprint_bundle,
@@ -304,32 +310,28 @@ def _first_descendant(element: Any, kind: str) -> Any | None:
     return next((child for child in element.iter() if _local_name(child) == kind), None)
 
 
+#: Summary keys a blueprint leaves out, by node kind.
+#: - section: the part filename is a package coordinate and the one-based index a source-document one; replay
+#:   may append the section at a different target index.
+#: - cell, row: row/column and the row index are source-document addresses; the graph order and spans carry
+#:   the portable structure, and replay may insert at a different target address.
+#: - table, paragraph: page flow (treatAsChar, pageSplit, repeatHeader, headerRows) and the list head
+#:   (listHead) are read and set by agent-command v2 only; blueprints made before they existed replay and
+#:   compare as they did.
+_NOT_PORTABLE: dict[str, tuple[str, ...]] = {
+    "section": ("partId", "index"),
+    "cell": ("row", "column"),
+    "row": ("index",),
+    "table": TABLE_PAGE_FLOW_PROPERTIES,
+    "paragraph": PARAGRAPH_LIST_PROPERTIES,
+}
+
+
 def _portable_properties(record: NodeRecord) -> dict[str, Any]:
     properties = dict(record.summary)
-    if record.kind == "section":
-        # The section part filename is an implementation/package coordinate,
-        # and its one-based index is a source-document coordinate. Neither is
-        # a portable construction property: replay may append the section at a
-        # different target index.
-        properties.pop("partId", None)
-        properties.pop("index", None)
-    elif record.kind == "cell":
-        # Row/column are source-document addresses. The graph order and spans
-        # carry the portable structure, while replay may insert the cell's row
-        # at a different target address.
-        properties.pop("row", None)
-        properties.pop("column", None)
-    elif record.kind == "row":
-        # Like cell addresses, the row index is determined by the target
-        # insertion point and is not part of the portable row payload.
-        properties.pop("index", None)
-    elif record.kind == "table":
-        # A table's page flow (treatAsChar, pageSplit, repeatHeader, headerRows) is read and set
-        # by agent-command v2 but is not part of the blueprint payload: blueprints made before
-        # it existed replay and compare as they did.
-        for name in TABLE_PAGE_FLOW_PROPERTIES:
-            properties.pop(name, None)
-    elif record.kind == "picture":
+    for name in _NOT_PORTABLE.get(record.kind, ()):
+        properties.pop(name, None)
+    if record.kind == "picture":
         pos = _first_descendant(record.native, "pos")
         if pos is not None:
             properties["treatAsChar"] = str(pos.get("treatAsChar", "1")) not in {"0", "false", "False"}
