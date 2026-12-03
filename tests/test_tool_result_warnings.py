@@ -32,7 +32,8 @@ from hwpx_automation.upstream import HwpxDocument
 CORE_WARNING_SITES: dict[str, tuple[int, str]] = {
     "document.py": (2, "opening an .hwp: content not converted / damage read past -- every tool that opens .hwp (test_hwp_conversion_*)"),
     "opc/package.py": (3, "a package notice on open (any tool opening it); doc.package.save -- no tool calls it"),
-    "oxml/paragraph.py": (2, "add_shape/add_control producing what Hancom refuses -- no tool adds raw shapes or controls"),
+    "oxml/section.py": (1, "a section holding more than one hp:secPr (the first is used; Hancom saves one) -- set_page_setup, set_page_number on such a document"),
+    "oxml/paragraph.py": (2,"add_shape/add_control producing what Hancom refuses -- no tool adds raw shapes or controls"),
     "patch.py": (2, "byte patch: refused ops with partial (DeprecationWarning, not forwarded) and the write notice -- byte_preserving_patch, apply_body_ops"),
     "tools/archive_cli.py": (2, "the hwpx-archive command line -- no tool"),
     "_document/layout.py": (1, "a header/footer that replaces a page number or text -- set_header_footer (test_a_footer_that_drops_the_page_number_says_so)"),
