@@ -9,7 +9,7 @@
   },
   "target": {
     "release": "8.1.0",
-    "contractHash": "0b00885ed2e90541",
+    "contractHash": "4e596c1766fce332",
     "defaultToolCount": 128,
     "advancedToolCount": 136,
     "skillRequiredToolCount": 29
@@ -48,6 +48,7 @@
       "apply_evalplan_fill",
       "apply_form_fill",
       "apply_table_ops",
+      "render_preview",
       "verify_form_fill"
     ],
     "changedDescriptions": [
@@ -144,7 +145,7 @@
     "minMcpVersion": "7.2.0",
     "minSkillVersion": "2.0.0"
   },
-  "note": "Tool results say one thing and only what was looked at (hwpx-automation 8.1, python-hwpx#834 promises 2-3). ok means the call finished the asked work; verify_/inspect_/check_ tools answer with status verified|failed|unverified and null verdict fields when nothing was measured; ok:false reports become MCP errors with refusalCode/failedStepId in details; dry_run gives the same verdict as the real call (#244, #246). Read, find and check tools report scanned/notScanned places and outOfScopeMatches; get_table_text returns the logical grid with merged[]; doc_diff compares off-body paragraphs (#245). Text-returning read tools take one mask argument and hwpx_to_html masks by default (docs/masking-contract.md, #248). The table node reads and sets page-boundary placement and tables Hancom would cut at a page end are flowed on save (#264). Tool names, counts, profiles and floors are unchanged. 'changes' lists per-tool notes, including tools whose result meaning changed without a schema change.",
+  "note": "Tool results say one thing and only what was looked at (hwpx-automation 8.1, python-hwpx#834 promises 2-3). ok means the call finished the asked work; verify_/inspect_/check_ tools answer with status verified|failed|unverified and null verdict fields when nothing was measured; ok:false reports become MCP errors with refusalCode/failedStepId in details; dry_run gives the same verdict as the real call (#244, #246). Read, find and check tools report scanned/notScanned places and outOfScopeMatches; get_table_text returns the logical grid with merged[]; doc_diff compares off-body paragraphs (#245). Text-returning read tools take one mask argument and hwpx_to_html masks by default (docs/masking-contract.md, #248). The table node reads and sets page-boundary placement and tables Hancom would cut at a page end are flowed on save (#264). render_preview says its page count is an estimate (pageCountAuthority) and the agent catalog reads and clears a paragraph's list head (listHead), warning when a filled cell carries one (#276). Tool names, counts, profiles and floors are unchanged. 'changes' lists per-tool notes, including tools whose result meaning changed without a schema change.",
   "changes": [
     {
       "tool": "find_text",
@@ -847,6 +848,36 @@
       "kind": "description",
       "change": "PNG를 만드는 조건과 embed_images가 싣는 페이지의 조건을 더했다.",
       "issue": "python-hwpx#833"
+    },
+    {
+      "tool": "render_preview",
+      "kind": "output",
+      "change": "pageCountAuthority(늘 \"estimate\")를 더하고 warnings에 page-count-is-estimate를 싣는다: 쪽 수는 엔진 추정이고 한/글 쪽 수는 hwpx render-pdf로 잰다.",
+      "issue": "python-hwpx-automation#276"
+    },
+    {
+      "tool": "apply_document_commands",
+      "kind": "description",
+      "change": "공유 에이전트 카탈로그 v2의 paragraph에 listHead(읽기, 설정은 \"none\"만)를 더해 카탈로그 sha256이 바뀌었다. listHead=none은 문단 번호·글머리를 뗀다.",
+      "issue": "python-hwpx-automation#276"
+    },
+    {
+      "tool": "get_document_node",
+      "kind": "description",
+      "change": "공유 에이전트 카탈로그 v2의 paragraph에 listHead(읽기, 설정은 \"none\"만)를 더해 카탈로그 sha256이 바뀌었다. listHead=none은 문단 번호·글머리를 뗀다.",
+      "issue": "python-hwpx-automation#276"
+    },
+    {
+      "tool": "query_document_nodes",
+      "kind": "description",
+      "change": "공유 에이전트 카탈로그 v2의 paragraph에 listHead(읽기, 설정은 \"none\"만)를 더해 카탈로그 sha256이 바뀌었다. listHead=none은 문단 번호·글머리를 뗀다.",
+      "issue": "python-hwpx-automation#276"
+    },
+    {
+      "tool": "apply_document_commands",
+      "kind": "output",
+      "change": "번호·글머리 문단 모양이 걸린 표 칸을 채우면 command warnings에 fill-target-numbered를, verificationReport.numberedFillTargets에 그 칸과 suggestedCommand(listHead none)를 싣는다.",
+      "issue": "python-hwpx-automation#276"
     }
   ],
   "previous": {
@@ -4996,7 +5027,266 @@
         "description": "직인이 발신명의 끝글자에 규칙대로 찍혔는지 pass/fail 검사 (FR-003).\n\n한컴으로 렌더해 직인 이미지의 실제 위치를 발신명의 앵커와 비교합니다(중심 tol 이내 +\n의도치 않은 글자 가림 없음). 평가자가 그대로 돌릴 수 있는 차별적 검사 — 잘 찍힌 직인은\npass, 어긋난 직인은 fail. 오라클이 없으면 ``renderChecked=false`` 로 degrade 합니다."
       },
       "render_preview": {
-        "description": "레이아웃 충실 HTML과 headless browser PNG 프리뷰 산출물을 생성합니다.\n\nembed_images 가 참이면 각 페이지 PNG 를 인라인 이미지 콘텐츠 블록으로 함께\n반환해 (한컴/ComputerUse 없이) 모델이 레이아웃을 직접 볼 수 있습니다. 구조화\n매니페스트(JSON)는 structuredContent 로 그대로 유지됩니다.\n\nviewer 가 참이면 매니페스트에 자체완결 스크롤 문서 뷰어(수식은\npython-hwpx[preview] 설치 시 네이티브 MathML)를 workspace 안의\nviewer.html 로 쓰고 structuredContent.viewer 로 함께 반환합니다. 뷰어는\n래스터화와 독립이므로 가벼운 텍스트 경로에는 screenshot=\"off\" 와 함께\n쓰세요. viewer.equationRendering 은 MathML/latex/script 폴백 개수로 충실도\n티어를 정직하게 표면화합니다."
+        "description": "레이아웃 충실 HTML과 headless browser PNG 프리뷰 산출물을 생성합니다.\n\nembed_images 가 참이면 각 페이지 PNG 를 인라인 이미지 콘텐츠 블록으로 함께\n반환해 (한컴/ComputerUse 없이) 모델이 레이아웃을 직접 볼 수 있습니다. 구조화\n매니페스트(JSON)는 structuredContent 로 그대로 유지됩니다.\n\nviewer 가 참이면 매니페스트에 자체완결 스크롤 문서 뷰어(수식은\npython-hwpx[preview] 설치 시 네이티브 MathML)를 workspace 안의\nviewer.html 로 쓰고 structuredContent.viewer 로 함께 반환합니다. 뷰어는\n래스터화와 독립이므로 가벼운 텍스트 경로에는 screenshot=\"off\" 와 함께\n쓰세요. viewer.equationRendering 은 MathML/latex/script 폴백 개수로 충실도\n티어를 정직하게 표면화합니다.",
+        "outputSchema": {
+          "$defs": {
+            "RenderPreviewScreenshotEngine": {
+              "additionalProperties": false,
+              "properties": {
+                "available": {
+                  "title": "Available",
+                  "type": "boolean"
+                },
+                "backend": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "title": "Backend"
+                },
+                "executable": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "default": null,
+                  "title": "Executable"
+                },
+                "message": {
+                  "title": "Message",
+                  "type": "string"
+                },
+                "requested": {
+                  "title": "Requested",
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "requested",
+                "available",
+                "backend",
+                "message"
+              ],
+              "title": "RenderPreviewScreenshotEngine",
+              "type": "object"
+            },
+            "RenderPreviewViewer": {
+              "additionalProperties": false,
+              "description": "Self-contained scrollable document viewer, emitted only when ``viewer=True``.\n\nThe viewer HTML is always written to ``viewerPath`` inside the workspace; the\ninline ``html`` is a convenience copy that is dropped (``htmlOmitted``) when it\nexceeds the inline byte cap so the response can never balloon.\n``equationRendering`` reports the honest fidelity tier as MathML/latex/script\nfallback counts (Constitution IX).",
+              "properties": {
+                "byteSize": {
+                  "minimum": 0,
+                  "title": "Bytesize",
+                  "type": "integer"
+                },
+                "equationLibrary": {
+                  "enum": [
+                    "latex2mathml",
+                    "absent"
+                  ],
+                  "title": "Equationlibrary",
+                  "type": "string"
+                },
+                "equationRendering": {
+                  "additionalProperties": {
+                    "type": "integer"
+                  },
+                  "title": "Equationrendering",
+                  "type": "object",
+                  "properties": {}
+                },
+                "fidelityTier": {
+                  "title": "Fidelitytier",
+                  "type": "string"
+                },
+                "html": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "default": null,
+                  "title": "Html"
+                },
+                "htmlOmitted": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "default": null,
+                  "title": "Htmlomitted"
+                },
+                "pageCount": {
+                  "minimum": 0,
+                  "title": "Pagecount",
+                  "type": "integer"
+                },
+                "viewerPath": {
+                  "title": "Viewerpath",
+                  "type": "string"
+                },
+                "warnings": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "title": "Warnings",
+                  "type": "array"
+                }
+              },
+              "required": [
+                "viewerPath",
+                "byteSize",
+                "pageCount",
+                "warnings",
+                "fidelityTier",
+                "equationLibrary",
+                "equationRendering"
+              ],
+              "title": "RenderPreviewViewer",
+              "type": "object"
+            }
+          },
+          "additionalProperties": false,
+          "description": "Manifest carried in ``CallToolResult.structuredContent``.",
+          "properties": {
+            "generatedAt": {
+              "title": "Generatedat",
+              "type": "string"
+            },
+            "htmlPath": {
+              "title": "Htmlpath",
+              "type": "string"
+            },
+            "manifestPath": {
+              "title": "Manifestpath",
+              "type": "string"
+            },
+            "mode": {
+              "enum": [
+                "pages",
+                "long"
+              ],
+              "title": "Mode",
+              "type": "string"
+            },
+            "outputDir": {
+              "title": "Outputdir",
+              "type": "string"
+            },
+            "pageCount": {
+              "minimum": 0,
+              "title": "Pagecount",
+              "type": "integer"
+            },
+            "pages": {
+              "items": {
+                "additionalProperties": true,
+                "type": "object",
+                "properties": {}
+              },
+              "title": "Pages",
+              "type": "array"
+            },
+            "schemaVersion": {
+              "const": "hwpx.render-preview.v1",
+              "title": "Schemaversion",
+              "type": "string"
+            },
+            "screenshotEngine": {
+              "$ref": "#/$defs/RenderPreviewScreenshotEngine"
+            },
+            "screenshots": {
+              "items": {
+                "additionalProperties": true,
+                "type": "object",
+                "properties": {}
+              },
+              "title": "Screenshots",
+              "type": "array"
+            },
+            "sourcePath": {
+              "title": "Sourcepath",
+              "type": "string"
+            },
+            "status": {
+              "enum": [
+                "ok",
+                "partial",
+                "blocked",
+                "html_only"
+              ],
+              "title": "Status",
+              "type": "string"
+            },
+            "suggestion": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Suggestion"
+            },
+            "viewer": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/RenderPreviewViewer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
+            },
+            "visualReviewPath": {
+              "title": "Visualreviewpath",
+              "type": "string"
+            },
+            "warnings": {
+              "items": {
+                "type": "string"
+              },
+              "title": "Warnings",
+              "type": "array"
+            }
+          },
+          "required": [
+            "schemaVersion",
+            "status",
+            "generatedAt",
+            "sourcePath",
+            "outputDir",
+            "htmlPath",
+            "manifestPath",
+            "visualReviewPath",
+            "mode",
+            "pageCount",
+            "pages",
+            "screenshots",
+            "screenshotEngine",
+            "warnings",
+            "suggestion"
+          ],
+          "title": "RenderPreviewOutput",
+          "type": "object"
+        }
       },
       "doc_diff": {
         "description": "두 문서 또는 문단 목록의 LCS 기반 신구 paragraph diff를 반환합니다.",

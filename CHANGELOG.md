@@ -22,6 +22,18 @@
   읽히는 미측정이 없음을 본다. `tests/test_tool_result_warnings.py`: python-hwpx의 `warnings.warn` 자리를 모두 세어 그 길을
   타는 도구(또는 닿지 않는 까닭)와 맞춘다. `tests/test_dry_run_matches_real.py`: dry_run 있는 쓰기 도구 41개와 분석·적용 쌍
   3개에 같은 입력을 주어 같은 판정, 원본 바이트 동일, 폴더 목록 동일을 본다(남은 어긋남 0).
+- **엔진이 말하는 것과 한/글이 그리는 것을 맞춘다(#276).**
+  - `render_preview`의 쪽 수는 엔진 추정이다. 결과에 `pageCountAuthority: "estimate"`와 경고 `page-count-is-estimate`를 싣고,
+    한/글 실제 쪽 수는 `hwpx render-pdf`로 재라고 알린다. 렌더 큐가 없는 `render_health`도 같은 안내(`hint`)를 준다.
+  - 양식 범례 「예시안(청색) 지우고 작성」처럼 색과 '지우다'를 함께 적은 문장을 읽는다. 그 색 그대로 남은 예시 글은
+    `inspect_fill_residue`의 오류(`delete_color_residue`)이고, 다른 색으로 바꿔 남긴 글은 검토 대상이다. 범례가 없는 양식에서
+    색 글이 그 색 그대로 남으면 검토 대상(`colored_example_residue`)이다.
+  - 개요·번호·글머리 문단 모양이 걸린 표 칸을 채우면, 한/글은 텍스트에 없는 번호(「가)」「1)」)를 그 앞에 그린다. 모든 MCP 쓰기와
+    `apply_document_commands`가 이런 칸을 `fill-target-numbered` 경고로 알리고, 일괄 결과의
+    `verificationReport.numberedFillTargets`에 그 칸과 번호를 떼는 `set` 명령(`suggestedCommand`)을 싣는다.
+  - 에이전트 문서 인터페이스 v2의 paragraph 노드가 `listHead`(`none`·`outline`·`number`·`bullet`)를 읽고, `set`으로
+    `"none"`만 받아 번호·글머리를 뗀다.
+  - 스킬 안내: 쪽 수는 `hwpx render-pdf`로 재고, 번호 칸·색 예시·둥근따옴표를 확인한다.
 
 ### Changed
 
@@ -112,11 +124,12 @@
 - MCP `tools/list`가 도구마다 표준 `annotations.readOnlyHint`를 싣는다. 값은 계약의 `mutates`를 뒤집은 것이라,
   파일을 쓰거나 저장 상태를 바꿀 수 있는 도구는 읽기 전용으로 표시되지 않는다. 다른 힌트(`destructiveHint` 등)는 MCP
   기본값 그대로 두었다. 계약 파일에는 새 필드를 넣지 않는다(python-hwpx#833).
-- 도구 계약을 `c895883d5f4350ae`에서 `0b00885ed2e90541`로 다시 얼렸다(`docs/tool-contract-delta-8.1.0.json`). 도구 이름·수
+- 도구 계약을 `c895883d5f4350ae`에서 `4e596c1766fce332`로 다시 얼렸다(`docs/tool-contract-delta-8.1.0.json`). 도구 이름·수
   (기본 128, 고급 136, skill-required 29)와 하한(core 7.0.0)은 그대로다. 입력 스키마가 바뀐 도구 21개(`mask` 추가),
-  출력 스키마가 바뀐 도구 6개, 설명이 바뀐 도구 39개이고, delta의 `changes`에 도구마다 무엇이 바뀌었는지(스키마는 같고 결과의
+  출력 스키마가 바뀐 도구 7개, 설명이 바뀐 도구 39개이고, delta의 `changes`에 도구마다 무엇이 바뀌었는지(스키마는 같고 결과의
   뜻만 바뀐 도구 포함) 적었다. table 노드 목록이 바뀌어 `get_document_node`·`query_document_nodes`·`apply_document_commands`
-  설명의 공유 catalog 해시도 바뀌었다(#264).
+  설명의 공유 catalog 해시도 바뀌었다(#264). paragraph 노드에 `listHead`가 들어가 같은 해시가 한 번 더 바뀌었고,
+  `render_preview` 출력에 `pageCountAuthority`가 생겼다(#276).
 - `identity.json`은 아직 공개되지 않은 8.1.0 후보(`unreleased-candidate`, core 7.0.3 위)다. 공개 좌표 7.0.3 / 8.0.2 / 8.0.2는
   그대로다. 플러그인 원본(`plugins-src`)도 같은 후보로 옮겼다: 제품 정체성과 틀은 identity에서 다시 쓰고(`previousPublic`은
   공개 좌표, `publicationEvidence`는 없음), 참조 계약 사본·README·API 문서·재생 프로필 `current-8.1.0`을 맞췄다.

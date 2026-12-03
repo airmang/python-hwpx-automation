@@ -31,7 +31,7 @@
         "public",
         "skill-required"
       ],
-      "description": "Get one bounded HWPX semantic node by canonical path. Shared catalog sha256:830c254f00328a89833ca42b5712050c2586905aef05d3951dcdc2148362e040.\n\nHWPX agent document interface v2\n\ndocument\n  readable: title, author, sectionCount, paragraphCount, tableCount\n  editable: -\n  operations: add\nsection\n  readable: index, partId, paragraphCount, pageWidthMm, pageHeightMm\n  editable: -\n  operations: add\nparagraph\n  readable: text, style, alignment, breakBefore, keepWithNext, lineSpacingPercent\n  editable: text, style, alignment, breakBefore, keepWithNext, lineSpacingPercent\n  operations: set, add, remove, move, copy\nrun\n  readable: text, bold, italic, underline, fontName, fontSizePt, color\n  editable: text, bold, italic, underline, fontName, fontSizePt, color\n  operations: set\ntext\n  readable: text, start, end, runs\n  editable: text, bold, italic, underline, fontName, fontSizePt, color\n  operations: set, add, remove, move, copy\ntable\n  readable: rowCount, columnCount, caption, widthMm, alignment, treatAsChar, pageSplit, repeatHeader, headerRows\n  editable: caption, alignment, treatAsChar, pageSplit, repeatHeader, headerRows\n  operations: set, add, remove, move, copy\nrow\n  readable: index, cellCount, heightMm\n  editable: heightMm\n  operations: set, add, remove, move, copy\ncell\n  readable: text, row, column, rowSpan, columnSpan, verticalAlignment, backgroundColor\n  editable: text, verticalAlignment, backgroundColor\n  operations: set\nform-field\n  readable: name, value, fieldType, readOnly\n  editable: value, readOnly\n  operations: set\npicture\n  readable: name, altText, widthMm, heightMm, mediaType\n  editable: altText\n  operations: set, remove, move, copy\nmemo\n  readable: text, author\n  editable: text\n  operations: set, remove, copy\nfootnote\n  readable: text\n  editable: text\n  operations: set, add, remove, move, copy\nendnote\n  readable: text\n  editable: text\n  operations: set, add, remove, move, copy\nshape\n  readable: shapeType, name, altText, xMm, yMm, widthMm, heightMm\n  editable: altText\n  operations: set, remove, move, copy\nunsupported\n  readable: localName, reason\n  editable: -\n  operations: -",
+      "description": "Get one bounded HWPX semantic node by canonical path. Shared catalog sha256:da26dcda2e6efdb56c4cbc83b63ed5b3bd11173cbe9eba260e48a3d7d1f1aa53.\n\nHWPX agent document interface v2\n\ndocument\n  readable: title, author, sectionCount, paragraphCount, tableCount\n  editable: -\n  operations: add\nsection\n  readable: index, partId, paragraphCount, pageWidthMm, pageHeightMm\n  editable: -\n  operations: add\nparagraph\n  readable: text, style, alignment, breakBefore, keepWithNext, lineSpacingPercent, listHead\n  editable: text, style, alignment, breakBefore, keepWithNext, lineSpacingPercent, listHead\n  operations: set, add, remove, move, copy\nrun\n  readable: text, bold, italic, underline, fontName, fontSizePt, color\n  editable: text, bold, italic, underline, fontName, fontSizePt, color\n  operations: set\ntext\n  readable: text, start, end, runs\n  editable: text, bold, italic, underline, fontName, fontSizePt, color\n  operations: set, add, remove, move, copy\ntable\n  readable: rowCount, columnCount, caption, widthMm, alignment, treatAsChar, pageSplit, repeatHeader, headerRows\n  editable: caption, alignment, treatAsChar, pageSplit, repeatHeader, headerRows\n  operations: set, add, remove, move, copy\nrow\n  readable: index, cellCount, heightMm\n  editable: heightMm\n  operations: set, add, remove, move, copy\ncell\n  readable: text, row, column, rowSpan, columnSpan, verticalAlignment, backgroundColor\n  editable: text, verticalAlignment, backgroundColor\n  operations: set\nform-field\n  readable: name, value, fieldType, readOnly\n  editable: value, readOnly\n  operations: set\npicture\n  readable: name, altText, widthMm, heightMm, mediaType\n  editable: altText\n  operations: set, remove, move, copy\nmemo\n  readable: text, author\n  editable: text\n  operations: set, remove, copy\nfootnote\n  readable: text\n  editable: text\n  operations: set, add, remove, move, copy\nendnote\n  readable: text\n  editable: text\n  operations: set, add, remove, move, copy\nshape\n  readable: shapeType, name, altText, xMm, yMm, widthMm, heightMm\n  editable: altText\n  operations: set, remove, move, copy\nunsupported\n  readable: localName, reason\n  editable: -\n  operations: -",
       "signature": "(filename: 'str', path: 'str' = '/', depth: 'AgentViewDepth' = 1, child_limit: 'AgentChildLimit' = 50, expected_revision: 'AgentRevision' = None, mask: 'bool' = False) -> 'dict'",
       "inputSchema": {
         "additionalProperties": false,
@@ -117,7 +117,7 @@
         "public",
         "skill-required"
       ],
-      "description": "Query bounded semantic nodes with selector v1 and return canonical paths. Examples: paragraph[style=\"개요 1\"]:contains(\"평가\"), section > paragraph[type=\"normal\"], table[id=\"123\"] > row > cell. Shared catalog sha256:830c254f00328a89833ca42b5712050c2586905aef05d3951dcdc2148362e040.",
+      "description": "Query bounded semantic nodes with selector v1 and return canonical paths. Examples: paragraph[style=\"개요 1\"]:contains(\"평가\"), section > paragraph[type=\"normal\"], table[id=\"123\"] > row > cell. Shared catalog sha256:da26dcda2e6efdb56c4cbc83b63ed5b3bd11173cbe9eba260e48a3d7d1f1aa53.",
       "signature": "(filename: 'str', selector: 'AgentSelector', limit: 'AgentQueryLimit' = 20, node_depth: 'AgentViewDepth' = 0, child_limit: 'AgentChildLimit' = 20, expected_revision: 'AgentRevision' = None, mask: 'bool' = False) -> 'dict'",
       "inputSchema": {
         "additionalProperties": false,
@@ -213,7 +213,7 @@
         "mutation",
         "skill-required"
       ],
-      "description": "Apply one heterogeneous atomic HWPX command batch using only the shared set/add/remove/move/copy union; all commands commit once or roll back. Shared catalog sha256:830c254f00328a89833ca42b5712050c2586905aef05d3951dcdc2148362e040.",
+      "description": "Apply one heterogeneous atomic HWPX command batch using only the shared set/add/remove/move/copy union; all commands commit once or roll back. Shared catalog sha256:da26dcda2e6efdb56c4cbc83b63ed5b3bd11173cbe9eba260e48a3d7d1f1aa53.",
       "signature": "(filename: 'str', output: 'str', commands: 'AgentCommandList', expected_revision: 'AgentRevision' = None, idempotency_key: 'str' = None, dry_run: 'bool' = False, quality: 'str | dict[str, Any] | None' = 'transparent', verification_requirements: 'list[str] | None' = None, overwrite: 'bool' = False) -> 'dict'",
       "inputSchema": {
         "additionalProperties": false,
@@ -17771,6 +17771,11 @@
             "title": "Pagecount",
             "type": "integer"
           },
+          "pageCountAuthority": {
+            "const": "estimate",
+            "title": "Pagecountauthority",
+            "type": "string"
+          },
           "pages": {
             "items": {
               "additionalProperties": true,
@@ -17856,6 +17861,7 @@
           "visualReviewPath",
           "mode",
           "pageCount",
+          "pageCountAuthority",
           "pages",
           "screenshots",
           "screenshotEngine",
@@ -22689,7 +22695,7 @@
       }
     ]
   },
-  "contractHash": "0b00885ed2e90541",
+  "contractHash": "4e596c1766fce332",
   "defaultToolCount": 128,
   "advancedToolCount": 136,
   "baselineToolCount": 140,
