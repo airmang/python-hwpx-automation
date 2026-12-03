@@ -5,11 +5,11 @@ Attribute values (sizes, ids, font names) must survive any key, values are
 escaped, and a line break in a value becomes ``hp:lineBreak``. Since #243 the
 script hands the work to python-hwpx's ``replace_package_text``; these tests
 check that what users get through the script keeps those properties. The
-open-safety check is stubbed for the minimal synthetic package (the wrapper's
-own tests cover it).
+fixture is a complete package, so the open-safety check runs for real.
 """
 
 import importlib.util
+import io
 import re
 import xml.etree.ElementTree as ET
 import zipfile
@@ -25,41 +25,41 @@ assert spec.loader is not None
 spec.loader.exec_module(zip_replace_all_module)
 
 _HP = "http://www.hancom.co.kr/hwpml/2011/paragraph"
-_HEADER_XML = (
-    '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
-    '<hh:head xmlns:hh="http://www.hancom.co.kr/hwpml/2011/head" version="1.4" secCnt="1">'
-    '<hh:fontface lang="HANGUL" fontCnt="2">'
-    '<hh:font id="0" face="함초롬바탕" type="TTF"/><hh:font id="1" face="함초롬돋움" type="TTF"/>'
-    "</hh:fontface>"
-    '<hh:charPr id="0" height="1000" textColor="#000000"/>'
-    '<hh:charPr id="1" height="1100" textColor="#000000"/>'
-    "</hh:head>"
-)
-_SECTION_XML = (
-    '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
-    f'<hs:sec xmlns:hs="http://www.hancom.co.kr/hwpml/2011/section" xmlns:hp="{_HP}">'
-    '<hp:p id="100" paraPrIDRef="0"><hp:run charPrIDRef="0">'
-    "<hp:t>바탕 화면에 100원, {NAME} 귀하</hp:t></hp:run>"
-    '<hp:linesegarray><hp:lineseg textpos="0" vertpos="100" horzsize="1000"/></hp:linesegarray>'
-    "</hp:p>"
-    '<hp:p id="101" paraPrIDRef="0"><hp:run charPrIDRef="1">'
-    "<hp:t>A &amp; B &lt;끝&gt;</hp:t></hp:run></hp:p>"
-    "<!-- 바탕 100 {NAME} -->"
-    "</hs:sec>"
-)
-_HPF_XML = (
-    '<?xml version="1.0" encoding="UTF-8"?>'
-    '<opf:package xmlns:opf="http://www.idpf.org/2007/opf/" version="1.4" unique-identifier="100">'
-    "<opf:metadata><opf:title>{NAME}</opf:title></opf:metadata></opf:package>"
+_OPF = "http://www.idpf.org/2007/opf/"
+_LINESEGS = (
+    '<hp:linesegarray><hp:lineseg textpos="0" vertpos="100" vertsize="1000" textheight="1000" '
+    'baseline="850" spacing="600" horzpos="0" horzsize="42520" flags="393216"/></hp:linesegarray>'
 )
 
 
 def _write_styled_package(path: Path) -> None:
+    """A complete package python-hwpx writes, with what the tests look for put in.
+
+    It passes the engine's open-safety check, so a replacement is really written: since
+    python-hwpx 7.1 a package that fails the check gives back its source and reports nothing
+    replaced (airmang/python-hwpx#871). The first paragraph carries a layout cache, the section
+    ends with a comment holding the keys, and the package title is ``{NAME}``.
+    """
+
+    from hwpx import HwpxDocument
+
+    document = HwpxDocument.new()
+    document.add_paragraph("바탕 화면에 100원, {NAME} 귀하")
+    document.add_paragraph("A & B <끝>")
+    with zipfile.ZipFile(io.BytesIO(document.to_bytes())) as made:
+        parts = [(info, made.read(info.filename)) for info in made.infolist()]
     with zipfile.ZipFile(path, "w") as archive:
-        archive.writestr("mimetype", "application/hwp+zip", compress_type=zipfile.ZIP_STORED)
-        archive.writestr("Contents/header.xml", _HEADER_XML)
-        archive.writestr("Contents/section0.xml", _SECTION_XML)
-        archive.writestr("Contents/content.hpf", _HPF_XML)
+        for info, data in parts:
+            if info.filename == "Contents/section0.xml":
+                xml = data.decode("utf-8")
+                xml = xml.replace("귀하</hp:t></hp:run></hp:p>", "귀하</hp:t></hp:run>" + _LINESEGS + "</hp:p>", 1)
+                xml = xml.replace("</hs:sec>", "<!-- 바탕 100 {NAME} --></hs:sec>")
+                data = xml.encode("utf-8")
+            elif info.filename == "Contents/content.hpf":
+                xml = data.decode("utf-8").replace("<opf:title/>", "<opf:title>{NAME}</opf:title>", 1)
+                xml = re.sub(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", "2026-01-02T03:04:05Z", xml)
+                data = xml.encode("utf-8")
+            archive.writestr(info, data)
 
 
 def _attributes(xml: str) -> list[tuple[str, str, str]]:
@@ -78,9 +78,12 @@ def _text_of(xml: str) -> str:
     return "".join(ET.fromstring(xml.encode("utf-8")).itertext())
 
 
-@pytest.fixture(autouse=True)
-def _minimal_package_passes(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(zip_replace_all_module, "validate_open_safety", lambda _source: None)
+def _title(hpf: str) -> str | None:
+    return ET.fromstring(hpf.encode("utf-8")).find(f"{{{_OPF}}}metadata/{{{_OPF}}}title").text
+
+
+def _paragraph_texts(section: str) -> list[str]:
+    return ["".join(element.itertext()) for element in ET.fromstring(section.encode("utf-8")).iter(f"{{{_HP}}}t")]
 
 
 def _run(source: Path, target: Path, replacements: dict[str, str]) -> dict:
@@ -101,9 +104,9 @@ def test_digit_key_leaves_sizes_ids_and_other_attribute_values_alone(tmp_path: P
 
     section = _read(target, "Contents/section0.xml")
     # height="1000" must not become "9990".
-    assert _read(target, "Contents/header.xml") == _HEADER_XML
-    assert _read(target, "Contents/content.hpf") == _HPF_XML
-    assert _attributes(section) == _attributes(_SECTION_XML)
+    assert _read(target, "Contents/header.xml") == _read(source, "Contents/header.xml")
+    assert _read(target, "Contents/content.hpf") == _read(source, "Contents/content.hpf")
+    assert _attributes(section) == _attributes(_read(source, "Contents/section0.xml"))
     assert "999원" in _text_of(section)
     assert "<!-- 바탕 100 {NAME} -->" in section
     assert "linesegarray" not in section
@@ -120,8 +123,8 @@ def test_word_inside_a_font_name_does_not_rename_the_font(tmp_path: Path) -> Non
     stats = _run(source, target, {"바탕": "기반"})
 
     header = _read(target, "Contents/header.xml")
-    assert header == _HEADER_XML
-    assert re.findall(r'face="([^"]+)"', header) == ["함초롬바탕", "함초롬돋움"]
+    assert header == _read(source, "Contents/header.xml")
+    assert "함초롬바탕" in re.findall(r'face="([^"]+)"', header)
     assert _text_of(_read(target, "Contents/section0.xml")).startswith("기반 화면에")
     assert stats["replacements"] == 1
 
@@ -138,11 +141,10 @@ def test_values_with_xml_special_characters_are_escaped(tmp_path: Path) -> None:
     )
 
     section = _read(target, "Contents/section0.xml")
-    root = ET.fromstring(section.encode("utf-8"))  # still well-formed
-    texts = [element.text for element in root.iter(f"{{{_HP}}}t")]
+    texts = _paragraph_texts(section)  # still well-formed
     assert texts == ["바탕 화면에 100원, R&D <1팀> 귀하", "A & B <</hp:t><hp:t>주입>"]
     assert "R&amp;D &lt;1팀&gt;" in section
-    assert _text_of(_read(target, "Contents/content.hpf")) == "R&D <1팀>"
+    assert _title(_read(target, "Contents/content.hpf")) == "R&D <1팀>"
     assert stats["replacements"] == 3
 
 
@@ -215,4 +217,4 @@ def test_main_warns_when_nothing_matched(tmp_path: Path, monkeypatch, capsys) ->
     assert result == 0
     assert "replacements=0" in captured.out
     assert "no text matched" in captured.err
-    assert _read(target, "Contents/header.xml") == _HEADER_XML
+    assert _read(target, "Contents/header.xml") == _read(source, "Contents/header.xml")
