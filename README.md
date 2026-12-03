@@ -208,7 +208,8 @@ JSON 결과·종료 코드·플랫폼 요구 사항: [render-pdf](https://github
 
 모델은 operation/plan만 보내고 raw XML을 직접 편집하지 않습니다. 일반 저장
 경로는 python-hwpx의 단일 `SavePipeline` 게이트를 통과해 무결성·XML·OPC/ID·
-열림안전을 검사하고, 게이트가 실패하면 아무것도 쓰지 않습니다. capability
+열림안전(한/글이 거부한다고 알려진 꼴을 파일에서 찾는 정적 검사이며, 한/글로 열어 보지는
+않습니다)을 검사하고, 게이트가 실패하면 아무것도 쓰지 않습니다. capability
 handshake는 core/automation/plugin 버전+해시 skew를 fail-closed로 차단합니다.
 보안 상세: [하드닝 가이드](https://github.com/airmang/python-hwpx-automation/blob/main/docs/hardening_guide_ko.md) · 옛 이름과의 호환
 식별자: [호환 표면](https://github.com/airmang/python-hwpx-automation/blob/main/docs/compatibility-6x.md)
