@@ -21,13 +21,13 @@ def _validator_module():
 
 
 def test_every_canonical_and_host_bundle_import_resolves_installed_stack() -> None:
-    """All five skill roots resolve modules, imported names, and direct calls."""
+    """All six skill roots resolve modules, imported names, and direct calls."""
 
     validator = _validator_module()
     roots = validator._skill_roots()
     sources, fence_count, json_fence_count = validator._all_sources()
 
-    assert len(roots) == 5
+    assert len(roots) == 6
     assert roots[0] == ROOT
     assert all(path != ROOT for path in roots[1:])
     assert fence_count >= 5 * 19

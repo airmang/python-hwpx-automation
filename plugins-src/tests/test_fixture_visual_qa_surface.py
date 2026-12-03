@@ -91,7 +91,7 @@ def test_fixture_harness_help_does_not_require_mcp_runtime() -> None:
 
 def test_every_host_bundle_excludes_repository_internal_fixture_qa_assets() -> None:
     bundles = sorted((ROOT / "plugins").glob("*/hwpx*"))
-    assert len(bundles) == 4
+    assert len(bundles) == 5
 
     for bundle in bundles:
         skill_root = bundle / "skills" / "hwpx"

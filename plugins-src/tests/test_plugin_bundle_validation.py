@@ -211,6 +211,44 @@ def test_claude_mcp_command_runs_the_locked_runtime() -> None:
     assert not (ROOT / "plugins/claude/hwpx-plugin/scripts").exists()
 
 
+def test_hermes_plugin_runs_the_locked_runtime_in_the_session_workspace() -> None:
+    out = ROOT / "plugins/hermes-plugin/hwpx-plugin"
+    manifest = json.loads((out / "plugin.json").read_text(encoding="utf-8"))
+    assert manifest["name"] == "hwpx-plugin"
+    assert manifest["$schema"].startswith("https://agent-plugins.org/schemas/1.0.0/")
+    config = json.loads((out / "mcp.json").read_text(encoding="utf-8"))
+    assert set(config) == {"$schema", "mcpServers"} and set(config["mcpServers"]) == {"hwpx"}
+    server = config["mcpServers"]["hwpx"]
+    assert server["command"] == "uv"
+    assert server["args"] == [
+        "run", "--frozen", "--project", "${PLUGIN_ROOT}/server", "hwpx-automation-mcp",
+        "--workspace-root", "${workspaceFolder}",
+    ]
+    assert server["env"]["UV_PROJECT_ENVIRONMENT"] == "${PLUGIN_DATA}/runtime"
+    assert "cwd" not in server
+    claude = ROOT / "plugins/claude/hwpx-plugin/server"
+    for name in ("pyproject.toml", "uv.lock"):
+        assert (out / "server" / name).read_bytes() == (claude / name).read_bytes()
+    assert not (out / "scripts").exists()  # no self-updating launcher in the catalogue package
+    skill = (out / "skills/hwpx/SKILL.md").read_text(encoding="utf-8")
+    assert "hermes plugins update hwpx-plugin" in skill
+
+
+def test_hermes_plugin_validator_rejects_an_ephemeral_or_redirected_server() -> None:
+    validator = _validator_module()
+    out = ROOT / "plugins/hermes-plugin/hwpx-plugin"
+    config = json.loads((out / "mcp.json").read_text(encoding="utf-8"))
+    good = config["mcpServers"]["hwpx"]
+    validator.validate_hermes_plugin_runtime(out, config, good, "hwpx-automation-mcp")
+    for bad in (
+        dict(good, command="uvx"),
+        dict(good, env={**good["env"], "UV_INDEX_URL": "https://example.invalid"}),
+        dict(good, cwd="${PLUGIN_ROOT}"),
+    ):
+        with pytest.raises(SystemExit):
+            validator.validate_hermes_plugin_runtime(out, config, bad, "hwpx-automation-mcp")
+
+
 def test_claude_locked_runtime_pins_a_pair_inside_the_install_window() -> None:
     import tomllib
 
@@ -340,7 +378,7 @@ def test_api_reference_requires_current_open_safety_stack() -> None:
 def test_developer_replay_kit_stays_in_the_repository_not_in_bundles() -> None:
     """No runtime or skill text reads these; they made up over half of three bundles (audit EFF-11)."""
     bundles = sorted((ROOT / "plugins").glob("*/hwpx*"))
-    assert len(bundles) == 4
+    assert len(bundles) == 5
 
     for bundle in bundles:
         skill_root = bundle / "skills" / "hwpx"
@@ -375,7 +413,7 @@ def test_claude_bundle_keeps_headroom_under_the_directory_file_limit() -> None:
 
 def test_generated_bundles_carry_toc_changelog_identity_and_exclude_internal_qa() -> None:
     bundles = sorted((ROOT / "plugins").glob("*/hwpx*"))
-    assert len(bundles) == 4
+    assert len(bundles) == 5
     for bundle in bundles:
         skill_root = bundle / "skills" / "hwpx"
         if not skill_root.exists():
@@ -839,7 +877,7 @@ def test_skill_start_check_routes_updates_per_host() -> None:
     readme = (ROOT / "README.md").read_text(encoding="utf-8")
     assert "HWPX_STACK_AUTO_UPDATE=0" in readme and "HWPX_STACK_CHANNEL=verified" in readme
     bundles = sorted([*ROOT.glob("plugins/*/hwpx-plugin/skills/hwpx/SKILL.md"), *ROOT.glob("plugins/hermes/hwpx/SKILL.md")])
-    assert len(bundles) == 4
+    assert len(bundles) == 5
     for bundle in bundles:
         assert "stackUpdate" in bundle.read_text(encoding="utf-8"), bundle
 

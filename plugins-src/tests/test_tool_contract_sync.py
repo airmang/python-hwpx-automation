@@ -87,7 +87,7 @@ def test_every_host_bundle_carries_the_canonical_markdown_contract_only() -> Non
 
     # Bundles ship the Markdown contract. The JSON (694 KB) is read by no runtime
     # or skill text, and is larger than the Claude plugin directory reads per file.
-    assert len(bundled) == 4
+    assert len(bundled) == 5
     assert all(path.read_bytes() == canonical for path in bundled)
     assert not sorted((ROOT / "plugins").glob("**/tool-contract.generated.json"))
 
@@ -226,9 +226,9 @@ def test_every_host_bundle_carries_agent_document_reference_and_routing() -> Non
     bundled = sorted((ROOT / "plugins").glob("**/workflows-agent-document.md"))
     bundled_skills = sorted((ROOT / "plugins").glob("**/SKILL.md"))
 
-    assert len(bundled) == 4
+    assert len(bundled) == 5
     assert all(path.read_bytes() == canonical for path in bundled)
-    assert len(bundled_skills) == 4
+    assert len(bundled_skills) == 5
     assert all(
         "references/workflows-agent-document.md" in path.read_text(encoding="utf-8")
         for path in bundled_skills
@@ -240,9 +240,9 @@ def test_every_host_bundle_carries_blueprint_reference_and_routing() -> None:
     bundled = sorted((ROOT / "plugins").glob("**/workflows-agent-blueprint.md"))
     bundled_skills = sorted((ROOT / "plugins").glob("**/SKILL.md"))
 
-    assert len(bundled) == 4
+    assert len(bundled) == 5
     assert all(path.read_bytes() == canonical for path in bundled)
-    assert len(bundled_skills) == 4
+    assert len(bundled_skills) == 5
     assert all(
         "references/workflows-agent-blueprint.md" in path.read_text(encoding="utf-8")
         for path in bundled_skills
@@ -283,10 +283,10 @@ def test_every_host_bundle_carries_autonomous_reference_and_routing() -> None:
     canonical = (ROOT / "references" / "workflows-autonomous.md").read_bytes()
     bundled = sorted((ROOT / "plugins").glob("**/workflows-autonomous.md"))
 
-    assert len(bundled) == 4
+    assert len(bundled) == 5
     assert all(path.read_bytes() == canonical for path in bundled)
     bundled_skills = sorted((ROOT / "plugins").glob("**/SKILL.md"))
-    assert len(bundled_skills) == 4
+    assert len(bundled_skills) == 5
     assert all(
         "references/workflows-autonomous.md" in path.read_text(encoding="utf-8")
         for path in bundled_skills
@@ -300,7 +300,7 @@ def test_every_host_bundle_excludes_private_practice_reference_and_routing() -> 
     assert not canonical.exists()
     assert not bundled
     bundled_skills = sorted((ROOT / "plugins").glob("**/SKILL.md"))
-    assert len(bundled_skills) == 4
+    assert len(bundled_skills) == 5
     assert all(
         "references/workflows-private-practice.md"
         not in path.read_text(encoding="utf-8")

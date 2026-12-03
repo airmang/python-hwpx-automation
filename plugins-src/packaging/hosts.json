@@ -181,6 +181,35 @@
         "dest": "INSTALL-mcp.md"
       },
       "bundleLauncher": false
+    },
+    {
+      "id": "hermes-plugin",
+      "skillNotice": "templates/hermes-plugin-notice.md",
+      "outputDir": "plugins/hermes-plugin/hwpx-plugin",
+      "skillSubdir": "skills/hwpx",
+      "frontmatterExtra": "",
+      "manifests": [
+        {
+          "template": "templates/hermes-plugin.plugin.json",
+          "dest": "plugin.json"
+        }
+      ],
+      "mcp": {
+        "strategy": "bundled",
+        "template": "templates/hermes-plugin.mcp.json",
+        "dest": "mcp.json"
+      },
+      "bundleLauncher": false,
+      "assets": [
+        {
+          "template": "templates/claude-runtime/pyproject.toml",
+          "dest": "server/pyproject.toml"
+        },
+        {
+          "template": "templates/claude-runtime/uv.lock",
+          "dest": "server/uv.lock"
+        }
+      ]
     }
   ]
 }

@@ -140,6 +140,7 @@ jobs:
           cp -R src-tree/plugins-src/plugins/codex   "${DIST}/codex"
           cp -R src-tree/plugins-src/plugins/openclaw "${DIST}/openclaw"
           cp -R src-tree/plugins-src/plugins/hermes  "${DIST}/hermes"
+          cp -R src-tree/plugins-src/plugins/hermes-plugin "${DIST}/hermes-plugin"
           # The catalogue copies this file verbatim; Codex launchers fetch it from
           # raw.githubusercontent.com/airmang/hwpx-plugins/main/packaging/.
           cp src-tree/plugins-src/packaging/product-identity.json "${DIST}/packaging/"

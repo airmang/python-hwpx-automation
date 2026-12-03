@@ -105,7 +105,7 @@ def test_fixture_benchmark_tools_remain_repository_internal() -> None:
 
 def test_host_bundles_exclude_repository_only_fixture_corpus_and_runner() -> None:
     bundles = sorted((ROOT / "plugins").glob("*/hwpx*"))
-    assert len(bundles) == 4
+    assert len(bundles) == 5
     for bundle in bundles:
         skill_root = bundle / "skills/hwpx"
         if not skill_root.exists():

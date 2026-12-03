@@ -1,0 +1,24 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/mcp.schema.json",
+  "mcpServers": {
+    "hwpx": {
+      "type": "stdio",
+      "command": "uv",
+      "args": [
+        "run",
+        "--frozen",
+        "--project",
+        "${PLUGIN_ROOT}/server",
+        "hwpx-automation-mcp",
+        "--workspace-root",
+        "${workspaceFolder}"
+      ],
+      "env": {
+        "UV_PROJECT_ENVIRONMENT": "${PLUGIN_DATA}/runtime",
+        "HWPX_PLUGIN_ROOT": "${PLUGIN_ROOT}",
+        "HWPX_AUTOMATION_AUTOBACKUP": "1",
+        "HWPX_SKILL_VERSION": "8.1.0"
+      }
+    }
+  }
+}
