@@ -35,9 +35,11 @@ dependencies = [
     # already-published automation line. 7.0.2 became the patch floor in 8.0.1:
     # the engine refuses to overwrite an existing .hwp on every write path and
     # moves section settings back on saving, which this package's tools rely on.
-    # 7.0.3 is the floor of 8.0.2: the HTML preview lays pages out from
+    # 7.0.3 became the floor in 8.0.2: the HTML preview lays pages out from
     # hwpx.experimental.estimate_layout, which 7.0.3 adds.
-    "python-hwpx>=7.0.3,<8", # HWPX object model, OXML/OPC, format-native primitives
+    # 7.1.0 is the floor of 8.1.0: the tool results read core 7.1's receipts,
+    # warnings and conversion_report.damaged.
+    "python-hwpx>=7.1.0,<8", # HWPX object model, OXML/OPC, format-native primitives
 
     "pydantic>=2.11,<3",
     # cryptography (workflow store only) is the [workflow] extra and anyio is

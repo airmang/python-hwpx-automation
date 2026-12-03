@@ -2,9 +2,9 @@
   "schemaVersion": "hwpx.product-identity.v3",
   "stackName": "HWPX stack",
   "releaseState": {
-    "status": "unreleased-candidate",
+    "status": "release-approved",
     "candidate": {
-      "pythonHwpx": "7.0.3",
+      "pythonHwpx": "7.1.0",
       "canonicalDistribution": "python-hwpx-automation",
       "canonicalAutomation": "8.1.0",
       "compatibilityDistribution": "hwpx-mcp-server",
@@ -50,7 +50,7 @@
       "repository": "python-hwpx",
       "distribution": "python-hwpx",
       "importName": "hwpx",
-      "currentVersion": "7.0.3",
+      "currentVersion": "7.1.0",
       "minimumCompatibleVersion": "7.0.0",
       "maturity": "stable",
       "maturityEvidence": "Development Status :: 5 - Production/Stable"
@@ -107,14 +107,14 @@
     "공식 에이전트 스킬"
   ],
   "verifiedStack": {
-    "pythonHwpx": "7.0.3",
+    "pythonHwpx": "7.1.0",
     "automation": "8.1.0",
     "plugin": "8.1.0",
     "contractHash": "4e596c1766fce332",
     "verifiedAt": "2026-09-28"
   },
   "installConstraint": {
-    "core": "python-hwpx[preview]>=7.0.3,<8",
+    "core": "python-hwpx[preview]>=7.1.0,<8",
     "automation": "python-hwpx-automation[mcp,oracle,preview]>=8.1.0,<9"
   }
 }

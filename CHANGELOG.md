@@ -2,6 +2,15 @@
 
 ## [Unreleased]
 
+## [8.1.0] - 2026-12-03
+
+### Changed
+
+- python-hwpx 하한을 7.1.0으로 올립니다(`python-hwpx>=7.1.0,<8`). 8.1의 도구 결과가 core 7.1의 영수증·경고·
+  `conversion_report.damaged`를 씁니다. 도구 계약의 `minPythonHwpx`(7.0.0)와 계약 해시(`4e596c1766fce332`)는 그대로이고,
+  도구 계약 변경은 `docs/tool-contract-delta-8.1.0.json`에 있습니다. 발행 승인 상태(`release-approved`)로 두며 공개 좌표
+  7.0.3 / 8.0.2 / 8.0.2는 원격 발행·설치를 관찰한 뒤에 옮깁니다.
+
 ### Added
 
 - 에이전트 문서 인터페이스 v2의 table 노드가 한/글 표 속성의 쪽 경계 배치를 읽고 바꾼다: `treatAsChar`(글자처럼 취급),
@@ -130,7 +139,7 @@
   뜻만 바뀐 도구 포함) 적었다. table 노드 목록이 바뀌어 `get_document_node`·`query_document_nodes`·`apply_document_commands`
   설명의 공유 catalog 해시도 바뀌었다(#264). paragraph 노드에 `listHead`가 들어가 같은 해시가 한 번 더 바뀌었고,
   `render_preview` 출력에 `pageCountAuthority`가 생겼다(#276).
-- `identity.json`은 아직 공개되지 않은 8.1.0 후보(`unreleased-candidate`, core 7.0.3 위)다. 공개 좌표 7.0.3 / 8.0.2 / 8.0.2는
+- `identity.json`은 8.1.0 후보(감사 중에는 `unreleased-candidate`, core 7.0.3 위였고 발행 커밋에서 `release-approved`, core 7.1.0 위)다. 공개 좌표 7.0.3 / 8.0.2 / 8.0.2는
   그대로다. 플러그인 원본(`plugins-src`)도 같은 후보로 옮겼다: 제품 정체성과 틀은 identity에서 다시 쓰고(`previousPublic`은
   공개 좌표, `publicationEvidence`는 없음), 참조 계약 사본·README·API 문서·재생 프로필 `current-8.1.0`을 맞췄다.
 - 태그 발행 게이트의 dry run(`scripts/check_tag_release_gate.py --dry-run`)은 아직 발행 승인 전인 후보에서 CHANGELOG
