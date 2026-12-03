@@ -46,6 +46,7 @@ from __future__ import annotations
 import dataclasses
 import hashlib
 import json
+import re
 import zipfile
 from pathlib import Path
 from random import Random
@@ -196,6 +197,19 @@ SEEDED_SECTION_SHA256 = "f7a1f32842ea325d27e2b963a010c84f79daee3af58a8f23be43ed6
 # standalone="yes": the two parts above are then these bytes, the same past the declaration.
 CORE_791_HEADER_SHA256 = "b65833bbdb8ebbd3ed0c5ca274956877f4a56d54925d53c14f48e5a467a4dd92"
 CORE_791_SECTION_SHA256 = "8c0a11fae2f93abc91f35c0d1d042649779ec13a1dc4dd6d74297bebada83a5b"
+#: The form's pictures, all in the body the composition replaces.
+FORM_ONLY_IMAGES = ("BinData/image1.jpg", "BinData/image2.bmp", "BinData/image3.png")
+
+
+def _without_manifest_items(hpf: bytes, hrefs: tuple[str, ...]) -> bytes:
+    """*hpf* without the manifest items naming *hrefs* (each a whole ``<opf:item .../>``), as a part
+    written again: an XML parser reads ``\\r\\n`` in text as ``\\n`` (the form's empty description has three)."""
+
+    hpf = hpf.replace(b"\r\n", b"\n")
+    for href in hrefs:
+        hpf, count = re.subn(rb'<opf:item [^>]*href="' + re.escape(href.encode()) + rb'"[^>]*/>', b"", hpf)
+        assert count == 1, href
+    return hpf
 
 
 def test_fixture_composition_bytes_reopen_and_open_safety_match_frozen_core(
@@ -223,11 +237,18 @@ def test_fixture_composition_bytes_reopen_and_open_safety_match_frozen_core(
 
     with zipfile.ZipFile(mcp_out) as mcp_zip:
         names = sorted(mcp_zip.namelist())
-        assert names == GOLDEN["composeResult"]["zipEntryNames"]
+        golden_names = GOLDEN["composeResult"]["zipEntryNames"]
+        # python-hwpx 7.1 (#811) removes the pictures only removed paragraphs pointed at: the form's
+        # three are in the body the composition clears, so they and their manifest items go too.
+        drops_form_images = names == [name for name in golden_names if name not in FORM_ONLY_IMAGES]
+        assert names == golden_names or drops_form_images
         hashes = {
             name: hashlib.sha256(mcp_zip.read(name)).hexdigest() for name in names
         }
         expected = dict(GOLDEN["composeResult"]["zipEntrySha256"])
+        if drops_form_images:
+            for name in FORM_ONLY_IMAGES:
+                expected.pop(name)
         if hashes.get("Contents/header.xml") == CORE_780_HEADER_SHA256:
             expected["Contents/header.xml"] = CORE_780_HEADER_SHA256
         if hashes.get("Contents/section0.xml") == SEEDED_SECTION_SHA256:
@@ -242,6 +263,8 @@ def test_fixture_composition_bytes_reopen_and_open_safety_match_frozen_core(
         with zipfile.ZipFile(source) as form_zip:
             form_hpf = form_zip.read("Contents/content.hpf")
         assert hashlib.sha256(form_hpf).hexdigest() == expected.pop("Contents/content.hpf")
+        if drops_form_images:
+            form_hpf = _without_manifest_items(form_hpf, FORM_ONLY_IMAGES)
         assert same_but_save_dates(form_hpf, written_hpf)
         hashes.pop("Contents/content.hpf")
         assert hashes == expected
