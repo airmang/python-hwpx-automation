@@ -547,6 +547,7 @@ def validate_product_identity(config: dict, identity: dict) -> None:
         PACKAGING / "templates" / "claude.plugin.json",
         PACKAGING / "templates" / "codex.plugin.json",
         PACKAGING / "templates" / "openclaw.plugin.json",
+        PACKAGING / "templates" / "hermes-plugin.plugin.json",
     ]
     for manifest_path in template_manifests:
         manifest = load_json(manifest_path)
@@ -957,6 +958,48 @@ def _load_refresh_module():
     return module
 
 
+PORTABLE_PLUGIN_SCHEMA = "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json"
+PORTABLE_MCP_SCHEMA = "https://agent-plugins.org/schemas/1.0.0/mcp.schema.json"
+
+
+def validate_hermes_plugin_runtime(out: Path, mcp_data: dict, server: dict, console: str) -> None:
+    """The Hermes portable plugin starts the Claude bundle's locked runtime, never a self-updating one.
+
+    The Hermes plugin catalogue refuses self-updating code and unpinned dependencies, so the
+    package runs the same server/pyproject.toml + uv.lock as the Claude bundle with
+    `uv run --frozen`. Hermes starts portable stdio servers in the plugin root, so the
+    session's workspace is handed over as --workspace-root (${workspaceFolder}), and the
+    virtual environment lives in the plugin data directory instead of the package.
+    """
+    require(mcp_data.get("$schema") == PORTABLE_MCP_SCHEMA, "hermes-plugin: mcp.json $schema invalid")
+    require(server.get("type") == "stdio", "hermes-plugin: mcp.json server must be stdio")
+    require(server.get("command") == "uv", "hermes-plugin: mcp.json must start the locked runtime with uv")
+    require(
+        server.get("args")
+        == ["run", "--frozen", "--project", "${PLUGIN_ROOT}/server", console, "--workspace-root", "${workspaceFolder}"],
+        "hermes-plugin: mcp.json must run the canonical console from the locked server project in the session workspace",
+    )
+    env = server.get("env", {})
+    require(
+        env.get("UV_PROJECT_ENVIRONMENT") == "${PLUGIN_DATA}/runtime",
+        "hermes-plugin: the runtime environment must live in the plugin data directory",
+    )
+    redirects = [
+        key for key in env
+        if key != "UV_PROJECT_ENVIRONMENT"
+        and (key.startswith(("UV_", "PIP_", "NPM_", "PYPI_")) or "INDEX" in key or "REGISTRY" in key)
+    ]
+    require(not redirects, f"hermes-plugin: mcp.json env must not redirect the package index or registry: {redirects}")
+    require("HWPX_AUTOMATION_WORKSPACE_ROOTS" not in env, "hermes-plugin: workspace comes from --workspace-root")
+    require("cwd" not in server, "hermes-plugin: mcp.json must not set cwd")
+    for name in ("pyproject.toml", "uv.lock"):
+        require(
+            (out / "server" / name).read_bytes()
+            == (PACKAGING / "templates" / "claude-runtime" / name).read_bytes(),
+            f"hermes-plugin: server/{name} differs from the Claude locked runtime",
+        )
+
+
 def validate_claude_locked_runtime(out: Path, identity: dict) -> None:
     """The Claude bundle pins the exact public pair through server/pyproject.toml + uv.lock."""
     import tomllib
@@ -1214,6 +1257,12 @@ def validate_host(host: dict, config: dict, identity: dict) -> None:
             schema = data.get("configSchema")
             require(isinstance(schema, dict) and schema.get("type") == "object", "openclaw: configSchema invalid")
             require(schema.get("additionalProperties") is False, "openclaw: configSchema must set additionalProperties false")
+        elif host["id"] == "hermes-plugin":
+            # Agent Plugins v1 (Hermes portable packages): skills/ and mcp.json are found by
+            # convention, so the manifest carries no paths of its own.
+            require(data.get("$schema") == PORTABLE_PLUGIN_SCHEMA, "hermes-plugin: manifest $schema invalid")
+            require(data.get("name") == plugin_id, "hermes-plugin: manifest name invalid")
+            require(not {"skills", "mcpServers"} & set(data), "hermes-plugin: manifest must not declare skills or mcpServers paths")
 
     mcp_config = host["mcp"]
     mcp_path = out / mcp_config["dest"]
@@ -1250,6 +1299,8 @@ def validate_host(host: dict, config: dict, identity: dict) -> None:
             )
             require("cwd" not in server, "claude: .mcp.json must preserve project cwd")
             validate_claude_locked_runtime(out, identity)
+        if host["id"] == "hermes-plugin":
+            validate_hermes_plugin_runtime(out, mcp_data, server, automation["mcpConsole"])
         if host["id"] == "codex":
             args = server.get("args", [])
             require(command == "bash" and args[:1] == ["-c"], "codex must execute the managed launcher bootstrap")
