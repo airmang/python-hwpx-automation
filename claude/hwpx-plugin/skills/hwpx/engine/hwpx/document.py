@@ -112,6 +112,8 @@ class HwpxDocument(metaclass=_DocumentType):
     ):
         self._package = package
         self._root = root
+        # doc.package.save writes the package alone: it asks the document what it has not put in yet.
+        _persistence.watch_package_saves(self)
         self._managed_resources = list(managed_resources)
         self._closed = False
         self.validate_on_save = validate_on_save
@@ -241,7 +243,9 @@ class HwpxDocument(metaclass=_DocumentType):
         package._source_archive = None  # converted, not opened from an HWPX file: no records to keep
         root = HwpxOxmlDocument.from_package(package)
         document = cls(package, root)
-        document._hwp5_report = Hwp5ConversionReport.of(converted.report.unconverted, converted.report.dropped)
+        document._hwp5_report = Hwp5ConversionReport.of(
+            converted.report.unconverted, converted.report.dropped, converted.report.damaged
+        )
         if isinstance(source, (str, PathLike)):
             document._hwp5_source_path = os.path.abspath(os.fspath(source))
         skipped = converted.report.unconverted
@@ -249,6 +253,14 @@ class HwpxDocument(metaclass=_DocumentType):
             summary = ", ".join(f"{kind} x{count}" for kind, count in sorted(skipped.items()))
             warnings.warn(
                 f"HWP content not converted into the document model: {summary}",
+                Hwp5ConversionWarning,
+                stacklevel=3,
+            )
+        damage = converted.report.damaged
+        if damage:  # read past, and reported nowhere until 7.1 (conversion_report.damaged)
+            summary = ", ".join(f"{kind} x{count}" for kind, count in sorted(damage.items()))
+            warnings.warn(
+                f"the HWP file shows damage the reader read past; the document may lack some of its content: {summary}",
                 Hwp5ConversionWarning,
                 stacklevel=3,
             )
@@ -651,6 +663,7 @@ class HwpxDocument(metaclass=_DocumentType):
                 suggestion=f"str() 로 바꿔 넘기세요: doc.add_paragraph(str({text!r})).",
             )
         extra = dict(xml_attributes or {})
+        self._require_shape_ids(para_pr_id_ref, char_pr_id_ref)
         resolved_style = self.styles.resolve(style) if style is not None else None
         if resolved_style is not None:
             para_pr_id_ref, char_pr_id_ref = self._style_shapes(
@@ -673,6 +686,37 @@ class HwpxDocument(metaclass=_DocumentType):
         if include_run:  # a paragraph made to hold an object does not take the first line
             self._take_first_line(paragraph)
         return paragraph
+
+    def _require_shape_ids(self, para_pr_id_ref: object, char_pr_id_ref: object) -> None:
+        """Refuse a paragraph shape id the document's header does not define, before the paragraph is
+        made: Hangul opens such a file, but the paragraph has no shape of its own. A document without a
+        header part has no shapes to check against and is left as it was.
+
+        *char_pr_id_ref* is not checked here: callers have long passed a run's id that a later step
+        declares (7.x keeps taking it); a run's shape is checked where it is written."""
+
+        del char_pr_id_ref
+        if self.styles._primary_header() is None:
+            return
+        for value, known, kind, code in (
+            (para_pr_id_ref, self.styles.paragraph_properties, "paragraph shape (hh:paraPr)", "style-para-pr-missing"),
+        ):
+            if value is None:
+                continue
+            if isinstance(value, bool) or not isinstance(value, (str, int)):
+                raise HwpxTypeError(
+                    f"the {kind} id must be a str or an int; got {value!r}",
+                    code=code,
+                    context={"requested": repr(value)},
+                    suggestion="Pass the id of a shape in the document's header.",
+                )
+            if str(value).strip() not in known:
+                raise HwpxValueError(
+                    f"the document has no {kind} {value!r}",
+                    code=code,
+                    context={"requested": str(value)},
+                    suggestion="Use an id from doc.styles, or let a style choose the shape (style=...).",
+                )
 
     def _take_first_line(self, paragraph: HwpxOxmlParagraph) -> None:
         """Put *paragraph*, just appended, on the empty first line of a document from :meth:`new`.
@@ -746,7 +790,9 @@ class HwpxDocument(metaclass=_DocumentType):
 
         Raises:
             HwpxValueError: *level* 이 1~10 밖이다.
-            HwpxLookupError: 이 문서에 해당 개요 스타일이 없다.
+            HwpxLookupError: 이 문서에 해당 개요 스타일이 없다(``heading-style-missing``).
+                스타일을 몰래 만들지 않는다. ``doc.styles.ensure_outline_styles()`` 를
+                먼저 부르면 한/글의 개요 1~10 스타일이 생긴다.
 
         Note:
             ``level=0``(``python-docx`` 의 Title)은 지원하지 않는다. Skeleton에
@@ -788,8 +834,21 @@ class HwpxDocument(metaclass=_DocumentType):
         char_pr_id_ref: str | int | None = None,
         inherit_style: bool = False,
         in_margins: "CellMargins | None" = None,
+        treat_as_char: bool | None = None,
+        page_split: str | None = None,
+        header_rows: int | None = None,
     ) -> HwpxOxmlTable:
         """Create a table in a neutral new paragraph and return it.
+
+        *treat_as_char* (Hancom's 글자처럼 취급), *page_split* (쪽 경계에서: ``"CELL"`` 셀 단위로 나눔,
+        ``"TABLE"`` 나눔, ``"NONE"`` 나누지 않음) and *header_rows* (title rows repeated on each page)
+        set :attr:`~hwpx.oxml.table.HwpxOxmlTable.treat_as_char`,
+        :attr:`~hwpx.oxml.table.HwpxOxmlTable.page_split` and
+        :meth:`~hwpx.oxml.table.HwpxOxmlTable.set_header_rows` on the new table, checked before
+        anything is added. ``None`` leaves each as a new table has it: set as a character, unless its
+        rows alone are already taller than the page body, when it becomes a flowing table (Hancom
+        never splits a table set as a character). A table that grows past a page once its cells are
+        filled stays as it is: ``doc.add_table(..., treat_as_char=False)`` lets it run across pages.
 
         *in_margins* (:class:`~hwpx.objects.CellMargins`, HWPUNIT) sets the table's inner cell margins
         and every cell's ``hp:cellMargin`` (``table.set_in_margins``), checked first.
@@ -816,6 +875,9 @@ class HwpxDocument(metaclass=_DocumentType):
                     context={"name": name, "value": value},
                     suggestion="표는 적어도 1행 1열입니다.",
                 )
+        from .oxml.table_format import checked_new_table_layout
+
+        checked_new_table_layout(rows, treat_as_char=treat_as_char, page_split=page_split, header_rows=header_rows)
         section = _resolve.resolve_section(self, section, caller="add_table")
         new_table_width(width, cols)  # checked before a paragraph or a border fill is added
         from .oxml.table_sizes import check_new_table_height, checked_in_margins
@@ -846,8 +908,12 @@ class HwpxDocument(metaclass=_DocumentType):
             border_fill_id_ref=resolved_border_fill,
             char_pr_id_ref=char_pr_id_ref,
             in_margins=in_margins,
+            treat_as_char=treat_as_char,
+            page_split=page_split,
+            header_rows=header_rows,
         )
-        _layout.flow_table_taller_than_page(self, table)
+        if treat_as_char is None:  # asked for explicitly: kept as asked
+            _layout.flow_table_taller_than_page(self, table)
         return table
 
     @rejects_removed_arguments

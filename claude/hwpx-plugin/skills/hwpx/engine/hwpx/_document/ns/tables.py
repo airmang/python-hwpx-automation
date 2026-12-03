@@ -121,11 +121,43 @@ class TablesNamespace(_Namespace):
             ) from None
 
     def map(self) -> "_table_navigation.TableMapResult":
-        """모든 표의 위치·모양·헤더 미리보기를 담은 간결 지도."""
+        """모든 표의 위치·모양·헤더 미리보기를 담은 간결 지도.
+
+        ``cells`` 는 논리 격자의 자리마다 한 항목이다. 병합 칸은 그것이 덮는 자리마다 같은 글로
+        나오므로, 자리마다 덮는 칸의 시작(``anchor_row``·``anchor_col``)과 크기(``row_span``·
+        ``col_span``)를 함께 싣는다. ``is_anchor`` 가 참인 항목이 그 칸 자신이고, 거짓인 항목은 병합
+        칸이 덮은 자리다(그 글은 앞 항목의 되풀이다).
+        """
 
         from ...tools.table_navigation import get_table_map
 
         return get_table_map(self._doc)
+
+    def fix_page_overflow(self) -> tuple["Table", ...]:
+        """한/글이 쪽 끝에서 잘라 그릴 본문 표를 쪽을 넘어 흐르게 고치고, 고친 표를 돌려준다.
+
+        한/글은 글자처럼 취급한 표(``treat_as_char``, 새 표의 기본)와 ``page_split="NONE"`` 표를
+        쪽에서 나누지 않는다. 쪽 본문보다 높으면 한 쪽에 그리고 아래를 자른다. ``"TABLE"`` 표는
+        행 사이에서만 나누어 쪽보다 높은 행을 같은 식으로 자른다. 그런 표를
+        ``treat_as_char = False``, ``page_split = "CELL"``(셀 단위로 나눔)로 바꾼다(필요한 쪽만).
+        높이는 하한(칸 글이 차지하는 줄)으로 재므로 고친 표는 실제로 쪽보다 높다. 칸을 채운 뒤,
+        저장하기 전에 부른다. 잘릴 표가 없으면 아무것도 바꾸지 않고 빈 튜플을 돌려준다.
+        """
+
+        from .. import layout as _layout
+
+        # The elements themselves, held while comparing: an lxml proxy's id() lasts only as long as it does.
+        cut = [element for element, _finding in _layout.tables_cut_at_page_end(self._doc)]
+        fixed: list["Table"] = []
+        for table in self.all if cut else ():
+            if not any(table.element is element for element in cut):
+                continue
+            if table.treat_as_char:
+                table.treat_as_char = False
+            if table.page_split != "CELL":
+                table.page_split = "CELL"
+            fixed.append(table)
+        return tuple(fixed)
 
     def merge_cells(self, table: "Table", cell_range: str) -> "TableCell":
         """``"A1:B2"`` 범위를 병합하고 살아남은 셀을 돌려준다.

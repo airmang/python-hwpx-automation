@@ -11,6 +11,7 @@ from lxml import etree as LET  # type: ignore[reportAttributeAccessIssue]  # lxm
 
 from .paragraph_heading import paragraph_heading, set_paragraph_heading
 from ._document_primitives import (
+    require_writable_face,
     T,
     attributes_in_order,
     place_new_attributes,
@@ -1134,6 +1135,10 @@ class HwpxOxmlHeader:
         Hancom output.
         """
 
+        from ..errors import require_text_arguments
+
+        # written as they are: checked before the style is made (a wrong eng_name left a half-made style)
+        require_text_arguments(("style_type", style_type), ("eng_name", eng_name))
         styles = self._styles_element(create=True)
         if styles is None:  # pragma: no cover - defensive branch
             # The four sibling ensure_* guards above predate the typed-error
@@ -1244,6 +1249,8 @@ class HwpxOxmlHeader:
         normalized_face = (face or "").strip()
         if not normalized_face:
             raise HwpxValueError("face must not be empty", code="style-font-face-empty")
+        require_writable_face("face", normalized_face)
+        require_writable_face("subst_face", subst_face)
 
         normalized_type = _validate_font_type(font_type, param_name="font_type")
         normalized_subst_face, normalized_subst_type = _resolve_font_substitute(
@@ -1804,3 +1811,4 @@ class HwpxOxmlHeader:
         return _serialize_xml(self._element)
 
 __all__ = ["HwpxOxmlHeader"]
+

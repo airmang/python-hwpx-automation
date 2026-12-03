@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import re
 from typing import Any, Dict, Literal, Optional
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -77,6 +78,9 @@ DEFAULT_ERROR_SUGGESTIONS: dict[str, str] = {
     "HWPX_PACKAGE_REQUIRED": ".hwp는 읽기만 합니다. copy_document로 .hwpx 사본을 만들어(destination을 .hwpx 경로로) 그 사본에 이 도구를 쓰고, 결과도 .hwpx로 내세요. 원본 .hwp는 그대로 둡니다. .hwp 파일이 꼭 필요하면 결과 .hwpx를 한/글에서 열어 .hwp로 저장하세요.",
     "IDEMPOTENT_REPLAY": "이미 적용된 planId입니다. 최신 preview/plan을 새로 만든 뒤 apply를 다시 호출하세요.",
     "MAIL_MERGE_FILENAME_COLLISION": "filename_pattern에 행마다 다른 값을 넣어 다시 호출하세요(예: {index:03d}_{name}.hwpx). 같은 파일로 풀린 이름과 행 번호는 details.collisions에 있습니다. 이번 호출은 아무 파일도 만들지 않았습니다.",
+    "OUTPUT_ALREADY_EXISTS": "이 도구는 새 파일만 만듭니다. 없는 파일 이름을 출력으로 주세요. 이미 있던 파일(details.path)은 바뀌지 않았습니다.",
+    "UNDO_BACKUP_STALE": "details.reason이 까닭입니다. no_record: 그 .bak은 이 프로그램의 직전 쓰기가 남긴 것이 아닙니다. backup_changed: .bak이 그 뒤에 바뀌었습니다. document_changed: 문서가 .bak을 남기지 않은 다른 쓰기(다른 프로그램 등)로 바뀌었습니다. 문서와 .bak은 그대로이니, 필요하면 .bak(또는 .bak.1 ...)을 직접 열어 비교한 뒤 copy_document로 되살리세요.",
+    "MAIL_MERGE_PARTIAL_WRITE": "모든 문서를 만들고 검사한 뒤 쓰다가 도중에 멈췄습니다. 이번 실행이 쓴 파일은 details.written, 이미 있던 파일을 바꾼 것은 details.replaced(<이름>.bak에 옛 파일)입니다. 디스크 공간·파일 잠금을 확인한 뒤 같은 호출을 다시 하면 처음부터 다시 씁니다.",
     "MEMO_NOT_FOUND": "list_memos 또는 문서 리소스에서 memoId를 다시 확인한 뒤 호출하세요.",
     "MISSING_NODE": "대상 섹션, 문단, 표, 셀이 아직 존재하는지 조회한 뒤 새 앵커로 다시 실행하세요.",
     "PARAGRAPH_INDEX_OUT_OF_RANGE": "list_paragraphs 결과의 paragraphIndex 범위 안에서 다시 선택하세요.",
@@ -287,3 +291,113 @@ def hwp5_error_payload(exc: BaseException) -> Optional[Dict[str, Any]]:
         message="HWP 5.0(.hwp) 문서를 읽을 수 없습니다.",
         details=details,
     )
+
+
+# --------------------------------------------------------------------------- #
+# A tool's own "ok: false" report, told in the MCP error it becomes (#246): the
+# refusal's code, the step that failed and the reason reach the agent in
+# ``error.details``. Absolute paths are cut to their last name.
+# --------------------------------------------------------------------------- #
+_ABSOLUTE_PATH = re.compile(r"(?:[A-Za-z]:[\\/]|\\\\|(?<![\w.~-])/(?=[^\s/'\"]+/))[^\s'\"<>|]*")
+_REASON_KEYS = ("error", "message", "reason", "note", "summary")
+_GUIDANCE_KEYS = {
+    "next_action": "nextAction",
+    "nextAction": "nextAction",
+    "next_tool": "nextTool",
+    "nextTool": "nextTool",
+    "handoff_status": "handoffStatus",
+}
+_MAX_TEXT = 1000
+
+
+def scrub_paths(text: str) -> str:
+    """*text* with every absolute path replaced by ``<path>``: no folder or file name leaves the server."""
+
+    return _ABSOLUTE_PATH.sub("<path>", text)
+
+
+def _scrubbed(value: Any, depth: int = 0) -> Any:
+    if isinstance(value, str):
+        return scrub_paths(value)[:_MAX_TEXT]
+    if depth > 6:
+        return None
+    if isinstance(value, dict):
+        return {str(key): _scrubbed(item, depth + 1) for key, item in list(value.items())[:50]}
+    if isinstance(value, (list, tuple)):
+        return [_scrubbed(item, depth + 1) for item in list(value)[:50]]
+    if isinstance(value, (int, float, bool)) or value is None:
+        return value
+    return scrub_paths(str(value))[:_MAX_TEXT]
+
+
+def _failed_step_error(payload: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    failed = payload.get("failedStepId")
+    steps = payload.get("steps")
+    if not isinstance(failed, str) or not isinstance(steps, list):
+        return None
+    for step in steps:
+        if not isinstance(step, dict) or step.get("stepId") != failed:
+            continue
+        error = step.get("error")
+        if not isinstance(error, dict):
+            return None
+        raw = error.get("structured")
+        structured: Dict[str, Any] = raw if isinstance(raw, dict) else {}
+        told: Dict[str, Any] = {}
+        for key, value in (
+            ("op", step.get("op")),
+            ("code", structured.get("code")),
+            ("type", error.get("type")),
+            ("message", error.get("message") or structured.get("message")),
+            ("suggestion", structured.get("suggestion")),
+        ):
+            if isinstance(value, str) and value:
+                told[key] = _scrubbed(value)
+        return told or None
+    return None
+
+
+def refusal_details(payload: Any) -> Dict[str, Any]:
+    """What a tool's ``ok: false`` report says about why: ``refusalCode`` (the code the tool gave),
+    ``failedStepId`` and ``stepError`` (an edit plan's failed step), ``reason``, the first
+    ``errors``, ``planValidation`` and the tool's next-step guidance."""
+
+    if not isinstance(payload, dict):
+        return {}
+    details: Dict[str, Any] = {}
+    raw_error = payload.get("error")
+    nested: Dict[str, Any] = raw_error if isinstance(raw_error, dict) else {}
+    for code in (payload.get("errorCode"), payload.get("code"), nested.get("code"), nested.get("errorCode")):
+        if isinstance(code, str) and code:
+            details["refusalCode"] = code[:64]
+            break
+    for source in (payload, nested):
+        for key in _REASON_KEYS:
+            value = source.get(key)
+            if isinstance(value, str) and value.strip():
+                details["reason"] = _scrubbed(value)
+                break
+        if "reason" in details:
+            break
+    failed = payload.get("failedStepId")
+    if isinstance(failed, str) and re.fullmatch(r"[A-Za-z0-9_.:-]{1,64}", failed):
+        details["failedStepId"] = failed
+        step_error = _failed_step_error(payload)
+        if step_error:
+            details["stepError"] = step_error
+    errors = payload.get("errors")
+    if isinstance(errors, list) and errors:
+        details["errors"] = [
+            _scrubbed({k: v for k, v in item.items() if k in {"code", "message", "kind", "rule", "path"}})
+            for item in errors[:5]
+            if isinstance(item, dict)
+        ]
+    for key in ("plan_validation", "planValidation"):
+        if isinstance(payload.get(key), dict):
+            details["planValidation"] = _scrubbed(payload[key])
+            break
+    for key, told in _GUIDANCE_KEYS.items():
+        value = payload.get(key)
+        if isinstance(value, str) and value and told not in details:
+            details[told] = _scrubbed(value)
+    return details

@@ -154,4 +154,23 @@ deprecated/replacement로 표시한 이름은 root router에 다시 올리지 �
 - 어떤 경로든 결과 파일의 `openSafety.ok == true`를 확인하기 전에는 handoff하지 않는다.
 - 원본을 직접 덮어쓰지 않는다.
 - 채움 값에 `<`, `>` 같은 XML 조각을 넣지 않는다.
+- 채운 표가 한 쪽보다 길어지면 한/글이 아래를 자른다(글자처럼 취급하거나 "나누지 않음" 표). MCP 저장과
+  `apply_document_commands`는 그런 표를 흐르게 고치고 알린다(`warnings`의 `table-page-overflow-fixed`,
+  `verificationReport.tablePageFlow.fixed`). 엔진을 직접 쓰면 저장 전에 `doc.tables.fix_page_overflow()`를 부른다
+  ([api](api.md)). 잘린 표를 그대로 넘기지 않는다.
+- 채운 칸의 문단 모양에 개요·번호·글머리표가 걸려 있으면 한/글은 값 앞에 `가)`·`1)` 같은 번호를 그린다(텍스트
+  추출에는 안 보인다). 저장 결과 `warnings`의 `fill-target-numbered`와 `verificationReport.numberedFillTargets`가
+  알려 준다. 인적사항·주소·연락처처럼 번호가 필요 없는 칸이면 그 문단에 `set listHead "none"`(제안 명령
+  `suggestedCommand` 그대로)으로 번호를 뗀다. 엔진을 직접 쓰면 `paragraph.set_numbering(None)`. 양식이 번호를
+  의도한 칸(항목 나열)은 그대로 둔다.
+- 양식이 "예시(청색)·빨간 글씨는 지우고 작성"처럼 색으로 예시를 표시하면 채운 뒤
+  `inspect_fill_residue(produced, blank)`로 그 색 글자가 남았는지 본다. `error`는 예시가 그 색 그대로 남은 것,
+  `needs_review`는 예시와 같은 글이 다른 색으로 남았거나(그대로 옮겼는지) 범례 없는 색 글자가 남은 것이다.
+- 분량 제한("2쪽 이내")이 있는 제출물은 `render_preview` 쪽 수로 판단하지 않는다. 그 쪽 수는 엔진 추정이다
+  (`pageCountAuthority: "estimate"`). 한/글이 있는 컴퓨터에서
+  `uvx --from "python-hwpx-automation[oracle]" hwpx render-pdf in.hwpx out.pdf --png out/page --json`으로
+  한/글이 그린 PDF의 쪽 수(`pages`)를 보고한다. Mac에서 한/글이 새로 뜨면 「한컴 자동 업데이트」 대화상자를
+  먼저 닫는다.
+- 한국어 본문에는 둥근따옴표(“ ” ‘ ’)를 쓴다. 곧은따옴표(")는 여는 쪽이 줄 끝에 홀로 남을 수 있고, 한/글은
+  여는 둥근따옴표를 줄 끝에 두지 않는다. 양식이 곧은따옴표를 쓴 곳은 그대로 둔다.
 - 생성된 contract와 실제 health/availability가 다르면 도구를 추측 호출하지 않고 설치 skew를 보고한다.

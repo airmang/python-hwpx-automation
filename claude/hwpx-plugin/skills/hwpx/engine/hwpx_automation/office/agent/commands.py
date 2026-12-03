@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -22,11 +22,18 @@ from hwpx.quality import SavePipeline
 
 from ._batch_publication import BatchPublication
 from ._text_scope import TextScope
-from ...upstream import content_seed, stamp_save_dates
+from ...upstream import (
+    content_seed,
+    flow_tables_cut_at_page_end,
+    numbered_fill_targets,
+    numbered_fill_warning,
+    stamp_save_dates,
+)
 from .catalog import catalog_hash
 from .document import HwpxAgentDocument, NodeRecord, TextRange, place
 from .model import (
     AGENT_COMMAND_SCHEMA_V1,
+    TABLE_PAGE_FLOW_PROPERTIES,
     CONTRACT_CHANGED_INDEX,
     CONTRACT_CHANGED_RUN,
     CONTRACT_CHANGED_RUN_ANCHOR,
@@ -68,6 +75,7 @@ from ._batch_verification import (
     _require_candidate_structural_safety,
     _revision as _revision,
     _validate_apply_commands_input,
+    table_page_flow_findings,
 )
 
 _HWP_UNITS_PER_MM = 7200 / 25.4
@@ -76,7 +84,16 @@ _PARAGRAPH_ALIGNMENTS = frozenset(
     {"LEFT", "CENTER", "RIGHT", "JUSTIFY", "DISTRIBUTE", "DISTRIBUTE_SPACE"}
 )
 _TABLE_ALIGNMENTS = frozenset({"LEFT", "CENTER", "RIGHT", "INSIDE", "OUTSIDE"})
+#: Hancom's 표 속성 → 쪽 경계에서: 셀 단위로 나눔, 나눔, 나누지 않음 (``hp:tbl/@pageBreak``).
+_TABLE_PAGE_SPLITS = frozenset({"CELL", "TABLE", "NONE"})
 _VERTICAL_ALIGNMENTS = frozenset({"TOP", "CENTER", "BOTTOM"})
+#: Properties that take one of a fixed set of upper-case names (``alignment`` depends on the kind).
+#: ``listHead`` is read as none/outline/number/bullet and set only to "none" (the head is taken away).
+_ENUM_PROPERTIES = {
+    "verticalAlignment": _VERTICAL_ALIGNMENTS,
+    "pageSplit": _TABLE_PAGE_SPLITS,
+    "listHead": frozenset({"NONE"}),
+}
 #: Notes sit in an hp:ctrl: Hancom drops a note outside one and crashes on an empty one.
 _NOTE_TAGS = frozenset({"footNote", "endNote"})
 _SHAPE_KINDS = frozenset({"line", "rect", "ellipse", "arc", "polygon", "curve", "connectLine"})
@@ -89,7 +106,7 @@ _CREATE_PROPERTIES: dict[str, frozenset[str]] = {
     "text": frozenset(NODE_PROPERTY_CATALOG_V2["text"]["editable"]),
     "footnote": frozenset({"text"}),
     "endnote": frozenset({"text"}),
-    "table": frozenset({"rowCount", "columnCount", "caption", "widthMm", "alignment"}),
+    "table": frozenset({"rowCount", "columnCount", "caption", "widthMm", "alignment", *TABLE_PAGE_FLOW_PROPERTIES}),
     "row": frozenset({"cellCount", "heightMm"}),
 }
 
@@ -505,11 +522,13 @@ def _require_number(value: Any, name: str, *, positive: bool = False) -> float:
     return result
 
 
-def _require_integer(value: Any, name: str, *, positive: bool = False) -> int:
+def _require_integer(value: Any, name: str, *, positive: bool = False, non_negative: bool = False) -> int:
     if isinstance(value, bool) or not isinstance(value, int):
         raise AgentContractError("invalid_syntax", f"{name} must be an integer", target=name)
     if positive and value <= 0:
         raise AgentContractError("invalid_syntax", f"{name} must be positive", target=name)
+    if non_negative and value < 0:
+        raise AgentContractError("invalid_syntax", f"{name} must not be negative", target=name)
     return value
 
 
@@ -546,12 +565,13 @@ def _validate_property_values(kind: str, properties: Mapping[str, Any], *, creat
         target = f"{kind}.{name}"
         if name in {"text", "value", "altText", "caption", "fontName", "style"}:
             _require_string(value, target)
-        elif name in {"bold", "italic", "underline", "breakBefore", "keepWithNext", "readOnly"}:
+        elif name in {"bold", "italic", "underline", "breakBefore", "keepWithNext", "readOnly",
+                      "treatAsChar", "repeatHeader"}:
             _require_bool(value, target)
         elif name in {"fontSizePt", "lineSpacingPercent", "heightMm", "widthMm", "pageWidthMm", "pageHeightMm"}:
             _require_number(value, target, positive=True)
-        elif name in {"rowCount", "columnCount", "cellCount"}:
-            _require_integer(value, target, positive=True)
+        elif name in {"rowCount", "columnCount", "cellCount", "headerRows"}:  # headerRows may be 0
+            _require_integer(value, target, positive=name != "headerRows", non_negative=True)
         elif name == "color" or name == "backgroundColor":
             _require_color(value, target)
         elif name == "alignment":
@@ -560,8 +580,8 @@ def _validate_property_values(kind: str, properties: Mapping[str, Any], *, creat
                 target,
                 _TABLE_ALIGNMENTS if kind == "table" else _PARAGRAPH_ALIGNMENTS,
             )
-        elif name == "verticalAlignment":
-            _require_enum(value, target, _VERTICAL_ALIGNMENTS)
+        elif name in _ENUM_PROPERTIES:
+            _require_enum(value, target, _ENUM_PROPERTIES[name])
         else:  # pragma: no cover - catalog additions must choose a type above
             raise AgentContractError("unknown_property", f"untyped property: {target}", target=target)
 
@@ -947,6 +967,8 @@ def _apply_set_paragraph(document: HwpxDocument, native: Any, properties: Mappin
             ) from exc
     if "style" in properties:
         native.style_id_ref = _style_id(document, properties["style"])
+    if "listHead" in properties:  # validated: "none" -- no number, bullet or outline level before the text
+        native.set_numbering(None)
     format_kwargs: dict[str, Any] = {}
     if "alignment" in properties:
         format_kwargs["alignment"] = properties["alignment"]
@@ -1015,6 +1037,29 @@ def _apply_set_table(native: Any, properties: Mapping[str, Any], record: NodeRec
                     "unsupported_content", "table has no position element", target=record.path
                 ) from exc
             raise
+    _apply_table_page_flow(native, properties, record.path)
+
+
+def _apply_table_page_flow(native: Any, properties: Mapping[str, Any], target: str) -> None:
+    """Hancom's 글자처럼 취급, 쪽 경계에서 and 제목 줄 자동 반복 through python-hwpx's table API.
+
+    ``headerRows`` makes that many rows title rows and repeats them on each page unless
+    ``repeatHeader`` says otherwise; ``repeatHeader`` alone writes only the flag."""
+
+    try:
+        if "treatAsChar" in properties:
+            native.set_treat_as_char(properties["treatAsChar"])
+        if "pageSplit" in properties:
+            native.page_split = properties["pageSplit"].upper()
+        if "headerRows" in properties:
+            count = properties["headerRows"]
+            native.set_header_rows(count, repeat=properties.get("repeatHeader", count > 0))
+        elif "repeatHeader" in properties:
+            native.repeat_header = properties["repeatHeader"]
+    except ValueError as exc:  # python-hwpx's HwpxValueError
+        if getattr(exc, "code", None) is None:
+            raise
+        raise _core_refusal(exc, target=target) from exc
 
 
 def _apply_set_row(native: Any, properties: Mapping[str, Any]) -> None:
@@ -1788,6 +1833,8 @@ def _apply_document_commands(
                 )
 
             _call_fault(fault_injector, "before_serialize")
+            # A table Hancom would cut at a page end runs across pages instead (tablePageFlow.fixed).
+            flowed = flow_tables_cut_at_page_end(document) or []
             stamp_save_dates(document)  # Hangul's save dates: ModifiedDate now, CreatedDate kept
             candidate_data = document.to_bytes()
             _call_fault(fault_injector, "after_serialize")
@@ -1801,6 +1848,7 @@ def _apply_document_commands(
                 story_expectations,
                 verification,
             )
+            text_scope.flowed_tables = frozenset(str(entry["tableId"]) for entry in flowed if entry.get("tableId"))
             text_scope.verify(input_data, candidate_data, verification)
             requirements = set(normalized["verificationRequirements"])
             _apply_commands_domain_verification(candidate_data, normalized, requirements, domain_verifier, verification)
@@ -1818,6 +1866,10 @@ def _apply_document_commands(
                 verification,
                 publication,
             )
+            _report_table_page_flow(candidate_data, document, candidate_revision, verification, command_results, flowed)
+            _report_numbered_fill_targets(document, candidate_revision, verification, command_results)
+            if not normalized["dryRun"]:
+                publication.keep_replaced_output(candidate_data, verification)
 
         batch_result = AgentBatchResult(
             ok=True,
@@ -1851,3 +1903,87 @@ __all__ = [
     "IdempotencyStore",
     "apply_document_commands",
 ]
+
+
+def _report_numbered_fill_targets(
+    document: HwpxDocument,
+    revision: str,
+    verification: dict[str, Any],
+    command_results: Sequence[Mapping[str, Any]],
+) -> None:
+    """Report the cell paragraphs this batch filled that Hancom draws a number or bullet before
+    (``verificationReport.numberedFillTargets``, each with its path and the ``set`` that takes the head away),
+    and say so on each command result that wrote into one."""
+
+    numbered = numbered_fill_targets(document)
+    paths = {
+        str(record.attributes.get("id")): record.path
+        for record in HwpxAgentDocument.from_document(document, revision=revision).records
+        if record.kind == "paragraph" and record.attributes.get("id")
+    } if numbered else {}
+    entries = []
+    for entry in numbered:
+        path = paths.get(str(entry.get("paragraphId")))
+        entries.append({
+            **entry,
+            "path": path,
+            "suggestedCommand": (
+                {"op": "set", "path": path, "properties": {"listHead": "none"}} if path else None
+            ),
+        })
+        if not path:
+            continue
+        for result in command_results:
+            touched = [str(result.get(key) or "") for key in ("path", "parentPath")]
+            warnings = result.get("warnings")
+            if isinstance(warnings, list) and any(
+                item == path or path.startswith(item + "/") or item.startswith(path + "/") for item in touched if item
+            ):
+                warnings.append(f"{path}: {numbered_fill_warning(entry)}")
+    verification["numberedFillTargets"] = entries
+
+
+def _report_table_page_flow(
+    candidate_data: bytes,
+    document: HwpxDocument,
+    revision: str,
+    verification: dict[str, Any],
+    command_results: Sequence[Mapping[str, Any]],
+    flowed: Sequence[Mapping[str, Any]] = (),
+) -> None:
+    """Report the tables Hancom would have cut at a page end that this batch made run across pages
+    (``verificationReport.tablePageFlow.fixed``) and any still cut (``findings``, with the ``set``
+    command that fixes one), and say so on each command result that wrote into such a table."""
+
+    findings = table_page_flow_findings(candidate_data, document, revision)
+    paths = {
+        str(record.attributes.get("id")): record.path
+        for record in HwpxAgentDocument.from_document(document, revision=revision).records
+        if record.kind == "table" and record.attributes.get("id")
+    } if flowed else {}
+    fixed: list[dict[str, Any]] = [
+        {
+            "path": paths.get(str(entry.get("tableId"))),
+            "tableId": entry.get("tableId"),
+            "was": {"treatAsChar": entry.get("treatAsChar"), "pageSplit": entry.get("pageSplit")},
+            "now": {"treatAsChar": False, "pageSplit": "CELL"},
+        }
+        for entry in flowed
+    ]
+    verification["tablePageFlow"] = {"checked": True, "fixed": fixed, "findings": findings}
+    notes: list[tuple[Any, str]] = [
+        (entry["path"], "Hancom would have cut this table at the page end; it now runs across pages "
+         "(treatAsChar false, pageSplit CELL)")
+        for entry in fixed
+    ]
+    notes += [(finding.get("path"), str(finding["message"])) for finding in findings]
+    for table_path, note in notes:
+        if not table_path:
+            continue
+        for result in command_results:
+            touched = [str(result.get(key) or "") for key in ("path", "parentPath")]
+            warnings = result.get("warnings")
+            if isinstance(warnings, list) and any(
+                path == table_path or path.startswith(table_path + "/") for path in touched
+            ):
+                warnings.append(f"{table_path}: {note}")

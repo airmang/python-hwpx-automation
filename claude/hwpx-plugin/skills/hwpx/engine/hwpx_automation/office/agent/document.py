@@ -55,6 +55,9 @@ _NON_ELEMENT_NAMES = {
 }
 
 
+#: The paragraph heads Hancom draws before the text (``hh:heading@type``); ``NONE`` and no heading read "none".
+_LIST_HEADS = frozenset({"OUTLINE", "NUMBER", "BULLET"})
+
 def _local_name(element: Any) -> str:
     tag = getattr(element, "tag", "")
     if callable(tag):
@@ -481,6 +484,8 @@ class HwpxAgentDocument:
             values["lineSpacingPercent"] = (
                 para_pr.line_spacing.value if para_pr.line_spacing is not None else None
             )
+            heading_type = str(getattr(para_pr.heading, "type", None) or "NONE").upper()
+            values["listHead"] = heading_type.lower() if heading_type in _LIST_HEADS else "none"
         self._para_pr_memo[para_pr_ref] = values
         return values
 
@@ -676,6 +681,10 @@ class HwpxAgentDocument:
                 "caption": _child_text(element, "caption"),
                 "widthMm": _mm(size.get("width")) if size is not None else None,
                 "alignment": pos.get("horzAlign") if pos is not None else None,
+                "treatAsChar": table.treat_as_char,
+                "pageSplit": table.page_split,
+                "repeatHeader": table.repeat_header,
+                "headerRows": _header_rows(table),
             },
             native=table,
             parent_path=parent.canonical,
@@ -1106,3 +1115,13 @@ def _overlaps(run_place: Any, start: int, end: int) -> bool:
 
 
 __all__ = ["HwpxAgentDocument", "NodeRecord", "TextRange", "place"]
+
+
+def _header_rows(table: Any) -> int | None:
+    """How many rows from the top are title rows, or ``None`` when the table's cell grid cannot be
+    read (overlapping spans a writer left): reading a document never fails on it."""
+
+    try:
+        return int(table.header_rows)
+    except ValueError:
+        return None

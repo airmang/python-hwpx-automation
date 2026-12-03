@@ -99,6 +99,11 @@ class NullRenderClientV2:
             "degraded": True, "degradedReason": "NOT_CONFIGURED", "queueDepth": 0,
             "runningJobs": 0, "oldestQueuedAgeSeconds": 0.0,
             "lastSuccessfulRealRender": None, "workerVersion": None, "hancomBuild": None,
+            "hint": (
+                "No render queue is set up for this server. To see the pages Hancom draws (and count them) on a "
+                "machine with Hancom Office, run `hwpx render-pdf in.hwpx out.pdf --png out/page --json` from "
+                "python-hwpx-automation[oracle]; render_preview only estimates the pages."
+            ),
         }
 
     def submit(self, job: RenderJobV2, source_path: Path) -> RenderReceiptV2:

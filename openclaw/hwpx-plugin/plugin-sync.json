@@ -5,30 +5,30 @@
   "files": [
     {
       "source": "SKILL.md",
-      "sourceSha256": "24974515dbb869ffa117761095dbc8b6d0d289325c04ca38f30fd8e22419402f",
+      "sourceSha256": "0f225d78a3bc57d9ed94e337f884ba631e0b02d6e19cacb181a46ef83800fa1a",
       "dest": "plugins/openclaw/hwpx-plugin/skills/hwpx/SKILL.md",
-      "destSha256": "24974515dbb869ffa117761095dbc8b6d0d289325c04ca38f30fd8e22419402f",
+      "destSha256": "0f225d78a3bc57d9ed94e337f884ba631e0b02d6e19cacb181a46ef83800fa1a",
       "transformed": true
     },
     {
       "source": "README.md",
-      "sourceSha256": "d5fc31312befb36a03a266e12987861e8d8308c7774e6ddeb3b10131bcdc1c9c",
+      "sourceSha256": "520162e3131b87886654c0430a0a5c05f42928a3f264cf73e9a8c4a7b4bd8469",
       "dest": "plugins/openclaw/hwpx-plugin/skills/hwpx/README.md",
-      "destSha256": "d5fc31312befb36a03a266e12987861e8d8308c7774e6ddeb3b10131bcdc1c9c",
+      "destSha256": "520162e3131b87886654c0430a0a5c05f42928a3f264cf73e9a8c4a7b4bd8469",
       "transformed": false
     },
     {
       "source": "CHANGELOG.md",
-      "sourceSha256": "875ce3bdbd7cbf723802959c0e51cee8e900a5c11b6483eec985b17f88c431c1",
+      "sourceSha256": "a14cbad633a7c87fbbf0c46d9899f30dd6e06a5e78dc94eb93b67867630b843c",
       "dest": "plugins/openclaw/hwpx-plugin/skills/hwpx/CHANGELOG.md",
-      "destSha256": "875ce3bdbd7cbf723802959c0e51cee8e900a5c11b6483eec985b17f88c431c1",
+      "destSha256": "a14cbad633a7c87fbbf0c46d9899f30dd6e06a5e78dc94eb93b67867630b843c",
       "transformed": false
     },
     {
       "source": "packaging/product-identity.json",
-      "sourceSha256": "1a0d62132d8bc4b1e5775d2167c42def9ed00e00feb1189f147b21979c280540",
+      "sourceSha256": "b4a1c599c8f92f9ef481a5e49c9a7d14e361768e8083b115cf10ea5dfb9d5f53",
       "dest": "plugins/openclaw/hwpx-plugin/skills/hwpx/packaging/product-identity.json",
-      "destSha256": "1a0d62132d8bc4b1e5775d2167c42def9ed00e00feb1189f147b21979c280540",
+      "destSha256": "b4a1c599c8f92f9ef481a5e49c9a7d14e361768e8083b115cf10ea5dfb9d5f53",
       "transformed": false
     },
     {
@@ -40,9 +40,9 @@
     },
     {
       "source": "references/api.md",
-      "sourceSha256": "548ca41e73ca9868e7cdef45f657c248f7ee9093fba0716f9e35d0d9c7a3c15b",
+      "sourceSha256": "784c8d0f5ae138795e9d15b6691710d1e90065f8af1335c8ea71f12787ff8abb",
       "dest": "plugins/openclaw/hwpx-plugin/skills/hwpx/references/api.md",
-      "destSha256": "548ca41e73ca9868e7cdef45f657c248f7ee9093fba0716f9e35d0d9c7a3c15b",
+      "destSha256": "784c8d0f5ae138795e9d15b6691710d1e90065f8af1335c8ea71f12787ff8abb",
       "transformed": false
     },
     {
@@ -68,9 +68,9 @@
     },
     {
       "source": "references/tool-contract.generated.md",
-      "sourceSha256": "68af1099e37723e4e7c259219455530511a43eef3f9f4a682b67cc5a0174be3d",
+      "sourceSha256": "f0b76502119203809ecfeeb9066b87bb9e7d9f4153f97024d7a41e7b466e13e4",
       "dest": "plugins/openclaw/hwpx-plugin/skills/hwpx/references/tool-contract.generated.md",
-      "destSha256": "68af1099e37723e4e7c259219455530511a43eef3f9f4a682b67cc5a0174be3d",
+      "destSha256": "f0b76502119203809ecfeeb9066b87bb9e7d9f4153f97024d7a41e7b466e13e4",
       "transformed": false
     },
     {
@@ -159,9 +159,9 @@
     },
     {
       "source": "references/workflows-pii.md",
-      "sourceSha256": "c5503710852a54768b50f6c89d92a7b14df0a1cf17f2f16f475a66322be506f2",
+      "sourceSha256": "f5bb97f9abaff335119ba77a007529fee5fc14a7e51160dd688297714a1114f7",
       "dest": "plugins/openclaw/hwpx-plugin/skills/hwpx/references/workflows-pii.md",
-      "destSha256": "c5503710852a54768b50f6c89d92a7b14df0a1cf17f2f16f475a66322be506f2",
+      "destSha256": "f5bb97f9abaff335119ba77a007529fee5fc14a7e51160dd688297714a1114f7",
       "transformed": false
     },
     {
@@ -180,9 +180,9 @@
     },
     {
       "source": "references/workflows-forms.md",
-      "sourceSha256": "db66b12fce62970d5524c149fcf59ea4da325e8ab3aead43ed0cf8d726757bd7",
+      "sourceSha256": "ec4f1325917b866ff83c360774c6b6d3d12058006e870d04835adf5acebff4ef",
       "dest": "plugins/openclaw/hwpx-plugin/skills/hwpx/references/workflows-forms.md",
-      "destSha256": "db66b12fce62970d5524c149fcf59ea4da325e8ab3aead43ed0cf8d726757bd7",
+      "destSha256": "ec4f1325917b866ff83c360774c6b6d3d12058006e870d04835adf5acebff4ef",
       "transformed": false
     },
     {
@@ -194,9 +194,9 @@
     },
     {
       "source": "references/workflows-preview.md",
-      "sourceSha256": "41cb786e1e010d208d21b2d6937789f85dcc467a5cb68403b09c73df6721bc09",
+      "sourceSha256": "694475c1c853b7f9cc3e37cb597af5a8aa102cfea9e820b4cf1589d0f63e3027",
       "dest": "plugins/openclaw/hwpx-plugin/skills/hwpx/references/workflows-preview.md",
-      "destSha256": "41cb786e1e010d208d21b2d6937789f85dcc467a5cb68403b09c73df6721bc09",
+      "destSha256": "694475c1c853b7f9cc3e37cb597af5a8aa102cfea9e820b4cf1589d0f63e3027",
       "transformed": false
     },
     {
@@ -453,16 +453,16 @@
     },
     {
       "source": "packaging/templates/openclaw.plugin.json",
-      "sourceSha256": "fab50b65b2233c0a9af849c421b007a7b1c28391bd8c07132369fde4232de30f",
+      "sourceSha256": "3a6e35f37dfd21ea789581ba85091b29a607f6a2143f362efe73e910a4cc5a4d",
       "dest": "plugins/openclaw/hwpx-plugin/openclaw.plugin.json",
-      "destSha256": "fab50b65b2233c0a9af849c421b007a7b1c28391bd8c07132369fde4232de30f",
+      "destSha256": "3a6e35f37dfd21ea789581ba85091b29a607f6a2143f362efe73e910a4cc5a4d",
       "transformed": false
     },
     {
       "source": "packaging/templates/openclaw.mcp-install.md",
       "sourceSha256": "210cca0e8d5627084545a6e07480234f53f501c8f1b4f91eb1f627e141a7a70c",
       "dest": "plugins/openclaw/hwpx-plugin/INSTALL-mcp.md",
-      "destSha256": "6227572fbed07a310432bb86b820b96cab43413ddc269ee76c72e4c970586a39",
+      "destSha256": "08e74d5a84442fbacf4f45bf9f20903340b6ea2e7f5e6c26bf11e830cf934b4a",
       "transformed": true
     }
   ]

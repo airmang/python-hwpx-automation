@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any, Iterator
+from typing import Any, Iterable, Iterator
 
 
 @dataclass(frozen=True, slots=True)
@@ -181,6 +181,164 @@ def _iter_anchor_cells(table: Any) -> Iterator[tuple[int, int, Any]]:
     for row_index, row in enumerate(getattr(table, "rows", []) or []):
         for col_index, cell in enumerate(getattr(row, "cells", []) or []):
             yield row_index, col_index, cell
+
+
+# ── 읽은 자리와 읽지 않은 자리 (#245) ───────────────────────────────
+
+#: core ``doc.text.iter_paragraphs()`` 가 문단에 다는 자리 이름(``where``), 문서 차례대로 흔한 것부터.
+PARAGRAPH_PLACES = (
+    "body",
+    "cell",
+    "text_box",
+    "caption",
+    "header",
+    "footer",
+    "footnote",
+    "endnote",
+    "memo",
+    "master_page",
+    "hidden_comment",
+)
+
+#: 본문 표에 닿지 않는 표의 칸(글상자·머리말·각주 안의 표). core 는 이것도 ``"cell"`` 이라 부르지만
+#: 본문·표 칸 주소(``location``)로 가리킬 수 없어 따로 센다.
+OTHER_CELL_PLACE = "other_cell"
+
+#: 문서 정보에서 글이 드는 칸(``doc.parts.metadata``).
+DOCUMENT_INFO_FIELDS = ("title", "creator", "subject", "description", "keyword", "lastsaveby")
+
+#: 한/글이 저장할 때 쓰는 미리 보기 글. 본문의 옛 사본이라 편집 뒤에는 낡은 글이 남는다.
+PREVIEW_TEXT_PART = "Preview/PrvText.txt"
+
+#: 사람이 읽을 자리 이름.
+PLACE_LABELS = {
+    "body": "본문",
+    "cell": "표 칸",
+    OTHER_CELL_PLACE: "본문 밖 표의 칸(글상자·머리말·각주 안의 표)",
+    "text_box": "글상자",
+    "caption": "캡션",
+    "header": "머리말",
+    "footer": "꼬리말",
+    "footnote": "각주",
+    "endnote": "미주",
+    "memo": "메모",
+    "master_page": "바탕쪽",
+    "hidden_comment": "숨은 설명",
+    "document_info": "문서 정보",
+    "preview_text": f"미리 보기 글({PREVIEW_TEXT_PART})",
+}
+
+
+def document_info_texts(doc: Any) -> list[str]:
+    """The text of the document information fields (title, creator, ...)."""
+
+    metadata = doc.parts.metadata
+    return [str(getattr(metadata, name, None) or "") for name in DOCUMENT_INFO_FIELDS]
+
+
+def preview_texts(doc: Any) -> list[str]:
+    """The preview text part: UTF-8, or UTF-16 as an ``.hwp`` keeps it."""
+
+    if not doc.package.has_part(PREVIEW_TEXT_PART):
+        return []
+    data = doc.package.read(PREVIEW_TEXT_PART)
+    try:
+        return [data.decode("utf-8-sig")]
+    except UnicodeDecodeError:
+        has_bom = data[:2] in (b"\xff\xfe", b"\xfe\xff")
+        return [data.decode("utf-16" if has_bom else "utf-16-le")]
+
+
+def located_paragraph_elements(doc: Any) -> list[Any]:
+    """The paragraph elements :func:`iter_paragraph_locations` visits: body paragraphs and the cells of
+    the tables reached from them. Kept as a list so the lxml proxies stay alive while compared."""
+
+    return [resolved.paragraph.element for resolved in iter_paragraph_locations(doc)]
+
+
+def _count(haystack: str, needle: str, match_case: bool) -> int:
+    if not needle:
+        return 0
+    if not match_case:
+        haystack, needle = haystack.lower(), needle.lower()
+    return haystack.count(needle)
+
+
+def text_scope(
+    doc: Any,
+    *,
+    read: Iterable[str] = ("body", "cell"),
+    read_elements: Iterable[Any] | None = None,
+    needle: str | None = None,
+    match_case: bool = True,
+    include_file_copies: bool = True,
+) -> dict[str, Any]:
+    """Say which places of *doc* a whole-document read looked at, and which places holding text it did not.
+
+    *read* names the places (``PARAGRAPH_PLACES`` values) the tool reads. With *read_elements* the
+    paragraphs it read are given exactly (as from :func:`located_paragraph_elements`); a ``"cell"``
+    paragraph outside them is then counted as :data:`OTHER_CELL_PLACE`. ``notScanned`` lists only the
+    places that hold text in this document, each with its paragraph count and character count; with
+    *needle* each also carries ``matches``, the occurrences of *needle* there, and the result carries
+    ``outOfScopeMatches``, their sum. *include_file_copies* adds the document information and the
+    preview text, copies of the document's text kept outside its sections.
+    """
+
+    read_set = set(read)
+    visited: set[Any] | None = None
+    keep_alive: list[Any] = []
+    if read_elements is not None:
+        keep_alive = list(read_elements)
+        visited = set(keep_alive)
+    left: dict[str, dict[str, Any]] = {}
+
+    def entry_for(name: str) -> dict[str, Any]:
+        return left.setdefault(name, {"paragraphs": 0, "chars": 0, "matches": 0})
+
+    def add(name: str, texts: Iterable[str]) -> None:
+        for text in texts:
+            if not text:
+                continue
+            entry = entry_for(name)
+            entry["paragraphs"] += 1
+            entry["chars"] += len(text)
+            if needle:
+                entry["matches"] += _count(text, needle, match_case)
+
+    for paragraph_place in doc.text.iter_paragraphs():
+        where = paragraph_place.where
+        if visited is not None:
+            if paragraph_place.paragraph.element in visited:
+                continue
+            if where == "cell" and "cell" in read_set:
+                where = OTHER_CELL_PLACE
+        elif where in read_set:
+            continue
+        add(where, [paragraph_place.paragraph.text or ""])
+    if include_file_copies:
+        for copy_name, reader in (("document_info", document_info_texts), ("preview_text", preview_texts)):
+            try:
+                add(copy_name, reader(doc))
+            except Exception as exc:  # named, not swallowed: the copy could not be read
+                entry_for(copy_name)["unreadable"] = type(exc).__name__
+    del keep_alive
+    order = {
+        name: index
+        for index, name in enumerate((*PARAGRAPH_PLACES, OTHER_CELL_PLACE, "document_info", "preview_text"))
+    }
+    not_scanned: list[dict[str, Any]] = []
+    for name in sorted(left, key=lambda key: order.get(key, len(order))):
+        listed: dict[str, Any] = {"place": name, "label": PLACE_LABELS.get(name, name), **left[name]}
+        if not needle:
+            listed.pop("matches")
+        not_scanned.append(listed)
+    payload: dict[str, Any] = {
+        "scanned": [place for place in PARAGRAPH_PLACES if place in read_set],
+        "notScanned": not_scanned,
+    }
+    if needle:
+        payload["outOfScopeMatches"] = sum(int(entry.get("matches", 0)) for entry in not_scanned)
+    return payload
 
 
 def _int(value: Any, name: str) -> int:

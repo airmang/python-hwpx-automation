@@ -53,7 +53,7 @@ from .core.formatting import list_styles_in_doc
 from .storage import build_hwpx_open_safety_report, refuse_existing_hwp_overwrite
 from .upstream import repair_pathological_text_spacing, validate_document_path
 from .utils.helpers import BoundedExpiringStore, resolve_path
-from .workspace import backup_replaced_output
+from .workspace import publish_document_file
 
 _FORM_FILL_SCHEMA_VERSION = "hwpx.formfill.v1"
 _DOCX_W_NS = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
@@ -200,6 +200,11 @@ def analyze_form_fill_workflow(
     source = Path(source_path)
     before_hash = sha256_file(source)
     destination_path = resolve_path(destination_filename) if destination_filename else None
+    if destination_path is not None:
+        # The analysis refuses what the apply would refuse (#246, audit finding 25).
+        if source.resolve(strict=False) == Path(destination_path).resolve(strict=False):
+            raise ValueError("apply_form_fill refuses source-in-place edits; destination_filename must differ from source")
+        refuse_existing_hwp_overwrite(destination_path)
 
     canonical_input = _load_canonical_input(
         input_json=_typed_payload(input_json),
@@ -383,9 +388,9 @@ def apply_form_fill_workflow(
             and validation["openSafety"]["ok"]
         )
         if ok:
-            # A document already at the destination stays as .bak before the filled copy replaces it.
-            backup_replaced_output(destination)
-            os.replace(tmp_destination, destination)
+            # Through the publish module: a document already at the destination stays as .bak.
+            publish_document_file(destination, tmp_destination)
+            tmp_destination.unlink(missing_ok=True)
 
         return {
             "handoff_status": "ready" if ok else "blocked",

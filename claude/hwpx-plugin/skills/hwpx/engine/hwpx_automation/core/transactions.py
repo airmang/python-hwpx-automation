@@ -5,7 +5,6 @@ from __future__ import annotations
 
 import difflib
 import os
-import shutil
 import tempfile
 from pathlib import Path
 from typing import Any, Iterable
@@ -22,7 +21,11 @@ from ..workspace import (  # noqa: F401 - re-exported: the backup rule lives wit
     BackupReport,
     backup_path_for,
     backup_replaced_output,
+    revision_of,
+    refuse_read_only_output,
     rotated_backup_path,
+    swap_with_backup,
+    undo_backup_problem,
 )
 
 _MAX_SUMMARY_ITEMS = 20
@@ -45,6 +48,45 @@ def rotate_and_backup(path: Path, *, max_backups: int = 5) -> BackupReport:
         require_hwpx_editor_open_safe(path, role="transaction backup source")
 
     return backup_replaced_output(path, max_backups=max_backups)
+
+
+def save_document_with_backup(
+    save: Any, document: HwpxDocument, target: Path, *, quality: Any = None
+) -> dict[str, Any]:
+    """The save of an edit: gate, publish, then keep the replaced file as ``.bak``.
+
+    The one save every edit tool and ``HwpxOps`` share. *save* is a storage's
+    ``save_document`` (or ``core.document.save_doc``): it saves through the gate and
+    publishes with ``backup=True``; the backup is
+    made only once the new bytes have passed the gate and are in place, so a refused
+    or failed save leaves neither a changed document nor a ``.bak``. The result is the
+    verification report with ``backup`` and, when a file was replaced, ``semanticDiff``
+    (the ``.bak`` against the saved file).
+    """
+
+    # Before anything: a refused save leaves nothing beside the original.
+    refuse_existing_hwp_overwrite(target)
+    verification = save(document, target, quality=quality, backup=True)
+    if not isinstance(verification, dict):
+        verification = build_hwpx_verification_report(target)
+    verification["filePath"] = str(target)
+    backup = verification.get("backup")
+    if not isinstance(backup, dict):
+        backup = BackupReport(None).to_dict()
+        verification["backup"] = backup
+    backup_path = backup.get("path")
+    if backup.get("created") and isinstance(backup_path, str):
+        try:
+            verification["semanticDiff"] = semantic_diff(Path(backup_path), target)
+        except Exception as exc:  # pragma: no cover - diagnostic fallback
+            verification["semanticDiff"] = {
+                "schemaVersion": "hwpx.semantic-diff.v1",
+                "changed": True,
+                "summary": f"Semantic diff unavailable: {exc}",
+                "items": [],
+                "error": str(exc),
+            }
+    return verification
 
 
 def _snippet(text: str) -> str:
@@ -316,31 +358,29 @@ def save_dry_run(
 ) -> dict[str, Any]:
     target_path = Path(target)
     hwp_target = is_hwp5_target(target_path)
+    # A dry run refuses what the real save would refuse, with the same error (#246): the write
+    # capability, an .hwp already there, a read-only target, and below the save gate itself.
+    quality_contract.assert_write_capability()
     if hwp_target:
         require_native_hwp5()
-        # A dry run refuses what the real save would refuse.
         refuse_existing_hwp_overwrite(target_path)
-    # The gate checks HWPX parts, so an .hwp target is staged as HWPX.
+    refuse_read_only_output(target_path)
+    # The gate checks HWPX parts, so an .hwp target is staged as HWPX. Staged in a private
+    # temporary folder, as the real save is: the target's folder is not touched, and a folder the
+    # real save would create need not exist yet.
     fd, tmp_name = tempfile.mkstemp(
-        prefix=f".{target_path.stem}.dry-run.",
+        prefix="hwpx-dry-run-",
         suffix=".hwpx" if hwp_target else (target_path.suffix or ".hwpx"),
-        dir=str(target_path.parent),
     )
     tmp_path = Path(tmp_name)
     try:
         os.close(fd)
-        try:
+        # A refused gate raises QualityGateError here, as the real save does.
+        with quality_contract.collect_save_receipts() as receipts:
             report = quality_contract.save_through_pipeline(document, tmp_path, quality=quality)
-        except quality_contract.QualityGateError as gate:
-            # A dry run reports the gate verdict instead of committing.
-            return {
-                "dryRun": True,
-                "wouldSave": False,
-                "visualComplete": gate.block,
-                "openSafety": None,
-                "semanticDiff": None,
-            }
         verification = build_hwpx_verification_report(tmp_path)
+        if receipts:
+            verification["mutationReport"] = quality_contract.mutation_receipt_payload(receipts[-1])
         if not verification["openSafety"]["ok"]:
             raise RuntimeError(
                 "dry-run HWPX failed open-safety verification: "
@@ -367,6 +407,12 @@ def save_dry_run(
 
 
 def undo_last_backup(target: str | Path) -> dict[str, Any]:
+    """Undo the last write for a path no workspace guard covers (a remote storage's cache).
+
+    The same contract as ``HwpxOps.undo_last_edit``: the ``.bak`` must be the one the last
+    write made (its undo record), else ``UNDO_BACKUP_STALE`` and nothing changes.
+    """
+
     target_path = Path(target)
     backup_path = backup_path_for(target_path)
     if not target_path.exists():
@@ -377,42 +423,46 @@ def undo_last_backup(target: str | Path) -> dict[str, Any]:
     require_hwpx_editor_open_safe(backup_path, role="undo backup source")
     require_hwpx_editor_open_safe(target_path, role="undo current source")
 
-    current_fd, current_name = tempfile.mkstemp(
-        prefix=f".{target_path.stem}.current.",
-        suffix=target_path.suffix or ".hwpx",
-        dir=str(target_path.parent),
+    current = target_path.read_bytes()
+    backup = backup_path.read_bytes()
+    refuse_stale_undo_backup(target_path, current=current, backup=backup)
+    swap_with_backup(target_path, current=current, backup=backup)
+    verification = build_hwpx_verification_report(target_path)
+    if not verification["openSafety"]["ok"]:
+        swap_with_backup(target_path, current=backup, backup=current)
+        raise RuntimeError(
+            "undo HWPX failed open-safety verification: "
+            + verification["openSafety"]["summary"]
+        )
+    verification["filePath"] = str(target_path)
+    diff = semantic_diff(backup_path, target_path)
+    return {
+        "restored": True,
+        "filename": str(target_path),
+        "backupPath": str(backup_path),
+        "verificationReport": verification,
+        "openSafety": verification.get("openSafety"),
+        "semanticDiff": diff,
+        "restoredRevision": revision_of(backup),
+        "undoneRevision": revision_of(current),
+    }
+
+
+def refuse_stale_undo_backup(target: Path, *, current: bytes, backup: bytes) -> None:
+    """Refuse an undo whose ``.bak`` is not the state from just before the current file."""
+
+    from ..errors import HwpDocumentError
+
+    problem = undo_backup_problem(target, current=current, backup=backup)
+    if problem is None:
+        return
+    raise HwpDocumentError(
+        "되돌릴 .bak이 지금 문서 바로 앞의 판이 아니어서 되돌리지 않았습니다. 문서와 .bak은 바뀌지 않았습니다.",
+        code="UNDO_BACKUP_STALE",
+        details={
+            "reason": problem,
+            "backupPath": str(backup_path_for(target)),
+            "documentRevision": revision_of(current),
+            "backupRevision": revision_of(backup),
+        },
     )
-    backup_fd, backup_name = tempfile.mkstemp(
-        prefix=f".{target_path.stem}.backup.",
-        suffix=target_path.suffix or ".hwpx",
-        dir=str(target_path.parent),
-    )
-    current_tmp = Path(current_name)
-    backup_tmp = Path(backup_name)
-    try:
-        os.close(current_fd)
-        os.close(backup_fd)
-        shutil.copy2(target_path, current_tmp)
-        shutil.copy2(backup_path, backup_tmp)
-        os.replace(backup_tmp, target_path)
-        os.replace(current_tmp, backup_path)
-        verification = build_hwpx_verification_report(target_path)
-        if not verification["openSafety"]["ok"]:
-            raise RuntimeError(
-                "undo HWPX failed open-safety verification: "
-                + verification["openSafety"]["summary"]
-            )
-        verification["filePath"] = str(target_path)
-        diff = semantic_diff(backup_path, target_path)
-        return {
-            "restored": True,
-            "filename": str(target_path),
-            "backupPath": str(backup_path),
-            "verificationReport": verification,
-            "openSafety": verification.get("openSafety"),
-            "semanticDiff": diff,
-        }
-    except BaseException:
-        current_tmp.unlink(missing_ok=True)
-        backup_tmp.unlink(missing_ok=True)
-        raise

@@ -12,7 +12,7 @@ from typing import Any
 
 from hwpx.quality import SavePipeline
 
-from ...workspace import WorkspaceOutputGuard, WorkspaceResolver
+from ...workspace import WorkspaceOutputGuard, WorkspaceResolver, backup_replaced_output
 from .model import AgentContractError
 
 
@@ -160,6 +160,25 @@ class BatchPublication:
             "outputPreconditionChecked": True,
         }
         return str(written)
+
+    def keep_replaced_output(self, data: bytes, verification: dict[str, Any]) -> None:
+        """Keep the file the publication replaced as ``.bak`` (the publish module's rule).
+
+        Called once the candidate is published and verified, so a refused or failed batch
+        leaves no backup. An edit in place keeps its ``.bak`` too, with the undo record, so
+        ``undo_last_edit`` undoes this batch and no earlier edit. If the backup cannot be
+        made the batch fails and :meth:`rollback` puts the old bytes back.
+        """
+
+        if not isinstance(self.publisher, _BatchSavePipeline):
+            # A domain publisher (the form-fill plan's) keeps its own backup and settles it with
+            # its own way back; a second one here would outlive that way back.
+            return
+        publication = self.publisher.publication
+        if publication is None or self.output_data is None or self.output_data == data:
+            return
+        report = backup_replaced_output(self.output, preimage=self.output_data, successor=data)
+        verification.setdefault("publication", {})["backup"] = report.to_dict()
 
     def rollback(self, verification: dict[str, Any]) -> None:
         publication = self.publisher.publication if self.publisher is not None else None

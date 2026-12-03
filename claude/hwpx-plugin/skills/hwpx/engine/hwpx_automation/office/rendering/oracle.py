@@ -56,6 +56,7 @@ import hwpx_automation.office.rendering.detectors as detectors
 import hwpx_automation.office.rendering.diff as diff
 from hwpx.quality.rendering import EditMask, VisualReport
 from hwpx_automation.configuration import windows_powershell
+from hwpx_automation.workspace import keeping_replaced_output
 from .block_splits import Block, BlockSplit, detect_block_splits
 
 _BACKEND_SCRIPT = "_render_hwpx.ps1"
@@ -180,6 +181,19 @@ def _unchanged(path: str, before: os.stat_result) -> bool:
     except OSError:
         return False
     return (now.st_size, now.st_mtime_ns) == (before.st_size, before.st_mtime_ns)
+
+
+def _publish_refreshed(staged: str, target: str) -> None:
+    """Replace the document *target* with the copy Hancom re-saved (``refresh_document``).
+
+    Through the publish module: atomic, the original kept as ``.bak`` with its undo record.
+    (The rendering owner may not import python-hwpx's package validator; the caller already
+    required a complete package, ``_complete_package``.)
+    """
+
+    from ...workspace import publish_document_file
+
+    publish_document_file(target, staged)
 
 
 def _promote_file(staged: str, target: str) -> None:
@@ -810,8 +824,9 @@ class WindowsComOracle(RenderBackend):
             if not _unchanged(src, before):
                 return False
             try:
-                _promote_file(job_out, src)
-            except OSError:
+                # Through the publish module: the original stays as .bak.
+                _publish_refreshed(job_out, src)
+            except (OSError, RuntimeError):
                 return False
             return True
         finally:
@@ -1231,7 +1246,9 @@ class MacHancomOracle(RenderBackend):
             before = os.stat(src).st_mtime_ns
         except OSError:
             return False
-        with _mac_script_file(_MAC_REFRESH_SCRIPT) as script:
+        # Hancom saves this file in place itself; the publish module keeps what it replaced
+        # as .bak (no copy of a document Hancom did not change).
+        with _mac_script_file(_MAC_REFRESH_SCRIPT) as script, keeping_replaced_output(src):
             cmd = [self._osascript, str(script), src, str(script_timeout)]
             try:
                 proc = subprocess.run(

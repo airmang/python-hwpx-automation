@@ -17,7 +17,9 @@ from hwpx.tools.package_validator import validate_editor_open_safety
 
 from .._batch_verification import _refuse_existing_hwp_output
 from ..catalog import catalog_hash
+from ....errors import HwpDocumentError
 from ....upstream import content_seed, stamp_save_dates
+from ....workspace import publish_document_bytes
 from ..commands import _error_from_exception, _member_diff, _quality_policy, _record_for_native, _revision
 from ..document import HwpxAgentDocument
 from ..model import AgentContractError
@@ -410,7 +412,8 @@ def _replay_load_target(
     output_before = _output_fingerprint(output_path)
     state.output_before = output_before
     _refuse_existing_hwp_output(output_path, target="target.output")
-    if output_before["exists"] and not normalized["target"]["overwrite"] and not normalized["dryRun"]:
+    # A dry run refuses what the real replay refuses (#246).
+    if output_before["exists"] and not normalized["target"]["overwrite"]:
         raise AgentContractError("identity_collision", "replay output already exists", target="target.output")
     if not output_path.parent.exists():
         raise AgentContractError("not_found", "replay output parent does not exist", target="target.output")
@@ -566,14 +569,20 @@ def _replay_commit(
     if temp_path is None or not temp_path.exists():
         raise AgentContractError("verification_failed", "SavePipeline did not materialize candidate")
     _call(fault_injector, "before_commit")
-    if normalized["target"]["overwrite"]:
-        os.replace(temp_path, output_path)
-    else:
-        try:
-            os.link(temp_path, output_path)
-        except FileExistsError as exc:
-            raise AgentContractError("identity_collision", "replay output appeared before commit") from exc
-        os.unlink(temp_path)
+    data = temp_path.read_bytes()
+    try:
+        # The publish module: overwrite keeps the replaced document as .bak; without it a file
+        # that appeared meanwhile is never replaced.
+        publish_document_bytes(
+            output_path,
+            data,
+            if_exists="backup" if normalized["target"]["overwrite"] else "refuse",
+        )
+    except HwpDocumentError as exc:
+        if exc.code != "OUTPUT_ALREADY_EXISTS":
+            raise
+        raise AgentContractError("identity_collision", "replay output appeared before commit") from exc
+    temp_path.unlink(missing_ok=True)
     state.temp_path = None
     return {"ok": True, "atomic": True, "savedOnce": True}
 

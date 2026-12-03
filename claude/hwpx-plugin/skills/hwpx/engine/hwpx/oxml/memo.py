@@ -62,6 +62,32 @@ def _paragraph_containing(root: ET.Element, target: ET.Element) -> ET.Element | 
     return _walk(root, None)
 
 
+def checked_memo_attributes(attributes: Any, memo_id: Any) -> dict[str, str]:
+    """The attributes a new memo gets (*attributes* as a dict), refused before anything is made when a
+    name or a value is not a ``str`` or *attributes* is no mapping: refused later, the memo group stayed."""
+
+    from ..errors import HwpxValueError, argument_type_error, require_text_arguments
+
+    require_text_arguments(("memo_id", memo_id))
+    try:
+        memo_attrs = dict(attributes or {})
+    except TypeError:
+        raise argument_type_error("attributes", attributes, "a dict of attribute names to str values") from None
+    except ValueError as error:  # a sequence that is not of pairs: ValueError, as dict() raised it
+        raise HwpxValueError(
+            f"attributes must be a dict of attribute names to str values: {error}",
+            code="hwpx-value-error",
+            context={"argument": "attributes", "type": type(attributes).__name__},
+            suggestion="Pass attributes as a dict, e.g. {'name': 'value'}.",
+        ) from None
+    for name, value in memo_attrs.items():
+        if not isinstance(name, str) or not isinstance(value, str):
+            raise argument_type_error(
+                "attributes", value if isinstance(name, str) else name, "a dict of attribute names to str values",
+            )
+    return memo_attrs
+
+
 class HwpxOxmlMemoGroup:
     """Wrapper providing access to ``<hp:memogroup>`` containers."""
 
@@ -90,12 +116,20 @@ class HwpxOxmlMemoGroup:
 
         if text is not None:
             _require_text(text)  # not text: refused before the memo is made (it stayed, unanchored)
-        memo_attrs = dict(attributes or {})
+        memo_attrs = checked_memo_attributes(attributes, memo_id)
         memo_attrs.setdefault("id", memo_id or _memo_id(self.section._ids))
         memo_element = _append_child(self.element, f"{_HP}memo", memo_attrs)
+        noted: set[str] = getattr(getattr(self.section, "document", None), "_session_memo_ids", None) or set()
+        was_noted = str(memo_element.get("id")) in noted
         _note_session_memo(self.section, memo_element)
         memo = HwpxOxmlMemo(memo_element, self)
-        memo.set_text(text, char_pr_id_ref=char_pr_id_ref)
+        try:
+            memo.set_text(text, char_pr_id_ref=char_pr_id_ref)
+        except Exception:
+            self.element.remove(memo_element)  # a memo refused here is not left half-made
+            if not was_noted:
+                getattr(getattr(self.section, "document", None), "_session_memo_ids", set()).discard(str(memo_element.get("id")))
+            raise
         self.section.mark_dirty()
         return memo
 
@@ -519,22 +553,41 @@ def _note_session_memo(section: "HwpxOxmlSection", memo: ET.Element) -> None:
         made.add(str(memo.get("id")))
 
 
-def _fill_field_from_entry(field: ET.Element, entry: ET.Element) -> None:
+def _outer_paragraphs(root: ET.Element) -> "list[ET.Element]":
+    """The ``hp:p`` under *root* that are not inside another ``hp:p`` (a table cell's or a note's)."""
+
+    found: list[ET.Element] = []
+    pending = list(root)
+    while pending:
+        node = pending.pop(0)
+        if node.tag == f"{_HP}p":
+            found.append(node)
+        else:
+            pending[0:0] = list(node)
+    return found
+
+
+def _fill_field_from_entry(field: ET.Element, entry: ET.Element, *, move: bool = False) -> None:
     """Make the MEMO field *field* hold the memo-group memo *entry* as Hancom keeps a memo: the field's
     ``hp:subList`` holds the memo's paragraphs. Its parameters stay as they are: a memo's shape is its
-    section's, and Hancom writes ``MemoShapeIDRef=65535`` in every memo field."""
+    section's, and Hancom writes ``MemoShapeIDRef=65535`` in every memo field.
+
+    With *move* (the entry leaves its group: the memo is folded into its field) the paragraphs move
+    themselves, so a paragraph object taken from the memo before keeps writing into the document;
+    otherwise they are copied (the entry stays, as the source of another memo)."""
 
     from copy import deepcopy
 
     sub_list = field.find(f"{_HP}subList")
     if sub_list is None:
         sub_list = _append_child(field, f"{_HP}subList", {**_default_sublist_attributes(), "vertAlign": "TOP"})
-    paragraphs = entry.findall(f".//{_HP}p")
+    # moved, only the memo's own paragraphs go (a cell's paragraphs go along inside their table)
+    paragraphs = _outer_paragraphs(entry) if move else entry.findall(f".//{_HP}p")
     if paragraphs:
         for node in sub_list.findall(f"{_HP}p"):
             sub_list.remove(node)
         for node in paragraphs:
-            copied = deepcopy(node)
+            copied = node if move else deepcopy(node)
             copied.tail = None
             copied.set("id", "0")  # Hancom numbers a memo field's paragraphs 0
             _clear_paragraph_layout_cache(copied)
@@ -592,7 +645,7 @@ def fold_into_field(
         section = memo.group.section
     if field is None or section is None:
         return False
-    _fill_field_from_entry(field, memo.element)
+    _fill_field_from_entry(field, memo.element, move=True)
     group = memo.group
     try:
         group.element.remove(memo.element)
@@ -653,7 +706,7 @@ def carry_memos(root: ET.Element, sections: "list[HwpxOxmlSection]", target: "Hw
         if group is None:
             continue
         for memo in [memo for memo in group.findall(f"{_HP}memo") if memo.get("id") in fields]:
-            _fill_field_from_entry(fields[str(memo.get("id"))], memo)
+            _fill_field_from_entry(fields[str(memo.get("id"))], memo, move=True)
             group.remove(memo)
             _note_folded(memo, fields[str(memo.get("id"))], target)
             moved += 1
@@ -663,14 +716,19 @@ def carry_memos(root: ET.Element, sections: "list[HwpxOxmlSection]", target: "Hw
     return moved
 
 
-def renew_copied_memos(root: ET.Element, sections: "list[HwpxOxmlSection]", target: "HwpxOxmlSection") -> int:
+def renew_copied_memos(root: ET.Element, sections: "list[HwpxOxmlSection]", target: "HwpxOxmlSection", *,
+                       only_known: bool = False) -> int:
     """Give each MEMO field in the copied content *root* (not in the document yet) a memo of its own:
     the next memo number (its ``Number`` and ``zorder``, as ``doc.notes.attach`` numbers a memo -- Hancom
     takes memos of one number for one memo), and, when it names a memo of a memo group, that memo's text
     in the copied field under a new id (as Hancom keeps a memo: no ``hp:memogroup`` entry is written).
+    With *only_known*, only a field naming a memo the document already has is renewed: content brought
+    from another document keeps its memos, which the merge that brings them carries over itself.
     Returns how many fields were renewed."""
 
     fields = memo_fields_in(root)
+    if only_known:
+        fields = _fields_naming_known_memos(fields, sections)
     if not fields:
         return 0
     highest = max((_memo_order(field) for section in sections for field in memo_fields_in(section.element)),
@@ -682,20 +740,46 @@ def renew_copied_memos(root: ET.Element, sections: "list[HwpxOxmlSection]", targ
                 entries.setdefault(str(memo.get("id")), memo)
     for field in fields:
         highest += 1
-        _set_memo_param(field, "integerParam", "Number", str(highest))
-        field.set("zorder", str(highest))
-        for param in field.iter(f"{_HP}stringParam"):  # "MEMO/<shape>/<number>/...": the number there too
-            parts = (param.text or "").split("/")
-            if param.get("name") == "Command" and len(parts) > 2 and parts[0] == "MEMO":
-                parts[2] = str(highest)
-                param.text = "/".join(parts)
+        _number_memo_field(field, highest)
         source = entries.get(memo_field_id(field) or "")
-        if source is not None:
+        if source is not None and not (only_known and _field_holds_memo_text(field)):
+            # a copy that brings its memo's text keeps it (a paragraph of another opening of the file)
             _fill_field_from_entry(field, source)
         if memo_field_id(field) is not None:  # the copy is a memo of its own: its own id
             _set_memo_param(field, "stringParam", "ID", _memo_id(target._ids))
         target.mark_dirty()
     return len(fields)
+
+
+def _number_memo_field(field: ET.Element, number: int) -> None:
+    """Give a MEMO field the memo *number*: its ``Number``, its ``zorder`` and the number in its ``Command``
+    (``MEMO/<shape>/<number>/...``)."""
+
+    _set_memo_param(field, "integerParam", "Number", str(number))
+    field.set("zorder", str(number))
+    for param in field.iter(f"{_HP}stringParam"):
+        parts = (param.text or "").split("/")
+        if param.get("name") == "Command" and len(parts) > 2 and parts[0] == "MEMO":
+            parts[2] = str(number)
+            param.text = "/".join(parts)
+
+
+def _fields_naming_known_memos(fields: "list[ET.Element]", sections: "list[HwpxOxmlSection]") -> "list[ET.Element]":
+    """The MEMO *fields* naming a memo the *sections* already have (in a MEMO field or a memo group)."""
+
+    if not fields:
+        return fields
+    known = {memo_field_id(field) for section in sections for field in memo_fields_in(section.element)}
+    known |= {str(memo.get("id")) for section in sections
+              for memo in section.element.findall(f"{_HP}memogroup/{_HP}memo") if memo.get("id")}
+    return [field for field in fields if memo_field_id(field) in known]
+
+
+def _field_holds_memo_text(field: ET.Element) -> bool:
+    """Whether the MEMO field keeps the memo's paragraphs itself (``hp:subList`` with a paragraph)."""
+
+    sub_list = field.find(f"{_HP}subList")
+    return sub_list is not None and sub_list.find(f"{_HP}p") is not None
 
 
 def _memo_order(field: ET.Element) -> int:

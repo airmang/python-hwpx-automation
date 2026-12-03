@@ -153,6 +153,13 @@ def remove_memo(doc: "HwpxDocument", memo: "HwpxOxmlMemo") -> None:
     memo.remove()
 
 
+def _memo_in_its_section(memo: "HwpxOxmlMemo") -> bool:
+    """Whether the memo's element still hangs in its section (a removed memo keeps its object)."""
+
+    element = memo.element
+    return any(node is element for node in memo.group.section.element.iter(element.tag))
+
+
 def attach_memo_field(
     doc: "HwpxDocument",
     paragraph: "HwpxOxmlParagraph",
@@ -195,6 +202,12 @@ def attach_memo_field(
             "memo is not attached to a section",
             code="note-memo-detached",
             suggestion="Pass a memo created by doc.notes.add_memo().",
+        )
+    if not _memo_in_its_section(memo):
+        raise HwpxValueError(
+            "the memo was removed from its document",
+            code="note-memo-removed",
+            suggestion="Add a new memo (doc.notes.add_memo()) instead of attaching a removed one.",
         )
     index = _check_match_index(index)
     if match is None and index:
@@ -430,6 +443,16 @@ def add_memo_with_anchor(
         from ..oxml._document_primitives import _require_text
 
         _require_text(paragraph_text)
+    # what the field is made of, checked before the paragraph's text is replaced (a wrong type was
+    # refused after it, and the paragraph kept the new text)
+    from ..errors import argument_type_error, require_text_arguments
+
+    require_text_arguments(("field_id", field_id), ("author", author), ("match", match))
+    if number is not None:
+        try:
+            max(1, number)
+        except TypeError:
+            raise argument_type_error("number", number, "an int (the memo's number) or None") from None
     index = _check_match_index(index)
     if match is None and index:
         raise HwpxValueError(
@@ -513,7 +536,7 @@ def add_memo_with_anchor(
             match=match,
             index=index,
         )
-    except HwpxValueError:
+    except Exception:  # a refusal of any kind (a wrong type too)
         memo.remove()  # no memo left behind without its anchor
         raise
 

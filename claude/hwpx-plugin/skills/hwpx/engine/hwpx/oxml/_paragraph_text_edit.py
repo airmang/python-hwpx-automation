@@ -363,9 +363,12 @@ def renumber_copied_fields(copy: ET.Element, *, ids: "IdSource | None",
             for node in lone:
                 _leave_out(copy, node)
     for begin, ends in groups:
-        if not ends and not halves:
-            continue
         old = str(begin.get("id"))
+        # A begin whose end is not in the copy is left for an end that comes later (content brought
+        # piece by piece) -- unless its id is taken where the copy goes: kept, it is a second field of that
+        # id (a Hancom form field with no end at all, copied in its document: ``field-ambiguous``).
+        if not ends and not halves and not (taken is not None and old in taken):
+            continue
         if taken is not None and old not in taken and old not in met:
             met.add(old)
             continue  # no field where it goes has this id: it keeps it
@@ -457,43 +460,164 @@ def remove_paragraph_element(element: ET.Element, section_element: ET.Element) -
     if len(parent.findall(f"{{{_HP_NS}}}p")) > 1 and section_setting_runs(element):
         following = _next_paragraph(parent, element)
         if following is None:
-            raise HwpxValueError(
-                "이 단락은 구역 설정(용지·여백·단·머리말·꼬리말·쪽 번호)을 담고 있고 뒤에 단락이 없어 지울 수 없습니다.",
-                code="paragraph-remove-section-settings",
-                context={"container": "section"},
-                suggestion='단락을 지우지 말고 글을 비우세요(paragraph.text = "").',
-            )
+            raise _settings_left_alone()
         move_section_settings(element, following)
     if len(parent.findall(f"{{{_HP_NS}}}p")) <= 1:
-        if parent is section_element:
-            container = "section"
-        else:
-            owner = paragraph_container(parent, section_element)
-            name = tag_local_name(owner.tag) if owner is not None else "subList"
-            container = _SUBLIST_OWNERS.get(name, name)
-        raise HwpxValueError(
-            "섹션과 셀·머리말·꼬리말에는 최소 하나의 단락이 필요합니다. "
-            "마지막 단락은 삭제할 수 없습니다.",
-            code="paragraph-remove-last",
-            context={"container": container},
-            suggestion='마지막 단락은 지우지 말고 글을 비우세요(paragraph.text = "").',
-        )
+        raise _last_paragraph_left(parent, section_element)
     parent.remove(element)
     return True
+
+
+def _settings_left_alone() -> HwpxValueError:
+    return HwpxValueError(
+        "이 단락은 구역 설정(용지·여백·단·머리말·꼬리말·쪽 번호)을 담고 있고 뒤에 단락이 없어 지울 수 없습니다.",
+        code="paragraph-remove-section-settings",
+        context={"container": "section"},
+        suggestion='단락을 지우지 말고 글을 비우세요(paragraph.text = "").',
+    )
+
+
+def _last_paragraph_left(parent: ET.Element, section_element: ET.Element) -> HwpxValueError:
+    if parent is section_element:
+        container = "section"
+    else:
+        owner = paragraph_container(parent, section_element)
+        name = tag_local_name(owner.tag) if owner is not None else "subList"
+        container = _SUBLIST_OWNERS.get(name, name)
+    return HwpxValueError(
+        "섹션과 셀·머리말·꼬리말에는 최소 하나의 단락이 필요합니다. "
+        "마지막 단락은 삭제할 수 없습니다.",
+        code="paragraph-remove-last",
+        context={"container": container},
+        suggestion='마지막 단락은 지우지 말고 글을 비우세요(paragraph.text = "").',
+    )
 
 
 def remove_paragraph(paragraph: Any) -> None:
     """``paragraph.remove()``: take the paragraph out (:func:`remove_paragraph_element`), mark its section
     and number the notes again whose count it changed -- the notes after the ones it held, or after a
-    restart (``hp:newNum``) it held, kept the numbers they were saved with."""
+    restart (``hp:newNum``) it held, kept the numbers they were saved with.
+
+    What it held does not outlive it, as ``table.remove()`` and ``obj.remove()`` leave nothing behind: the
+    images its pictures showed leave the package when nothing else in the document points at them, and a
+    field it began loses its end (``hp:fieldEnd``) in a paragraph after it, as a range deleted over a
+    field's start takes the field (:func:`drop_unpaired_field_ends`)."""
+
+    from .note_authoring import note_kinds_in_document, renumber_note_kinds
+    from .shape_position import binary_references, remove_orphaned_images
+
+    section = paragraph.section
+    element = paragraph.element
+    note_kinds = note_kinds_in_document(section, element)
+    images = binary_references(element)
+    if remove_paragraph_element(element, section.element):
+        drop_unpaired_field_ends(element, section.element)
+        section.mark_dirty()
+        renumber_note_kinds(section, note_kinds)
+        remove_orphaned_images(section, images)
+
+
+def drop_unpaired_field_ends(removed: Any, section_element: Any) -> None:
+    """Take out the field ends (``hp:fieldEnd``) left in *section_element* whose field began in *removed*, a
+    paragraph just taken out, with the control and run each leaves empty; the text that was in the field
+    stays. An end whose begin id is still in the section (ids written twice) stays."""
+
+    from ._document_primitives import _clear_paragraph_layout_cache
+    from .hyperlink_form import remove_mark
+
+    begin_tag, end_tag = f"{{{_HP_NS}}}fieldBegin", f"{{{_HP_NS}}}fieldEnd"
+    gone = {value for node in removed.iter(begin_tag) if (value := node.get("id"))}
+    if not gone:
+        return
+    gone -= {node.get("id") for node in section_element.iter(begin_tag)}
+    for end in [node for node in section_element.iter(end_tag) if node.get("beginIDRef") in gone]:
+        holder = remove_mark(end)
+        if holder is not None:
+            _clear_paragraph_layout_cache(holder)  # the control's room went from its line
+
+
+def remove_paragraphs(section: Any, paragraphs: Iterable[Any]) -> int:
+    """``section.remove_paragraphs(...)``: take *paragraphs* out as :func:`remove_paragraph` takes each, in
+    document order, and number the notes again once at the end rather than after each. Every paragraph is
+    checked before any goes: one whose list would be left without a paragraph, or whose section settings
+    would be left with none after them, refuses the whole call as :func:`remove_paragraph_element` refuses
+    it. Returns how many went (a paragraph already taken out, or given twice, counts once or not at all)."""
 
     from .note_authoring import note_kinds_in_document, renumber_note_kinds
 
-    section = paragraph.section
-    note_kinds = note_kinds_in_document(section, paragraph.element)
-    if remove_paragraph_element(paragraph.element, section.element):
-        section.mark_dirty()
-        renumber_note_kinds(section, note_kinds)
+    taken = _paragraphs_to_take(section, paragraphs)
+    for parent, (holder, elements) in _by_list(taken).items():
+        _check_list_keeps_one(parent, holder.element, elements)
+    note_kinds: set[str] = set()
+    for holder, element in taken:
+        note_kinds |= note_kinds_in_document(holder, element)
+    for holder, element in taken:
+        if remove_paragraph_element(element, holder.element):
+            holder.mark_dirty()
+    renumber_note_kinds(section, note_kinds)
+    return len(taken)
+
+
+def _paragraphs_to_take(section: Any, paragraphs: Iterable[Any]) -> list[tuple[Any, ET.Element]]:
+    """Each paragraph of *paragraphs* (an object, or a number among ``section.paragraphs``) still in a list,
+    once, with the section it is in, in document order."""
+
+    if isinstance(paragraphs, (str, bytes)) or not isinstance(paragraphs, Iterable):
+        from ..errors import argument_type_error
+
+        raise argument_type_error("paragraphs", paragraphs, "an iterable of paragraphs or paragraph numbers")
+    listed = list(paragraphs)
+    body = section.paragraphs if any(isinstance(item, int) and not isinstance(item, bool) for item in listed) else ()
+    found: dict[int, tuple[Any, ET.Element]] = {}
+    for item in listed:
+        if isinstance(item, int) and not isinstance(item, bool):
+            if item < 0 or item >= len(body):
+                raise IndexError(f"단락 인덱스 {item}이(가) 범위를 벗어났습니다 (총 {len(body)}개)")
+            item = body[item]
+        element = getattr(item, "element", None)
+        if element is None or tag_local_name(element.tag) != "p":
+            from ..errors import argument_type_error
+
+            raise argument_type_error("paragraphs", item, "a paragraph or a paragraph number")
+        holder = item.section
+        if id(element) not in found and paragraph_container(element, holder.element) is not None:
+            found[id(element)] = (holder, element)
+    order: dict[int, int] = {}
+    for holder in {id(holder): holder for holder, _ in found.values()}.values():
+        root = holder.element
+        while hasattr(root, "getparent") and root.getparent() is not None:
+            root = root.getparent()
+        order.update((id(node), len(order)) for node in root.iter(f"{{{_HP_NS}}}p"))
+    return sorted(found.values(), key=lambda pair: order.get(id(pair[1]), len(order)))
+
+
+def _by_list(taken: list[tuple[Any, ET.Element]]) -> dict[Any, tuple[Any, set[int]]]:
+    """The paragraphs of *taken* by the list holding them."""
+
+    lists: dict[Any, tuple[Any, set[int]]] = {}
+    for holder, element in taken:
+        parent = paragraph_container(element, holder.element)
+        lists.setdefault(parent, (holder, set()))[1].add(id(element))
+    return lists
+
+
+def _check_list_keeps_one(parent: ET.Element, section_element: ET.Element, taken: set[int]) -> None:
+    """Refuse as :func:`remove_paragraph_element` would, taking the paragraphs *taken* out of *parent* one
+    after another: the last paragraph of the list, or section settings with no paragraph left after them."""
+
+    left = [child for child in parent if isinstance(child.tag, str) and tag_local_name(child.tag) == "p"]
+    settings = {id(child) for child in left if section_setting_runs(child)}
+    for child in list(left):
+        if id(child) not in taken:
+            continue
+        if len(left) > 1 and id(child) in settings:
+            following = left[left.index(child) + 1:]
+            if not following:
+                raise _settings_left_alone()
+            settings.add(id(following[0]))
+        if len(left) <= 1:
+            raise _last_paragraph_left(parent, section_element)
+        left.remove(child)
 
 
 def _section_holding(element: Any, sections: list[Any]) -> Any:

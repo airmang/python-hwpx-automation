@@ -13,6 +13,11 @@
   호환 복사본을 직접 호출하지 않는다.
 - 이 소유권 이동은 도구 이름·입력·출력·분류를 바꾸지 않는다.
   `render_preview`는 코어가 답한 쪽과 줄을 사용한다. 거절된 경우 텍스트 근사 경로를 사용한다.
+- `render_preview`의 `pageCount`는 엔진이 추정한 쪽 수다(`pageCountAuthority: "estimate"`, `warnings`의
+  `page-count-is-estimate`). 채운 신청서 하나가 프리뷰 10쪽, 한/글 8쪽으로 나온 적이 있다(2026-12-01).
+  쪽 수나 "N쪽 이내"를 보고할 때는 한/글이 그린 결과를 쓴다:
+  `uvx --from "python-hwpx-automation[oracle]" hwpx render-pdf in.hwpx out.pdf --png out/page --json`
+  (마지막 줄 JSON의 `pages`). 렌더 큐가 없으면 `render_health`의 `hint`도 같은 명령을 알려 준다.
 - 오라클이 없거나 시간 예산이 끝나면 결과는 `renderChecked=false` /
   `unverified`다. 이를 성공한 실제 렌더로 표현하지 않는다.
 - 4.x 호환 표면의 물리적 제거는 python-hwpx 5.0에서 완료됐다.

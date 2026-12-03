@@ -266,18 +266,17 @@ def _plan_path(plan: Mapping[str, Any], key: str) -> str | None:
 
 
 def _publish_new_file(tmp_path: Path, destination_path: Path) -> None:
-    """Move the finished copy into place without replacing an existing file."""
+    """Put the finished copy in place through the publish module, never over an existing file."""
+
+    from ...errors import HwpDocumentError
+    from ...workspace import publish_document_file
 
     try:
-        os.link(tmp_path, destination_path)
-    except FileExistsError:
-        raise
-    except OSError:
-        # No hard links on this filesystem: fall back to a checked rename.
-        if os.path.lexists(destination_path):
-            raise FileExistsError(str(destination_path)) from None
-        os.replace(tmp_path, destination_path)
-        return
+        publish_document_file(destination_path, tmp_path, if_exists="refuse", backup=False)
+    except HwpDocumentError as exc:
+        if exc.code != "OUTPUT_ALREADY_EXISTS":
+            raise
+        raise FileExistsError(str(destination_path)) from exc
     tmp_path.unlink(missing_ok=True)
 
 

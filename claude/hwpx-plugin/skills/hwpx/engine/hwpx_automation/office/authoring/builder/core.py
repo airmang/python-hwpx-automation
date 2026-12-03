@@ -1180,9 +1180,9 @@ class Document:
         # Funnel the write through the single SavePipeline and keep its uniform
         # report (plan §2 Phase B). Transparent policy -> behaviour-identical to
         # the prior ``document.save_to_path`` for a from-scratch (new) document.
-        from ...rendering import save_gate_report
+        from ...rendering import save_gate_and_publish
 
-        visual_complete = save_gate_report(document, path)
+        visual_complete = save_gate_and_publish(document, path)
         saved_path = Path(path)
         package_report = validate_package(saved_path)
         document_report = validate_document(saved_path)

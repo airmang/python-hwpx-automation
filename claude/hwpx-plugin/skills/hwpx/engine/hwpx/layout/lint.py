@@ -441,13 +441,26 @@ def _lint_table_page_fit(
     line Hancom may not draw.
     """
 
+    for _table, finding in tables_cut_at_page_end(roots, header, overflow_policy):
+        report.add(finding)
+
+
+def tables_cut_at_page_end(
+    roots: list[tuple[str, Any]], header: Any | None = None, overflow_policy: str = "warn"
+) -> Iterator[tuple[Any, LayoutFinding]]:
+    """Each body table of the section *roots* (``(part name, section element)``, parsed or live)
+    Hancom cuts at a page end, with its ``TABLE_TALLER_THAN_PAGE`` finding (see
+    :func:`_lint_table_page_fit`). *header* is the header part's element, which sizes the lines."""
+
     lines = _LineHeights(header)
     for part_name, root in roots:
         page = _page_heights(root)
         if page is None:
             continue
         body, to_edge = page
-        numbers = {id(el): i for i, el in enumerate(el for el in root.iter() if _local_name(el) == "p")}
+        # Held while numbering: a live (lxml) tree's element proxies keep their id() only while they live.
+        paragraphs = [el for el in root.iter() if _local_name(el) == "p"]
+        numbers = {id(el): i for i, el in enumerate(paragraphs)}
         for paragraph, table in _body_tables(root):
             position = next((child for child in table if _local_name(child) == "pos"), None)
             inline = position is not None and position.get("treatAsChar", "1") == "1"
@@ -458,11 +471,10 @@ def _lint_table_page_fit(
             whole = inline or page_break == "NONE"
             height = sum(rows) if whole else max(rows, default=0)
             if height > body:
-                report.add(
-                    _table_page_finding(
-                        part_name, numbers.get(id(paragraph)), inline, height, body, to_edge,
-                        overflow_policy, row=None if whole else rows.index(height),
-                    )
+                yield table, _table_page_finding(
+                    part_name, numbers.get(id(paragraph)), inline, height, body, to_edge,
+                    overflow_policy, row=None if whole else rows.index(height), table_id=table.get("id"),
+                    page_split=page_break,
                 )
 
 
@@ -475,13 +487,17 @@ def _table_page_finding(
     to_edge: int,
     overflow_policy: str,
     row: int | None = None,
+    table_id: str | None = None,
+    page_split: str = "CELL",
 ) -> LayoutFinding:
     cut = height > to_edge
     detail: dict[str, Any] = {"min_height": height, "page_body": body, "to_paper_edge": to_edge,
-                              "inline": inline, "rows_cut": cut}
+                              "inline": inline, "rows_cut": cut, "table_id": table_id}
     if row is None:
         kind = "an inline table" if inline else 'a table with pageBreak="NONE"'
-        fix = "Table.set_treat_as_char(False)" if inline else 'pageBreak="CELL"'
+        fix = 'table.page_split = "CELL"'
+        if inline:
+            fix = "table.treat_as_char = False" + ("" if page_split == "CELL" else f" and {fix}")
         outcome = "rows past the paper's bottom edge are not drawn" if cut else "it runs into the bottom margin"
         message = (
             f"{kind} at least {height / _HWPUNIT_PER_MM:.0f} mm tall does not fit the "
@@ -496,7 +512,7 @@ def _table_page_finding(
             f'a row of a table with pageBreak="TABLE" at least {height / _HWPUNIT_PER_MM:.0f} mm tall does '
             f"not fit the {body / _HWPUNIT_PER_MM:.0f} mm page body, and Hancom breaks this table only "
             f"between rows: the row is drawn on one page and {outcome} "
-            f'(use pageBreak="CELL" to let the row break across pages)'
+            f'(use table.page_split = "CELL" to let the row break across pages)'
         )
     return LayoutFinding(
         code=TABLE_TALLER_THAN_PAGE,

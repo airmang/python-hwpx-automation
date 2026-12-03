@@ -34,7 +34,7 @@ MIN_SKILL_VERSION = "2.0.0"
 # recomputes and verifies the bound callable/schema contract through
 # ``contract_hash()``; this constant prevents those services from importing the
 # runtime composer merely to stamp the approved release receipt.
-RELEASED_CONTRACT_HASH = "c895883d5f4350ae"
+RELEASED_CONTRACT_HASH = "4e596c1766fce332"
 
 
 def describe_callables(entries: Any, **live: Any) -> Any:

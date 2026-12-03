@@ -46,6 +46,7 @@ version would. Call it on *target* after :func:`append_document`/
 
 from __future__ import annotations
 
+import re
 import copy as _copy
 import itertools
 from pathlib import Path
@@ -53,7 +54,7 @@ from typing import Any
 
 from .._document.media import _find_binary_item, add_image
 from ..document import HwpxDocument
-from ..errors import HwpxValueError
+from ..errors import HwpxTypeError, HwpxValueError
 from ..oxml.field_marks import field_type_id
 from ..oxml._document_primitives import (
     IdSource,
@@ -799,12 +800,16 @@ def _follow_clones(copies: list[Any], clones: list[Any]) -> None:
     ``insert_paragraphs`` with fresh instance ids) at the shapes' new ids there."""
 
     renewed: dict[str, str] = {}
+    paragraph_ids: list[tuple[Any, Any]] = []
     for copy, clone in zip(copies, clones):
         for before, after in zip(copy.iter(), clone.iter()):
             old = before.get("instid")
             if old not in (None, "", "0"):
                 renewed[str(old)] = str(after.get("instid"))
+            if after.tag == f"{_HP}p":
+                paragraph_ids.append((after, before.get("id")))
     _reattach_connectors(clones, renewed)
+    _follow_paragraph_links(clones, paragraph_ids)  # the section's copies took fresh paragraph ids again
 
 
 def _reattach_connectors(paragraphs: list[Any], renewed: dict[str, str]) -> None:
@@ -1439,6 +1444,40 @@ def _reuse_equal_definitions(header: Any, before: dict[str, set[str]], scope: li
             holder.set("itemCnt", str(len(_children_named(holder, item_name))))
 
 
+_PARAGRAPH_LINK = re.compile(r"\?#(\d+)")
+
+
+def _follow_paragraph_links(copies: list[Any], old_ids: list[tuple[Any, Any]]) -> None:
+    """Point the links of the copies at the paragraphs they name, after those took new ids.
+
+    A cross reference (``Command``/``RefPath`` ``?#<paragraph id>;``) and a table of contents entry (its
+    hyperlink ``?#<paragraph id>;``) name a paragraph by id; the copies' paragraphs were given fresh ids,
+    so a link to one of them would name a paragraph the document no longer has. A link to a paragraph
+    that was not copied, or an id two copied paragraphs shared, is left as it is.
+    """
+
+    renamed: dict[str, str] = {}
+    shared: set[str] = set()
+    for node, old in old_ids:
+        if not old:
+            continue
+        if old in renamed:
+            shared.add(old)
+        renamed[old] = str(node.get("id"))
+    for old in shared:
+        renamed.pop(old, None)
+    if not renamed:
+        return
+
+    def follow(found: "re.Match[str]") -> str:
+        return "?#" + renamed.get(found.group(1), found.group(1))
+
+    for copy in copies:
+        for node in copy.iter(f"{_HP}stringParam"):
+            if node.text and "?#" in node.text:
+                node.text = _PARAGRAPH_LINK.sub(follow, node.text)
+
+
 def _merge_paragraphs(
     target: HwpxDocument,
     source: HwpxDocument,
@@ -1608,8 +1647,10 @@ def _merge_paragraphs(
         if owning_document is not None:
             owning_document.invalidate_char_property_cache()
 
+    old_paragraph_ids = [(node, node.get("id")) for copy in copies for node in copy.iter(f"{_HP}p")]
     for copy in copies:
         _refresh_copied_paragraph_subtree_ids(copy, ids=ids)
+    _follow_paragraph_links(copies, old_paragraph_ids)
     _reattach_connectors(copies, {old: str(node.get("instid")) for node, old in instance_ids})
     # memo_clones already had _refresh_copied_paragraph_subtree_ids applied
     # to each individually inside _copy_referenced_memos (needed there, to
@@ -1794,7 +1835,11 @@ def copy_paragraph(source: Any, anchor: Any, *, before: bool = False) -> Any:
     source_root, target_root = source.section.document, anchor.section.document
     if source_root is target_root:
         copy = _clone_paragraph_element(source.element, ids=anchor.section._ids)
-        renumber_copied_fields(copy, ids=anchor.section._ids)
+        # every id the copy holds is taken in its own document: a field with no end of its own (Hancom
+        # writes form fields so) gets a new id too, as a whole one does
+        owners = list(target_root.sections) if target_root is not None else [anchor.section]
+        taken = {str(node.get("id")) for owner in owners for node in owner.element.iter(f"{_HP}fieldBegin")}
+        renumber_copied_fields(copy, ids=anchor.section._ids, taken=taken)
         for run, settings in section_setting_runs(copy):
             for child in settings:
                 run.remove(child)
@@ -1876,6 +1921,13 @@ def insert_document(
         # images had been merged into the target, which then saved another document's image.
         target_section = target.sections[target_section_index]
         total = len(target_section.paragraphs)
+        if isinstance(after_paragraph_index, bool) or not isinstance(after_paragraph_index, int):
+            raise HwpxTypeError(
+                f"after_paragraph_index must be an int; got {after_paragraph_index!r}",
+                code="document-merge-index-type",
+                context={"afterParagraphIndex": repr(after_paragraph_index)},
+                suggestion="Pass a paragraph index: -1 for before the first paragraph, or 0..N-1.",
+            )
         if not -1 <= after_paragraph_index < total:
             raise HwpxValueError(
                 f"after_paragraph_index {after_paragraph_index} out of range "

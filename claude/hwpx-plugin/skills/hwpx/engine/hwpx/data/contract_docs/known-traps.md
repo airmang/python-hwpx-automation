@@ -7,14 +7,19 @@
 
 ## 편집·저장
 
-- **바이트-스플라이스 op의 `output_path`는 skip이 있어도 쓴다.**
+- **바이트-스플라이스 op의 `output_path`는 skip이 있어도 쓴다(기본값).**
   `paragraph_patch`·`fill_cells`·`apply_table_ops`·`apply_body_ops` 계열은
   결과에 skip이 있어도 `output_path`를 주면 파일을 쓴다(전 op 스킵 시
-  원본 바이트 그대로 기록). 결과가 열기 안전 검사에 떨어지면 쓰지 않는다:
-  대상 파일은 그대로이고 `open_safety`의 `ok`가 `False`, `code`가
-  `open-safety-failed`다(7.0.1까지는 그 결과도 썼다). 합성 실행이 필요하면
-  `output_path` 없이 부르고 쓰기를 직접 소유하거나, 처음부터
-  `hwpx.plan.apply_edit_plan`(all-or-nothing 원자 실행)을 쓰라.
+  원본 바이트 그대로 기록). `fill_cells`·`apply_table_ops`·`apply_body_ops`는
+  나머지 op를 적용해 쓰므로 다시 부르면 두 번 적용된다. `partial=False`를 주면
+  거부된 op가 하나라도 있을 때 아무것도 적용하지도 쓰지도 않는다(`data`는 원본,
+  적용될 뻔한 것은 `discarded`). 8.0에서 `partial=False`가 기본이 된다: `partial`을 주지 않고
+  거부된 op가 있어 나머지만 적용되면 `DeprecationWarning`이 난다. 지금 동작을 원하면 `partial=True`.
+  결과가 열기 안전 검사에 떨어지면 쓰지 않는다: 대상 파일은 그대로이고
+  `open_safety`의 `ok`가 `False`, `code`가 `open-safety-failed`다(7.0.1까지는 그 결과도
+  썼다). 그 바이트는 돌려주지도 않는다: `data`는 호출에 들어온 원본 바이트다(7.0.3까지는
+  열리지 않는 바이트를 실었다). 합성 실행이 필요하면 `output_path` 없이 부르고 쓰기를 직접 소유하거나,
+  처음부터 `hwpx.plan.apply_edit_plan`(all-or-nothing 원자 실행)을 쓰라.
 - **결과 `ok`는 "스킵 0 + open-safety 통과"다.** 스킵은 부분 적용이 아니라
   "그 항목은 건드리지 않았다"는 뜻이다 — `ok=False`인데 산출물을 채택하면
   무음 부분 적용이 된다.
@@ -37,15 +42,27 @@
   피해 흐르던 주변 문단의 캐시는 남지만, 한/글은 그것을 믿지 않고 다시 배치한다
   (rotate12 check17, 2026-11-17: 어울림·자리 차지 그림 19가지 조작에서 주변 캐시를
   남긴 문서와 구역 캐시를 모두 지운 문서의 쪽 그림이 픽셀까지 같았다).
+  직접 XML로 줄바꿈(`<hp:lineBreak/>`)을 넣고 캐시를 남기면 한/글은 줄바꿈을 그리지 않는다
+  (2026-12-02 Mac 한/글). 그래서 저장(`save`·`to_bytes`)은 바뀐 구역에서 캐시가 텍스트와 맞지 않음이
+  드러난 문단(줄바꿈보다 줄이 적거나, 줄이 텍스트 끝 너머에서 시작)의 캐시를 떨구고 `UserWarning`
+  (`stale-line-cache-dropped`)으로 알린다. 텍스트만 같은 길이로 바꾼 경우는 드러나지 않으니 직접 떨군다
+  (`paragraph.clear_layout_cache()`).
+- **한/글은 머리 정의를 id가 아니라 목록 자리로 찾는다.** `charPrIDRef="7"`은 id 7이 아니라
+  `hh:charProperties`의 여덟째 정의다(2026-12-02 Mac 한/글: 정의 셋을 id 그대로 목록 앞으로 옮기자
+  본문 글자가 빨강으로 나왔다). 한/글 저장본은 늘 id를 자리 순서로 쓴다(1,960개 파일에서 예외 0).
+  엔진의 서식 동사는 목록 끝에 다음 id로 붙이므로 안전하다. 정의를 목록 가운데에 직접 끼우면 엔진과
+  한/글이 다른 서식을 읽는다. 저장은 바뀐 머리에서 이를 `UserWarning`
+  (`header-definition-ids-not-places`)으로 알리고, `doc.styles.put_definitions_in_id_order()`가 고친다.
 - **탭 폭(`hp:tab/@width`)도 줄 배치처럼 한/글이 다시 계산한다.** 한/글 저장본은 탭마다 `width`·`leader`·`type`을
   적지만, 폭을 안 적은 탭과 0·4000·20000을 적은 탭이 모두 같은 자리에 그려지고 다시 저장하면 같은 폭으로 고쳐
   쓴다(2026-11-17 확인). 그래서 엔진은 폭 없는 `<hp:tab/>`을 쓰고, 잰 폭을 남기려는 쪽만
   `add_run(tab_widths=)`로 적는다.
-- **본문에서 지운 그림의 이미지는 파일에 남는다.** `section.clear_body()`나 문단
-  삭제로 그림을 지워도 그 이미지의 `BinData` 파트·매니페스트 항목·`hh:binItem`은
-  그대로 저장된다. 화면에는 없지만 파일을 풀면 이미지가 나온다. 한/글은 저장할 때
-  아무것도 가리키지 않는 이미지를 지운다. 지운 그림을 파일에서도 없애려면 저장
-  전에 `doc.media.remove_unused_images()`를 부르라.
+- **`section.clear_body()`로 지운 그림의 이미지는 파일에 남는다.** 그 이미지의 `BinData`
+  파트·매니페스트 항목·`hh:binItem`은 그대로 저장된다. 화면에는 없지만 파일을 풀면 이미지가
+  나온다. 한/글은 저장할 때 아무것도 가리키지 않는 이미지를 지운다. 지운 그림을 파일에서도
+  없애려면 저장 전에 `doc.media.remove_unused_images()`를 부르라. 문단 삭제(`paragraph.remove()`)와
+  행·열 삭제(`delete_rows`·`delete_columns`)는 `table.remove()`·`obj.remove()`처럼, 지운 것만
+  가리키던 이미지를 함께 지운다(7.1).
 - **본문에서 지운 차트의 자료도 파일에 남는다.** 차트를 지워도 그 차트의 파트
   (`Chart/chartN.xml`, 항목 이름과 값이 든 차트 XML)는 그대로 저장된다. 한/글은 저장할
   때 아무 차트도 가리키지 않는 차트 파트를 지운다. 파일에서도 없애려면 저장 전에
@@ -105,14 +122,25 @@
   내려 그리며, 종이 아래 끝을 넘는 행은 그리지 않는다. `add_table()`은 만들 때
   행들만으로 쪽 본문보다 높은 표(행마다 적어도 셀 글 한 줄과 셀 위아래 여백)를
   흐르는 표로 만든다. 만든 뒤 행을 늘리거나 글을 채워 쪽을 넘게 된 표는 글자처럼
-  취급 그대로이니 `table.set_treat_as_char(False)`로 흐르게 하라.
-  흐르는 표도 `pageBreak="TABLE"`이면 행 사이에서만 나눈다. 쪽 본문보다 높은 행은
-  한 쪽에 그리고 같은 식으로 잘린다. `pageBreak="CELL"`(새 표의 기본)은 행 안의
-  줄 사이에서도 나눈다.
+  취급 그대로이니 `table.treat_as_char = False`로 흐르게 하라. 채울 줄 알면
+  `doc.add_table(..., treat_as_char=False)`로 처음부터 흐르는 표로 만든다.
+  **칸을 채운 뒤에는 저장 전에 `doc.tables.fix_page_overflow()`를 부른다.** 잘릴 본문 표만
+  골라 흐르게 고치고 고친 표를 돌려준다. 고치지 않고 저장하면 `doc.save()`가 고친 구역의
+  잘릴 표를 경고한다(`table-taller-than-page`).
+  흐르는 표의 쪽 경계 동작은 `table.page_split`이다(한/글 표 속성 → 쪽 경계에서).
+  `"CELL"`(셀 단위로 나눔, 새 표의 기본)은 행 사이와 행 안의 줄 사이에서 나눈다.
+  `"TABLE"`(나눔)은 행 사이에서만 나누어, 쪽 본문보다 높은 행은 한 쪽에 그리고 같은
+  식으로 잘린다. `"NONE"`(나누지 않음)은 표 전체를 한 쪽에 그린다. 그래서 양식에서
+  흔한 "글자처럼 취급 + 나누지 않음" 표를 흐르게 하려면 `treat_as_char = False`와
+  `page_split = "CELL"`을 둘 다 바꿔야 한다(Mac 한/글 확인, 2026-11-30).
   `hwpx.layout.lint_layout`이 이런 표와 행을 `TABLE_TALLER_THAN_PAGE`로 알린다.
   행 높이는 칸의 문단과 줄바꿈 수로 센다. 글자 모양이 하나인 문단은 긴 글이 칸 폭에서
   접혀 생긴 줄도 센다. 글자마다 측정 오차만큼 좁게 재므로 한/글이 그리는 줄보다 많이
   세지 않는다. 탭·개체가 있거나 글자 모양이 여럿인 문단은 접힌 줄을 세지 않는다.
+- **쪽마다 제목 줄을 되풀이하려면 `table.set_header_rows(n, repeat=True)`.** 위에서 `n`행을
+  제목 칸(`cell.is_header`)으로 표시하고 반복(`repeatHeader`)을 켠다. `table.repeat_header = True`만
+  켜고 제목 칸이 없으면 한/글은 반복할 행이 없다(Windows 한/글 2024 실측, #862). 반복은 쪽을 넘어
+  흐르는 표에서만 보인다. 글자처럼 취급한 표는 위 항목대로 쪽에서 나뉘지 않는다.
 - **`set_page_number()`의 번호는 한컴의 쪽 번호 감추기로 숨지 않는다.** 이 번호는
   머리말/꼬리말 안의 자동 번호 글이고, `set_visibility(hide_first_page_num=True)`와
   `add_page_hiding(page_num=True)`는 한컴 쪽 번호 컨트롤("쪽 번호 매기기")만

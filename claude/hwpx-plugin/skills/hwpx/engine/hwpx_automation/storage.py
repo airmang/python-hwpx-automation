@@ -9,7 +9,6 @@ import hashlib
 import logging
 import os
 import re
-import shutil
 import tempfile
 import threading
 import zipfile
@@ -57,6 +56,10 @@ from .workspace import (
     WorkspaceMissingParentGuard,
     WorkspaceOutputGuard,
     WorkspaceResolver,
+    publish_document_bytes,
+    refuse_existing_hwp_overwrite,
+    refuse_read_only_output,
+    replace_file_bytes,
 )
 from .network_policy import NetworkPolicy, build_policy_opener
 
@@ -104,9 +107,17 @@ class DocumentStorage(Protocol):
         """Open the document located at *path* and return it with the resolved path."""
 
     def save_document(
-        self, document: HwpxDocument, target: Path, *, quality: Any = None
+        self,
+        document: HwpxDocument,
+        target: Path,
+        *,
+        quality: Any = None,
+        backup: bool | None = None,
     ) -> Dict[str, Any]:
-        """Persist *document* to *target* using backend specific rules."""
+        """Persist *document* to *target* using backend specific rules.
+
+        *backup* asks for the replaced file to be kept as ``<name>.bak``
+        (``None``: the backend's own policy)."""
 
 
 class LocalDocumentStorage:
@@ -233,11 +244,10 @@ class LocalDocumentStorage:
             require_hwpx_editor_open_safe(path, role="backup source")
         backup = path.with_suffix(path.suffix + ".bak")
         if _same_file_content(path, backup):
-            # The transaction layer (rotate_and_backup) has just copied this
-            # exact content to the same ``.bak``; copying it a second time
-            # changes nothing (audit EFF-15).
+            # The same content is already in the ``.bak``; copying it a second
+            # time changes nothing (audit EFF-15).
             return backup
-        shutil.copy2(path, backup)
+        replace_file_bytes(backup, path.read_bytes())
         return backup
 
     def maybe_backup(self, path: Path) -> None:
@@ -256,16 +266,36 @@ class LocalDocumentStorage:
         return document, resolved
 
     def save_document(
-        self, document: HwpxDocument, target: Path, *, quality: Any = None
+        self,
+        document: HwpxDocument,
+        target: Path,
+        *,
+        quality: Any = None,
+        backup: bool | None = None,
     ) -> Dict[str, Any]:
+        """Save *document* at *target* through the save gate, then publish it.
+
+        Nothing is written before the gate passes: the document is staged in an
+        isolated temporary file, checked, and only then published through the
+        workspace guard (:func:`hwpx_automation.workspace.publish_document_bytes`).
+        The file it replaces becomes ``<name>.bak`` after the publish succeeded
+        (*backup*; ``None`` follows the storage's auto-backup setting), so a
+        refused or failed save leaves the folder as it was.
+        """
+
         # General document saves use the SavePipeline gate. Byte-preserving
         # form writers have their own guarded open-safety publication path.
         quality_contract.assert_write_capability()
         if is_hwp5_target(target):
             require_native_hwp5()
             refuse_existing_hwp_overwrite(target)
+        refuse_read_only_output(target)  # asked by the dry run too (#246)
+        keep_backup = self._auto_backup if backup is None else backup
+        if keep_backup and target.suffix.lower() == ".hwpx" and target.is_file():
+            # The file a save replaces must itself open safely: it becomes the .bak
+            # that undo_last_edit would put back.
+            require_hwpx_editor_open_safe(target, role="backup source")
         guard = self.capture_output_guard(target)
-        self.maybe_backup(target)
         pre_save_snapshot = build_hwpx_presave_snapshot(target)
         # Validate in an isolated temp, then publish through the identity-bound
         # workspace guard. Candidate creation never follows the output parent.
@@ -274,9 +304,8 @@ class LocalDocumentStorage:
         tmp_path = Path(tmp_path_str)
         try:
             os.close(tmp_fd)
-            report = quality_contract.save_through_pipeline(
-                document, tmp_path, quality=quality
-            )
+            with quality_contract.collect_save_receipts() as receipts:
+                report = quality_contract.save_through_pipeline(document, tmp_path, quality=quality)
             verification_report = build_hwpx_verification_report(tmp_path, pre_save_snapshot)
             if not verification_report["openSafety"]["ok"]:
                 raise RuntimeError(
@@ -284,12 +313,27 @@ class LocalDocumentStorage:
                     + verification_report["openSafety"]["summary"]
                 )
             data = _published_bytes(document, target, tmp_path, verification_report)
-            self.atomic_write_bytes(guard, data)
-            verification_report["filePath"] = str(target)
-            verification_report["visualComplete"] = quality_contract.visual_complete_block(report)
-            return verification_report
         finally:
             tmp_path.unlink(missing_ok=True)
+        receipt = publish_document_bytes(
+            target,
+            data,
+            resolver=self.workspace,
+            guard=guard,
+            backup=keep_backup,
+        )
+        if receipt.backup.backup_path is not None:
+            self._logger.info(
+                "created backup",
+                extra={"path": str(target), "backup": str(receipt.backup.backup_path)},
+            )
+        verification_report["filePath"] = str(target)
+        verification_report["backup"] = receipt.backup.to_dict()
+        verification_report["visualComplete"] = quality_contract.visual_complete_block(report)
+        if receipts:
+            # python-hwpx's own receipt: patch or rebuild, which parts changed, what it did not check.
+            verification_report["mutationReport"] = quality_contract.mutation_receipt_payload(receipts[-1])
+        return verification_report
 
 
 class RemoteDocumentClient(Protocol):
@@ -385,39 +429,6 @@ def require_native_hwp5() -> None:
             "설치된 python-hwpx는 HWP 5.0(.hwp) 문서를 열거나 저장하지 못합니다.",
             code="READ_ONLY_HWP_DOCUMENT",
         )
-
-
-def refuse_existing_hwp_overwrite(
-    target: Path | str, *, target_exists: bool | None = None
-) -> None:
-    """Refuse writing ``.hwp`` over a file that is already there.
-
-    ``.hwp`` is an input format here: it is read into the HWPX document model and
-    edited through an ``.hwpx`` copy. The HWP 5.0 writer rebuilds a file from that
-    model, so writing ``.hwp`` over an ``.hwp`` already on disk would replace a file
-    Hancom Office saved with a rebuilt one, whichever document is written: one
-    opened from that ``.hwp`` (edit in place) or an ``.hwpx`` copied back over it.
-    Core refuses only ``doc.save(<source>.hwp)`` (``hwp5-overwrite-source``); the
-    save paths here serialize with ``to_bytes(format="hwp")``, which has no path, so
-    they ask this first, before any backup. A dry run asks it too. Writing a new
-    ``.hwp`` path (experimental) is not refused.
-
-    *target_exists* is for storages whose target is not a local path.
-    """
-
-    if not is_hwp5_target(target):
-        return
-    exists = os.path.lexists(target) if target_exists is None else target_exists
-    if not exists:
-        return
-    raise HwpDocumentError(
-        "이미 있는 .hwp 파일은 덮어쓰지 않습니다. 그 파일은 바뀌지 않았습니다.",
-        code="HWP_OVERWRITE_EXISTING",
-        details={
-            "path": str(target),
-            "hwpxCopy": str(Path(target).with_suffix(".hwpx")),
-        },
-    )
 
 
 def open_local_document(path: Path, *, role: str) -> HwpxDocument:
@@ -612,8 +623,14 @@ class HttpDocumentStorage:
         return document, Path(path)
 
     def save_document(
-        self, document: HwpxDocument, target: Path, *, quality: Any = None
+        self,
+        document: HwpxDocument,
+        target: Path,
+        *,
+        quality: Any = None,
+        backup: bool | None = None,
     ) -> Dict[str, Any]:
+        del backup  # backups are left to the remote service
         quality_contract.assert_write_capability()
         if is_hwp5_target(target):
             require_native_hwp5()
@@ -924,18 +941,20 @@ def build_hwpx_verification_report(
             "tables": totals["tables"] - before["tables"],
         }
 
-    ok = (
-        open_safety["ok"]
-        and not missing_files
-        and not totals["placeholders"]
-        and not totals["suspiciousPatterns"]
-    )
+    # ``ok`` is "no check failed": the file opens safely and has its required parts. Placeholder-like
+    # tokens and suspicious text patterns are the document's content (a form may hold them before and
+    # after any edit): they are warnings, not a failed save (#244).
+    ok = bool(open_safety["ok"] and not missing_files)
     summary = "verification passed"
     if not ok:
-        summary = "; ".join(warnings) if warnings else "verification failed"
+        failed = [w for w in warnings if w.startswith("missing required files")]
+        summary = "; ".join(failed) if failed else "open-safety verification failed"
+    elif warnings:
+        summary = "verification passed with warnings: " + "; ".join(warnings)
 
     return {
         "ok": ok,
+        "status": "verified" if ok else "failed",
         "summary": summary,
         "filePath": str(displayed_path) if displayed_path is not None else "<memory>",
         "fileSizeBytes": file_size,

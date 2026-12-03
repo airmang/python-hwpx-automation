@@ -37,6 +37,7 @@ from ...objects import (
     FontReplaceReport,
     LineSpacing,
     ListFormatResult,
+    MisplacedDefinitions,
     NumberingInfo,
     ParagraphFormatResult,
 )
@@ -310,6 +311,23 @@ class StylesNamespace(_Namespace, Mapping[str, "Style"]):
 
             level = para_pr_outline_level(self._doc.oxml, resolved.para_pr_id_ref)
         return level if level is not None and MIN_HEADING_LEVEL <= level <= MAX_HEADING_LEVEL else None
+
+    def ensure_outline_styles(self) -> "tuple[Style, ...]":
+        """개요 1~10 스타일을 보장하고 수준 순서로 돌려준다(7.1).
+
+        :meth:`outline_style` 이 찾는 스타일이 있는 수준은 그대로 두고, 없는 수준만 한/글의 새 문서가
+        정의하는 대로 만든다(이름 ``개요 N``·영문 이름 ``Outline N``, 바탕글의 글자 모양, 바탕글 문단
+        모양에 개요 수준·왼쪽 여백 N×10pt를 더한 문단 모양). 개요 번호 모양이 머리에 없는 구역에는
+        한/글의 기본 번호 정의를 새로 만든다. 개요 스타일이 없는 문서에서 ``add_heading`` 은
+        ``heading-style-missing`` 으로 거부하고 스타일을 몰래 만들지 않는다. 이것을 먼저 부르면 된다::
+
+            doc.styles.ensure_outline_styles()
+            doc.add_heading("추진 배경", level=1)
+        """
+
+        from ..headings import ensure_outline_styles
+
+        return ensure_outline_styles(self._doc)
 
     # -- 서식 정의 테이블 --------------------------------------------------
 
@@ -1158,6 +1176,44 @@ class StylesNamespace(_Namespace, Mapping[str, "Style"]):
                     suggestion="Pass some of " + ", ".join(UNUSED_DEFINITION_KINDS) + ", or leave kinds out.",
                 )
         return remove_unused_definitions(self._doc.oxml, chosen)
+
+    def misplaced_definitions(self) -> tuple[MisplacedDefinitions, ...]:
+        """id 가 목록 자리와 다른 머리 정의 목록(``charPr``·``paraPr``·``borderFill``·``tabPr``·``numbering``·
+        ``bullet``·``style``)을 돌려준다. 없으면 빈 튜플.
+
+        한/글은 ``charPrIDRef="7"`` 을 id 7 이 아니라 **목록의 여덟째** 정의로 읽는다(Mac 한/글 2026-12-02).
+        엔진은 id 로 읽으므로, 정의를 목록 가운데에 직접 끼운 파일은 엔진과 한/글이 다른 서식을 본다.
+        엔진의 서식 동사는 늘 목록 끝에 다음 id 로 붙이므로 이 상태를 만들지 않는다.
+        ``put_definitions_in_id_order()`` 가 고친다.
+        """
+
+        from ...oxml.definition_order import misplaced_definitions
+
+        return tuple(
+            entry for header in self._doc.parts.headers for entry in misplaced_definitions(header.element)
+        )
+
+    def put_definitions_in_id_order(self) -> tuple[str, ...]:
+        """id 가 목록 자리와 다른 정의 목록을 id 순으로 다시 놓고, 다시 놓은 목록 이름(``"charPr"`` 등)을 돌려준다.
+
+        그러면 한/글도 엔진처럼 각 id 의 정의를 읽는다. 목록의 id 가 자리에 필요한 수와 정확히 같지 않으면
+        (빠지거나 겹치면) 아무것도 바꾸지 않고 ``header-definition-ids-not-places``.
+        """
+
+        from ...oxml.definition_order import misplaced_definitions, put_definitions_in_id_order
+
+        headers = [header for header in self._doc.parts.headers if misplaced_definitions(header.element)]
+        for header in headers:  # refuse before any header changes
+            unsortable = [entry for entry in misplaced_definitions(header.element) if not entry.sortable]
+            if unsortable:
+                put_definitions_in_id_order(header.element)  # raises with the list named
+        kinds: list[str] = []
+        for header in headers:
+            kinds.extend(put_definitions_in_id_order(header.element))
+            header.mark_dirty()
+        if headers:
+            self._doc.oxml.invalidate_char_property_cache()
+        return tuple(kinds)
 
     def remove_style(
         self, style: "int | str | Style", *, replacement: "int | str | Style | None" = None

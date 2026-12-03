@@ -154,6 +154,8 @@
   room for its first row under its anchor line, it starts on the next page and the text after it
   goes on under the anchor, then below the table on the pages the table takes. Footnotes take
   room at the foot of the page (or right beneath the text, the same room) and go on over the page end.
+  Those in the cells of a flowing table that goes on over page ends go at the foot of the page it ends
+  on, below its last row, whatever page the rows holding them are drawn on.
   Endnotes go after the document's text (or, placed at each section's end, after their section's),
   below the foot of its last line (on the next page when footnotes take room on that page): the note
   area's spacing and separator, then the notes' lines one after another, a note's last line without
@@ -183,7 +185,8 @@ fixed, one top-and-bottom object placed from the paragraph's top, several so in 
 (but in columns, or a picture or drawing past the page's foot), and one object wrapped square
 across the column before any text; an object offset down, but a flowing table, or wrapped square
 stays on one page with the lines above or beside it), footnotes in such a paragraph or in one whose
-table flowing with the text goes on to another page (in its cells or not), two tables
+table flowing with the text starts on the next page, goes on over column ends or leaves no room for them
+under its end, two tables
 starting past their
 anchors on one page, rows merged together that do not fit under their table's anchor, or on a
 page in a table moved row by row (split between cell lines: a cell no line of which fits a page),
@@ -231,10 +234,10 @@ from ._page_measure import (  # noqa: F401
     _on, _t_text, _indented, _line_widths, _drawn_labels, _run_text, _cache_lines, _cached_metrics, _Lookups,
     _Measure, _Reach, _Row, _FlowTable, _rows, _table_rows, _cell_spacing, _table_ends, _row_span, _object_alone,
     _objects_among, _table_alone, _size_protected, _cell_height, _margin, _extent_margins, _drawn_lines, _holds_table,
-    _pos_offset, _down, _vertical, _page_break, _split_before_text, _uncached, _cell_row, _table_first, _split_rows,
-    _pushed_reaches, _line_leads, _line_cuts, _line_blocks, _table_pieces, _Wrap, _Anchor, _Band, _Stacked, _Para,
-    _Reflow, _caption, _inline_table_height, _rows_height, _objects_reach, _floating_reach, _wraps_in_cell,
-    _cell_extent, _control_place, _cell_band, _BothSides, _beside_one_side, _clear_of, _placed_top_and_bottom,
+    _pos_offset, _down, _vertical, _page_break, _split_before_text, _uncached, _cell_row, _kept_cell_row, _table_first,
+    _split_rows, _pushed_reaches, _line_leads, _line_cuts, _line_blocks, _table_pieces, _Wrap, _Anchor, _Band, _Stacked, _Para,
+    _Reflow, _caption, _inline_table_height, _rows_height, _rows_least, _rows_pass, _objects_reach, _floating_reach,
+    _wraps_in_cell, _cell_extent, _control_place, _cell_band, _BothSides, _beside_one_side, _clear_of, _placed_top_and_bottom,
     _placed_from, _object_before_text, _beside_floating, _table_on_its_own, _table_before_text, _placed_objects,
     _marks, _check_ruby_spacing, _mark_extent, _on_paper, _floating, _text_size, _end_size, _end_ref, _head_size,
     _held_sizes, _char_styles, _line_sizes, _metric_starts, _line_metrics, _drawn_height, _SHADOW_DISTANCE,
@@ -284,6 +287,11 @@ class PageEstimate:
     lines: tuple[tuple[EstimatedLine, ...], ...]
     #: Why the estimate does not support the document, one reason per section it stopped at.
     unsupported: tuple[str, ...]
+    #: What a supported estimate rests on without following it (#830): text in text boxes it does not lay
+    #: out, fonts its width tables do not list (measured as Hancom's stand-in for a missing font). The pages
+    #: and lines are the same with or without these; they may differ from Hancom's where these matter.
+    #: Empty when unsupported, or when there is nothing to say.
+    warnings: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -730,7 +738,54 @@ def _estimate(
         table_x.update(measure.table_x)
     if measures is not None:
         measures.append(measure)
-    return _assemble(layouts)
+    estimate = _assemble(layouts)
+    if estimate.pages is None:
+        return estimate
+    return replace(estimate, warnings=_estimate_warnings(_open(document)))
+
+
+def _estimate_warnings(document: Any) -> tuple[str, ...]:
+    """What :attr:`PageEstimate.warnings` says of *document*: its text boxes holding text, and the fonts of the
+    text in paragraphs without a layout cache (those the estimate measures) that no width table lists."""
+
+    from ..form_fit.measure import _laid_out_face
+
+    boxes = 0
+    refs: set[str] = set()
+    for section in document._root.sections:
+        for draw in section.element.iter(f"{HP}drawText"):
+            if "".join(draw.itertext()).strip():
+                boxes += 1
+        for paragraph in section.element.iter(f"{HP}p"):
+            if any(_local(ancestor) == "drawText" for ancestor in paragraph.iterancestors()):
+                continue  # its text is not laid out at all (counted above)
+            cache = paragraph.find(f"{HP}linesegarray")
+            if cache is not None and len(cache):
+                continue  # laid out from Hancom's own line cache
+            for run in paragraph.findall(f"{HP}run"):
+                if any("".join(t.itertext()).strip() for t in run.findall(f"{HP}t")):
+                    refs.add(run.get("charPrIDRef") or "0")
+    unlisted: set[str] = set()
+    for ref in sorted(refs):
+        try:
+            style = text_style_from_refs(document, None, [ref])
+        except Exception:  # noqa: BLE001 - a shape the style reader cannot follow says nothing here
+            continue
+        for face in (style.hangul_face, style.latin_face):
+            if face and _laid_out_face(face) != face:
+                unlisted.add(face)
+    warnings: list[str] = []
+    if boxes:
+        warnings.append(
+            f"{boxes} text box(es) hold text the estimate does not lay out: each box is placed at its stored size"
+        )
+    if unlisted:
+        warnings.append(
+            "fonts no width table lists, measured as Hancom's stand-in for a missing font: "
+            + ", ".join(sorted(unlisted))
+            + " (installed, Hancom lays their text out with their own widths)"
+        )
+    return tuple(warnings)
 
 
 def _with_endnotes(measure: _Measure, layout: _SectionLayout, shape: _NoteShape, notes: list[Any]) -> _SectionLayout:
@@ -2569,9 +2624,9 @@ class _Paginator:
                 table, self.frame + 1, _repeated_header(table) + table.margins[0], self.body)):  # it goes on to
             below = max(bottom for _, bottom in self.bands[self.frame + 1])  # the next page whole: below the
             frame, end = self._flow_placement(table, self.frame + 1, below + table.above)  # object there
-        if para.notes and frame != self.frame:  # not measured: Hancom's page for them is not known (#628)
-            raise _Unsupported("footnotes in a paragraph whose flowing table goes on to another page")
-        if para.notes:
+        if para.notes and frame != self.frame and later:  # not measured: Hancom's page for them is not known
+            raise _Unsupported("footnotes in a paragraph whose flowing table starts on the next page")
+        if para.notes and frame == self.frame:
             height = self.page_notes[0] + sum(note[0] for note in para.notes.values())
             many = self.page_notes[1] + sum(note[1] for note in para.notes.values())
             if end > self.body - self.notes.area(height, many):
@@ -2586,6 +2641,8 @@ class _Paginator:
             self.page_notes = [0, 0]
             self.last_vp, self.last_pitch, self.pending_next = end + table.below, 0, para.next
             self.under = end + table.below
+            if para.notes:  # the notes in the cells of a table going on over page ends: at the foot of the page it
+                self._notes_where_the_table_ends(para, end)  # ends on, whatever row holds them (#628)
         else:  # the next paragraph goes below the anchor line or the table, whichever is lower
             self.last_vp, self.last_pitch, self.pending_next = start, para.advance(0), para.next
             self.floor = end + table.below
@@ -2593,6 +2650,21 @@ class _Paginator:
                 self.page_notes = [self.page_notes[0] + height, self.page_notes[1] + many]
             for line in para.note_traces:
                 self._record_note_frame(para, line, self.frame)
+
+    def _notes_where_the_table_ends(self, para: _Para, end: int) -> None:
+        """Hancom sets the notes in the cells of a flowing table that goes on over page ends at the foot of the page
+        it ends on, below its last row, whatever page the rows holding them are drawn on: the rows of the pages
+        before are not moved up. One whose notes do not fit below its end there is not measured."""
+
+        if self.columns > 1:  # the column it ends in or the page's foot: not measured
+            raise _Unsupported("footnotes in a paragraph whose flowing table goes on over column ends")
+        height = sum(note[0] for note in para.notes.values())
+        many = sum(note[1] for note in para.notes.values())
+        if end > self.body - self.notes.area(height, many):
+            raise _Unsupported("a flowing table going on over a page end leaving no room for its footnotes")
+        self.page_notes = [height, many]
+        for line in para.note_traces:
+            self._record_note_frame(para, line, self.frame)
 
     def _flow_below_band(self, para: _Para, table: _FlowTable, top: int) -> None:
         """A band of an object placed on the paper pushed the table's anchor line down to *top*: the table

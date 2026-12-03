@@ -34,6 +34,13 @@ deprecated 표면 4종을 제거합니다(아래 「5.0에서 제거된 deprecat
 오류를 내고([7.0 이주 가이드](migration-7.0.md)), 7.0의 공개 이름은 다음 major까지 얼립니다
 (아래 「엔진 계약」 9). 7.0 뒤의 제거는 다시 이 창을 따릅니다.
 
+**7.x에서 이름·인자·반환 모양을 바꾸려면 한 부 버전 이상 먼저 경고합니다.** 7.x의 어느 부 버전에서
+옛 이름·인자에 `DeprecationWarning`(대체 경로를 적은)을 내기 시작하고, 그 판과 대체 경로를
+`tests/data/public_surface_deprecations.json`에 적습니다. 실제로 지우거나 바꾸는 것은 그다음 major(8.0)입니다.
+7.x 안에서는 공개 표면 잠금이 깨지는 변경을 받지 않고, 8.0을 만들 때 `scripts/public_surface_lock.py`는
+이 기록에 없는 깨짐을 받지 않습니다(`tests/test_deprecation_window.py`). 발행 전에는 공개 하류가 쓰는
+대표 호출을 만든 휠로 돌려 봅니다(`scripts/downstream_smoke.py`).
+
 ### 반환되는 객체 — `hwpx.model` 이 계약이다 (6.0)
 
 5.x 의 이 절은 자기모순이었다. `hwpx.oxml.*` 을 "공개 표면이 아니다"라고
@@ -78,6 +85,10 @@ stable 로 올리면 24개 모듈 수백 멤버가 major 에서만 바뀔 수 �
 - `.element`로 고친 것은 엔진을 거치지 않는다. 한/글 근거가 없는 쓰기를 막는 거부도, 인자
   검사도, 줄 배치 캐시 지우기도 일어나지 않는다. 글이나 크기를 바꿨다면 그 문단에
   `paragraph.clear_layout_cache()`를 불러야 한다(낡은 줄 배치가 남으면 한/글이 글자를 겹쳐 그린다).
+- 엔진은 `.element`로 고친 것을 모르므로, 그것만으로는 그 구역이 저장할 대상으로 잡히지 않는다.
+  같은 길이로 글을 바꾸거나 속성만 바꾼 편집은 `doc.save()`에서 **오류 없이 빠질 수 있다**
+  (#862 실측, 7.0.3). 무엇을 고쳤든 고친 요소를 담은 문단에 `clear_layout_cache()`를 부르면
+  그 구역이 저장 대상이 된다(줄 배치 캐시가 없는 문단도 같다).
   저장 전 열기 안전 검사는 그대로 돈다.
 - 두 객체가 같은 문단·표·칸·런·개체인지는 `.element`를 견주지 않고 객체끼리 `==`로 견준다(같은 요소를
   감싸면 같고 해시도 같아 dict 키로 쓸 수 있다). 이 같음은 계약이다.
@@ -120,17 +131,17 @@ python-docx 의 `paragraph._p`·`run._r`와 같은 자리다. 이름에 밑줄�
 |---|---|---:|
 | 최상위 `hwpx.__all__` | 이름(함수는 서명까지) | 29 |
 | 루트 `HwpxDocument` | 공개 멤버와 지원 dunder 4개의 서명 | 35 |
-| 묶음 11개(`doc.styles` …) | 멤버의 서명(꺼내기·세기 dunder 포함) | 200 |
-| `hwpx.model` 22개 클래스 — 계약 | 멤버의 서명 | 423 |
+| 묶음 11개(`doc.styles` …) | 멤버의 서명(꺼내기·세기 dunder 포함) | 205 |
+| `hwpx.model` 22개 클래스 — 계약 | 멤버의 서명 | 424 |
 | `hwpx.model` — 계약 밖 | 이름만(구현 세부, minor에서 바뀔 수 있다) | 184 |
-| `hwpx.objects` 87개 값 형식 | 필드 430 · 멤버 215 · enum 값 10 | 655 |
+| `hwpx.objects` 88개 값 형식 | 필드 435 · 멤버 218 · enum 값 10 | 663 |
 | 모듈 수준 stable 이름(13개 모듈) | 서명(클래스는 멤버까지) | 70 |
 <!-- public-surface-lock:end -->
 
 공개 이름을 바꾸면 잠금을 손으로 고치지 않고 다시 만든다. 바뀐 것마다
 `tests/data/public_surface_changes.jsonl` 에 까닭과 함께 한 줄이 남는다. 지우기·이름
 바꾸기·서명 바꾸기는 패키지 메이저가 잠금의 `major` 보다 클 때만 받는다(다음 메이저를
-만드는 동안에는 `--allow-major-break`). 자세한 절차는 [기여 안내](../CONTRIBUTING.md#공개-표면-잠금).
+만드는 동안에는 `--allow-major-break`). 자세한 절차는 [기여 안내](https://github.com/airmang/python-hwpx/blob/main/CONTRIBUTING.md#공개-표면-잠금).
 
 ```bash
 python scripts/public_surface_lock.py check                                  # 같은지 본다
@@ -260,7 +271,14 @@ major 경계에서만 깨지는 이름들입니다. 7.0에서 7개(`HwpxMarkdown
 
 - **쪽 수 추정**(한/글 없이, `hwpx.layout.pages`): `estimate_pages`, `PageEstimate`,
   `EstimatedLine` — 본문 문단의 줄마다 쪽·단·세로 위치를 추정한다. 따르지 않는 요소가
-  있으면 `pages`는 `None`이고 `unsupported`가 까닭을 구역마다 적는다
+  있으면 `pages`는 `None`이고 `unsupported`가 까닭을 구역마다 적는다.
+  마지막 쪽을 얼마나 채웠는지(본문 높이 대비 마지막 줄 아래 끝)도 이 결과로 구한다. 한 글꼴의 합성 문서
+  16건(본문, 쪽 경계 근처, 머리말·쪽 번호, 쪽 나눔, 쪽을 넘어 흐르는 표)에서 쪽 수는 모두 한/글과 같았고,
+  마지막 쪽 사용 높이는 잴 수 있던 15건 모두 한/글 줄 캐시와 같았다(Windows 한/글 2024 실측, #862).
+  쪽 본문보다 높은 글자처럼 취급 표는 한/글이 잘라 그리는데, 추정은 쪽 수만 낼 뿐 잘림을 알리지
+  않는다(잘림은 `hwpx.layout.lint_layout`의 `TABLE_TALLER_THAN_PAGE`가 알린다). 실문서 정확도는 이
+  합성 표본이 보증하지 않는다. 비율을 예제로 쓸 때는 `hwpx.layout` 내부 경로가 아니라
+  `hwpx.experimental`에서 가져온다
 - **쪽·줄 배치 추정**: `estimate_layout` → `LayoutEstimate`. 기존 쪽 추정과 함께
   `PagePlacement`의 종이·본문·단 치수와 쪽 번호(`number`), `ParagraphPlacement`의 본문 `LinePlacement`를 읽는다.
   좌표는 HWPUNIT이고 문자 범위는 한/글 줄 캐시의 위치 단위다. `source`는 캐시(`cache`)와
@@ -311,6 +329,7 @@ major 경계에서만 깨지는 이름들입니다. 7.0에서 7개(`HwpxMarkdown
 | `Paragraph.available_width -> int \| None` | `hwpx.model` | 문단이 쓸 수 있는 폭(HWPUNIT): 칸이면 칸 너비 − 안 여백, 본문이면 본문 폭(다단이면 단 폭) |
 | `doc.styles.outline_style(level) -> Style \| None` | 문서 | 개요 N 수준의 스타일(`add_heading`이 고르는 것) |
 | `doc.styles.outline_level(style) -> int \| None` | 문서 | 스타일이 개요 스타일이면 그 수준 |
+| `doc.styles.ensure_outline_styles() -> tuple[Style, ...]` | 문서 | 없는 개요 1~10 스타일을 한/글 새 문서의 것대로 만든다(7.1). 개요 스타일이 없는 문서에서 `add_heading` 전에 부른다 |
 | `ListLabels(doc)` · `.label(paragraph) -> str` · `.kind(paragraph)` | `hwpx.tools.exporter` | 한/글이 문단 앞에 그리는 번호·글머리(`"1."`, `"가."`, `"●"`) |
 | `NoteLabels(doc)` · `.label(note) -> str` | `hwpx.tools.exporter` | 각주·미주 번호(`"1)"`) |
 | `number_text(value, number_format) -> str \| None`, `NUMBER_TEXT_FORMATS` | `hwpx.tools.exporter` | 수를 한/글 번호 형식으로(`3, "HANGUL_SYLLABLE"` → `"다"`) |
@@ -423,10 +442,21 @@ MCP `analyze_form_fill`/`apply_form_fill`/`verify_form_fill`).
 주면 `hwpx.errors.HwpxValueError`(`save-format-unsupported`)입니다.
 
 이미 있는 `.hwp` 파일은 무엇으로도 덮어쓰지 않습니다(`Hwp5Error`, `hwp5-overwrite-existing`). 문서를 경로에 쓰는 길이 모두
-같은 판정(`hwpx.opc.package.refuse_existing_hwp_target`)을 거칩니다: `doc.save`(어느 형식이든), `doc.package.save`, 바이트 패치
+한 판정(`hwpx.opc.package.judge_document_target`)을 거칩니다: `doc.save`(어느 형식이든), `doc.package.save`, 바이트 패치
 (`paragraph_patch`·`fill_cells`·`apply_table_ops`·`apply_body_ops`·`replace_package_text` 등의 `output_path`, `dry_run` 포함),
 `apply_edit_plan`의 `output`, `hwpx-repair`·`hwpx-pack`(`--force`·`overwrite=True`여도). 거부하면 그 파일은 그대로입니다. 아직 없는
-`.hwp` 이름으로 쓰는 것(실험)은 그대로이고, 스트림 저장은 경로를 모르므로 보지 않습니다.
+`.hwp` 이름으로 쓰는 것(실험)은 그대로이고, 스트림 저장은 경로를 모르므로 보지 않습니다. 연 원본(`hwp5-overwrite-source`)과
+손실 원본(`hwp5-write-lossy-source`)도 이 판정이 거부합니다.
+
+이름과 쓰는 내용이 다르면 그 판정이 경고를 냅니다(파일은 씁니다): `.hwpx`로 끝나지 않는 이름에 쓰는 HWPX(바이트 패치의
+`out.txt`·새 `out.hwp` 등, `doc.save(..., format="hwpx")`처럼 형식을 밝혔고 이름이 `.hwp`가 아니면 조용함), `.hwp`로 끝나지 않는
+이름에 쓰는 HWP 5.0(`save("x.hwpx", format="hwp")`). 편집 계획은 같은 말을 `lints`(`output-name-not-hwpx`)에 싣습니다.
+
+바이트 패치가 열기 안전 검사에 떨어지면 쓰지 않고, 결과의 `data`는 호출에 들어온 원본 바이트입니다(`ok`는 `False`,
+`open_safety["code"]`는 `open-safety-failed`). `fill_cells`·`apply_table_ops`·`apply_body_ops`의 `partial=False`는 거부된 op가
+하나라도 있으면 아무것도 적용하지도 쓰지도 않습니다. **예고: 8.0에서 `partial=False`가 기본이 됩니다.** 7.x의 기본(`partial`을
+주지 않음)은 지금처럼 나머지를 적용해 쓰되, 거부된 op가 있어 그렇게 되면 `DeprecationWarning`을 냅니다. 지금 동작을 계속 원하면
+`partial=True`를 주십시오.
 
 문서가 아닌 것(글·JSON·XML)을 경로에 쓰는 명령줄 출력 인자도 쓰기 전에 같은 판정을 거칩니다: `hwpx-text-extract`의
 `--output`, `hwpx-analyze-template`의 `--output-json`·`--extract-header`·`--extract-section`·`--extract-section-dir`
@@ -683,7 +713,9 @@ top=..., bottom=...)`는 주지 않은 면을 지금 여백으로 채워 셀 여
 추가하기·지우기, 셀 나누기)을 따릅니다. 새 칸은 한/글처럼 기준 칸의 서식만 받고 빈 문단
 하나를 두며, `copy_content=True`면 기준 칸의 글·개체까지 복사합니다(7.0 전에는 복사가
 기본이었고 `blank=True`가 빈 칸이었습니다). 거부하면 `TableStructureError`를 내고 표를 바꾸지 않습니다.
-편집 전에 얻은 셀·행 객체는 표에 속하지 않으니 다시 얻으세요.
+편집 전에 얻은 셀 객체(과 그 문단)는 편집 뒤에도 표의 칸이라 거기에 쓴 글이 저장됩니다(7.1. 그 전에는
+다시 얻어야 했습니다). 지운 행·열의 칸과 행 객체는 표에 속하지 않습니다. 지운 칸만 가리키던 이미지는
+`table.remove()`처럼 함께 지웁니다.
 
 표의 모양과 크기는 7.0 에서 한 줄로 읽고 쓴다. 값 하나는 속성으로 읽고 쓴다(N2):
 `TableCell.vertical_alignment = "CENTER"`(칸 세로 정렬), `Table.alignment = "CENTER"`(`Alignment`;

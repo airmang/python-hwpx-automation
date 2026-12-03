@@ -2,6 +2,21 @@
 
 ## [Unreleased]
 
+## [8.1.0] - 2026-12-03
+
+- 플러그인 판이 8.1.0이 됩니다. 같은 판의 python-hwpx-automation(8.1.0)과 python-hwpx 7.1.0을 검증 좌표로 삼고, 도구 계약
+  `4e596c1766fce332`의 참조 사본을 싣습니다. 번들 런처의 설치 제약은 `python-hwpx[preview]>=7.1.0,<8`입니다.
+  Claude Code 번들의 잠긴 런타임(`server/pyproject.toml`·`uv.lock`)과 ChatGPT 고정값은 PyPI 발행 뒤 따로 옮깁니다.
+  공개 트레인은 원격 발행·설치를 관찰할 때까지 7.0.3 / 8.0.2 / 8.0.2 그대로입니다.
+- Claude Code 번들의 잠긴 런타임을 `python-hwpx 7.1.0` · `python-hwpx-automation 8.1.0`으로 올립니다(`server/pyproject.toml`,
+  `uv.lock`; 전이 의존성도 허용 범위 안의 최신으로).
+- Hermes Agent 플러그인 번들(`plugins/hermes-plugin/hwpx-plugin`)을 새로 만듭니다. Hermes 플러그인 카탈로그가 받는
+  휴대용 형식(Agent Plugins v1: `plugin.json`·`mcp.json`·`skills/`)입니다. MCP 서버는 Claude 번들과 같은
+  `server/pyproject.toml`·`uv.lock`을 `uv run --frozen`으로 띄우고, 가상환경은 플러그인 데이터 폴더(`${PLUGIN_DATA}/runtime`)에
+  한 번 만듭니다. Hermes는 휴대용 서버를 플러그인 폴더에서 시작하므로 세션 작업 폴더를 `--workspace-root ${workspaceFolder}`로
+  넘깁니다. 자기 갱신 런처는 싣지 않으며, 새 엔진은 플러그인 업데이트로만 들어옵니다. 기존 Hermes 스킬 번들
+  (`plugins/hermes/hwpx`, `uv tool` 직접 설치 안내)은 그대로입니다. `scripts/validate_hwpx_plugin.py`가 실행 명령·작업 폴더·
+  런타임 위치와 Claude 잠금 파일과의 동일성을 검사합니다.
 - ChatGPT 플러그인을 1.1.1로 올립니다. 묶인 엔진이 python-hwpx 7.0.3·python-hwpx-automation 8.0.2가 됩니다
   (1.1.0은 7.0.0·8.0.0). 고정값(`packaging/chatgpt/lock.json`)은 8.0.2 승격 때 이미 바뀌었고, 같은 번호로 다른 ZIP이
   나오지 않도록 판 번호만 올립니다. 샌드박스 모의 실행(`lxml`·`pydantic`만 깐 Python 3.12, 인덱스 차단) 15/15와

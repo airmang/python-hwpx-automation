@@ -8,11 +8,11 @@
 | 용어 | 의미 | 현재 값 |
 |---|---|---|
 | 완전한 공개 트레인 | 현재 공개 릴리스 — 실제 설치까지 관찰한 조합 | `python-hwpx 7.0.3` · `python-hwpx-automation 8.0.2` · `hwpx-plugin 8.0.2` |
-| 검증 좌표 | 공개 발행·설치 관찰 완료 | `python-hwpx 7.0.3` · `python-hwpx-automation 8.0.2` · `hwpx-plugin 8.0.2` |
-| 릴리스 상태 | `released` — 2026-11-29 공개 발행·실제 marketplace 설치 관찰 | `hwpx-plugin 8.0.2` |
+| 검증 좌표 | 발행 승인된 후보의 로컬 검증 조합 | `python-hwpx 7.1.0` · `python-hwpx-automation 8.1.0` · `hwpx-plugin 8.1.0` |
+| 릴리스 상태 | 발행 승인된 후보 (`release-approved`) | `hwpx-plugin 8.1.0` |
 | 최소 호환 버전 | 도구 계약이 구성요소마다 따로 선언한 하한. 함께 설치되는 조합이 아님 — core 7.x와 함께 설치되는 automation은 8.x이고, 7.2~7.5는 core `<7`을 요구 | core `>=7.0.0` · automation `>=7.2.0` · skill `>=2.0.0` |
-| 검증 좌표 | 이 플러그인 릴리스가 함께 검증한 정확 조합 (`HWPX_STACK_CHANNEL=verified`) | `python-hwpx 7.0.3` · `python-hwpx-automation 8.0.2` |
-| 플러그인 설치 제약 | 번들 런처가 설치·자동 갱신하는 창 | `python-hwpx[preview]>=7.0.3,<8` · `python-hwpx-automation[mcp,oracle,preview]>=8.0.2,<9` |
+| 검증 좌표 | 이 플러그인 후보가 함께 검증할 정확 조합 (`HWPX_STACK_CHANNEL=verified`) | `python-hwpx 7.1.0` · `python-hwpx-automation 8.1.0` |
+| 플러그인 설치 제약 | 번들 런처가 설치·자동 갱신하는 창 | `python-hwpx[preview]>=7.1.0,<8` · `python-hwpx-automation[mcp,oracle,preview]>=8.1.0,<9` |
 
 - import 이름은 `hwpx`다.
 - 코어의 공개 성숙도는 현재 공개 코어 기준 `Development Status :: 5 - Production/Stable`(이전 공개 트레인의 코어는 `3 - Alpha`)이고 MCP/플러그인의 성숙도는
@@ -97,6 +97,13 @@ python-hwpx 7.0 시그니처:
 - `add_table(rows, cols, *, section=None, width=None, height=None, border_fill_id_ref=None, para_pr_id_ref=None, style=None, char_pr_id_ref=None, inherit_style=False) -> HwpxOxmlTable`
 - `set_cell_text(row, col, text, *, logical=False, split_merged=False, preserve_format=True, split_paragraphs=False, fit=None, ledger=None) -> FitResult | None`
 - `insert_rows(ref_row, count=1, *, side="below", copy_content=False) -> None` (`insert_columns`도 같다. 6.x의 `blank=`는 없어졌다)
+
+**표를 채운 뒤 저장 전에 쪽 넘침을 바로잡는다.** 새 표는 글자처럼 취급(`treat_as_char`)이라, 양식의
+"나누지 않음"(`page_split == "NONE"`) 표처럼 한 쪽보다 길어지면 한/글이 다음 쪽으로 넘기지 않고 아래를 자른다.
+`doc.tables.fix_page_overflow()`가 있으면(python-hwpx 7.1부터) 저장 전에 부른다: 잘릴 본문 표만 골라 흐르게
+고치고 고친 표를 돌려준다. 없는 판에서는 잘릴 표마다 `table.set_treat_as_char(False)`, `table.page_split = "CELL"`을
+둘 다 준다(하나만 바꾸면 여전히 잘린다). MCP로 저장하면 자동으로 고쳐지고 결과 `warnings`에
+`table-page-overflow-fixed`가 남는다. 잘린 채 넘기지 않는다.
 
 주의:
 

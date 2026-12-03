@@ -51,6 +51,7 @@ from .workspace import (
     WorkspacePathError,
     WorkspaceResolver,
     backup_replaced_output,
+    refuse_read_only_output,
 )
 
 
@@ -459,6 +460,8 @@ class FormVerificationReceipt(_StrictModel):
     rollback_preservation: dict[str, Any] | None = Field(
         default=None, alias="rollbackPreservation"
     )
+    #: Python warnings python-hwpx raised during the call (added by the MCP call gate, #244).
+    warnings: list[str] | None = None
     operation: str | None = None
 
 
@@ -2757,6 +2760,8 @@ def run_specialized_form_operation(
         source_before = _capture_path_snapshot(source)
         if not source_before.existed or source_before.data is None:
             raise FileNotFoundError(source)
+        # A read-only output is refused before anything is written or copied, dry run or not (#246).
+        refuse_read_only_output(output)
         output_before = (
             source_before
             if same_path
@@ -3120,17 +3125,20 @@ def _run_specialized_form_operation_guarded(
         return attached
 
     if (
-        not same_path
-        and publication is not None
+        publication is not None
         and output_before.existed
         and output_before.data is not None
         and final_output.data != output_before.data
     ):
-        # output= named another document that was already there. Its bytes stay as .bak, written
-        # while the recovery sidecar still holds them: if the backup cannot be made, the old
-        # document goes back to its name.
+        # The replaced bytes stay as .bak: those of another document output= named, or the
+        # source's own for an edit in place (the same backup every in-place write keeps, so
+        # undo_last_edit undoes this write and no earlier one). They are written while the
+        # recovery sidecar still holds them: if the backup cannot be made, the old document
+        # goes back to its name.
         try:
-            backup_replaced_output(output_before.path, preimage=output_before.data)
+            backup_replaced_output(
+                output_before.path, preimage=output_before.data, successor=final_output.data
+            )
         except BaseException:
             preserve_preimage()
             restore_publication(publication if output_matches else None)

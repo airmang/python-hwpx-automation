@@ -499,7 +499,10 @@ def _write_and_inspect(destination: str, content_spec: Mapping[str, Any], *, rev
                 "quality-generation output failed open-safety verification: "
                 + str(validation.get("openSafety", {}).get("summary", "unknown failure"))
             )
-        os.replace(tmp_path, destination_path)
+        from .workspace import publish_document_file
+
+        # The publish module: an .hwp already there refused, a document already there kept as .bak.
+        publish_document_file(destination_path, tmp_path)
     finally:
         tmp_path.unlink(missing_ok=True)
         if doc is not None:

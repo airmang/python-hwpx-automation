@@ -4,9 +4,6 @@
 from __future__ import annotations
 
 import logging
-import os
-import shutil
-import tempfile
 from pathlib import Path
 from typing import Any
 
@@ -24,7 +21,7 @@ from ..upstream import (
     is_hwp5_target,
     repair_pathological_text_spacing,
 )
-from ..workspace import BackupReport, backup_replaced_output
+from ..workspace import BackupReport, publish_document_bytes
 from .document import save_doc
 from .formatting import resolve_style_id
 from .locations import resolve_paragraph_reference
@@ -315,15 +312,39 @@ def add_table_to_doc(doc: HwpxDocument, rows: int, cols: int, data: list[list[st
 
 
 def get_table_data(doc: HwpxDocument, table_index: int) -> dict:
-    """표의 모든 셀 텍스트를 2D 배열로 반환한다."""
+    """표의 칸 텍스트를 논리 격자(행 × 열) 2D 배열로 반환한다.
+
+    병합 칸의 글은 그 칸의 시작 자리(``data[row][col]``)에만 싣고, 병합 칸이 덮는 나머지 자리는
+    빈 글이다. 덮는 범위는 ``merged`` 에 ``{row, col, row_span, col_span}`` 으로 적는다. 그래서
+    행마다 길이가 ``cols`` 로 같고, ``data[r][c]`` 가 ``get_table_map`` 의 (row, col) 과 같은 칸이다.
+    """
     tables = list(_iter_tables(doc))
     if table_index < 0 or table_index >= len(tables):
         raise ValueError(f"유효하지 않은 table_index: {table_index}")
-    table = tables[table_index]
-    data = [[cell.text or "" for cell in row.cells] for row in table.rows]
-    rows = len(data)
-    cols = len(data[0]) if data else 0
-    return {"rows": rows, "cols": cols, "data": data}
+    return table_grid_data(tables[table_index])
+
+
+def table_grid_data(table: Any) -> dict:
+    """``{"rows", "cols", "data", "merged"}`` of *table* on its logical grid (see :func:`get_table_data`)."""
+
+    rows = int(table.row_count)
+    cols = int(table.column_count)
+    data = [["" for _ in range(cols)] for _ in range(rows)]
+    merged: list[dict[str, int]] = []
+    for position in table.iter_grid():
+        if not position.is_anchor or position.row >= rows or position.column >= cols:
+            continue
+        data[position.row][position.column] = position.cell.text or ""
+        if position.row_span > 1 or position.col_span > 1:
+            merged.append(
+                {
+                    "row": position.row,
+                    "col": position.column,
+                    "row_span": position.row_span,
+                    "col_span": position.col_span,
+                }
+            )
+    return {"rows": rows, "cols": cols, "data": data, "merged": merged}
 
 
 TABLE_MAP_DETAILS = ("compact", "full")
@@ -683,35 +704,23 @@ def copy_document_with_backup(
         # and .hwpx is written through the document model, not byte-copied.
         document = open_local_document(source_path, role="copy source")
         try:
-            backup = backup_replaced_output(destination_path)
-            save_doc(document, str(destination_path))
+            verification = save_doc(document, str(destination_path), backup=True)
         finally:
             document.close()
-        return str(destination_path), backup
+        return str(destination_path), BackupReport.from_dict(verification.get("backup"))
     if source_path.suffix.lower() != ".hwpx" and destination_path.suffix.lower() != ".hwpx":
-        backup = backup_replaced_output(destination_path)
-        shutil.copy2(source_path, destination_path)
-        return str(destination_path), backup
+        receipt = publish_document_bytes(destination_path, source_path.read_bytes())
+        return str(destination_path), receipt.backup
 
     # A byte copy is held to the gate that opens a document: what a tool may read and
     # edit, it may copy. The copy is the same bytes, so it is no better and no worse.
     require_hwpx_editor_open_safe(source_path, role="copy source")
-    destination_path.parent.mkdir(parents=True, exist_ok=True)
-    tmp_fd, tmp_name = tempfile.mkstemp(
-        suffix=destination_path.suffix or ".hwpx",
-        dir=str(destination_path.parent),
+    receipt = publish_document_bytes(
+        destination_path,
+        source_path.read_bytes(),
+        verify=lambda written: require_hwpx_editor_open_safe(written, role="copied document"),
     )
-    tmp_path = Path(tmp_name)
-    try:
-        os.close(tmp_fd)
-        shutil.copy2(source_path, tmp_path)
-        require_hwpx_editor_open_safe(tmp_path, role="copied document")
-        backup = backup_replaced_output(destination_path)
-        os.replace(tmp_path, destination_path)
-    except Exception:
-        tmp_path.unlink(missing_ok=True)
-        raise
-    return str(destination_path), backup
+    return str(destination_path), receipt.backup
 
 
 # ── 메모 ──────────────────────────────────────────────
