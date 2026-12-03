@@ -8,6 +8,8 @@
   `4e596c1766fce332`의 참조 사본을 싣습니다. 번들 런처의 설치 제약은 `python-hwpx[preview]>=7.1.0,<8`입니다.
   Claude Code 번들의 잠긴 런타임(`server/pyproject.toml`·`uv.lock`)과 ChatGPT 고정값은 PyPI 발행 뒤 따로 옮깁니다.
   공개 트레인은 원격 발행·설치를 관찰할 때까지 7.0.3 / 8.0.2 / 8.0.2 그대로입니다.
+- Claude Code 번들의 잠긴 런타임을 `python-hwpx 7.1.0` · `python-hwpx-automation 8.1.0`으로 올립니다(`server/pyproject.toml`,
+  `uv.lock`; 전이 의존성도 허용 범위 안의 최신으로).
 - Hermes Agent 플러그인 번들(`plugins/hermes-plugin/hwpx-plugin`)을 새로 만듭니다. Hermes 플러그인 카탈로그가 받는
   휴대용 형식(Agent Plugins v1: `plugin.json`·`mcp.json`·`skills/`)입니다. MCP 서버는 Claude 번들과 같은
   `server/pyproject.toml`·`uv.lock`을 `uv run --frozen`으로 띄우고, 가상환경은 플러그인 데이터 폴더(`${PLUGIN_DATA}/runtime`)에
