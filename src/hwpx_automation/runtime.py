@@ -428,27 +428,33 @@ async def _strict_call_tool_handler(req: mcp_types.CallToolRequest):
 
 
 async def _call_tool_strictly(req: mcp_types.CallToolRequest):
+    # Every read of the gate error (the error paths and the embedded-failure check on a
+    # structured result) happens inside this call's own error slot.
+    with quality_contract.gate_error_scope():
+        return await _call_tool_in_scope(req)
+
+
+async def _call_tool_in_scope(req: mcp_types.CallToolRequest):
     tool_name = req.params.name
     arguments = req.params.arguments or {}
-    with quality_contract.gate_error_scope():
-        try:
-            result = await RUNTIME_SERVICES.require_mcp().call_tool(tool_name, arguments)
-        except Exception as exc:
-            # FastMCP wraps a tool's exception in ToolError, so the structured gate/
-            # skew error never matches a specific `except` here — recover it from the
-            # stash the exception left on construction (plan §2 Phase F).
-            return _gate_or_plain_error(tool_name, exc=exc)
+    try:
+        result = await RUNTIME_SERVICES.require_mcp().call_tool(tool_name, arguments)
+    except Exception as exc:
+        # FastMCP wraps a tool's exception in ToolError, so the structured gate/
+        # skew error never matches a specific `except` here — recover it from the
+        # stash the exception left on construction (plan §2 Phase F).
+        return _gate_or_plain_error(tool_name, exc=exc)
 
-        if isinstance(result, mcp_types.CreateTaskResult):
-            return mcp_types.ServerResult(result)
+    if isinstance(result, mcp_types.CreateTaskResult):
+        return mcp_types.ServerResult(result)
 
-        if isinstance(result, mcp_types.CallToolResult):
-            if bool(result.isError):
-                return _gate_or_plain_error(tool_name)
-            embedded_failure = _result_failure_error(tool_name, result.structuredContent)
-            if embedded_failure is not None:
-                return embedded_failure
-            return mcp_types.ServerResult(result)
+    if isinstance(result, mcp_types.CallToolResult):
+        if bool(result.isError):
+            return _gate_or_plain_error(tool_name)
+        embedded_failure = _result_failure_error(tool_name, result.structuredContent)
+        if embedded_failure is not None:
+            return embedded_failure
+        return mcp_types.ServerResult(result)
 
     if isinstance(result, tuple) and len(result) == 2:
         unstructured_content = list(result[0])

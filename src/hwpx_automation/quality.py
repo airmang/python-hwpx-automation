@@ -53,9 +53,10 @@ from .tool_contract import (
 _GATE_ERROR_SLOT: ContextVar[list[Any] | None] = ContextVar(
     "hwpx_gate_error_slot", default=None
 )
-_GATE_ERROR_FALLBACK: ContextVar[Any] = ContextVar(
-    "hwpx_gate_error_fallback", default=None
-)
+#: Outside a scope (a tool called directly, not through the MCP dispatch) the
+#: error goes where it always went: one module global, read back across the
+#: copied context FastMCP runs the tool in.
+_LAST_GATE_ERROR: Any = None
 
 
 @contextmanager
@@ -73,30 +74,33 @@ def gate_error_scope() -> Iterator[None]:
 def take_last_gate_error() -> Any:
     """Pop the most recent gate/skew error recorded since the last clear."""
 
+    global _LAST_GATE_ERROR
     slot = _GATE_ERROR_SLOT.get()
     if slot is not None:
         err = slot[0]
         slot[0] = None
         return err
-    err = _GATE_ERROR_FALLBACK.get()
-    _GATE_ERROR_FALLBACK.set(None)
+    err = _LAST_GATE_ERROR
+    _LAST_GATE_ERROR = None
     return err
 
 
 def clear_last_gate_error() -> None:
+    global _LAST_GATE_ERROR
     slot = _GATE_ERROR_SLOT.get()
     if slot is not None:
         slot[0] = None
     else:
-        _GATE_ERROR_FALLBACK.set(None)
+        _LAST_GATE_ERROR = None
 
 
 def _record_gate_error(err: Any) -> None:
+    global _LAST_GATE_ERROR
     slot = _GATE_ERROR_SLOT.get()
     if slot is not None:
         slot[0] = err
     else:
-        _GATE_ERROR_FALLBACK.set(err)
+        _LAST_GATE_ERROR = err
 
 _QUALITY_ENV = canonical_env_name("QUALITY")
 _REQUIRE_CAPABILITY_ENV = canonical_env_name("REQUIRE_CAPABILITY")

@@ -31,6 +31,7 @@ from hwpx_automation.workflow.store import WorkflowStore
 
 
 def test_gate_error_scope_isolates_concurrent_copy_context_calls() -> None:
+    quality_contract.clear_last_gate_error()  # an earlier direct call may have left one outside any scope
     barrier = threading.Barrier(2)
     observed: dict[str, object] = {}
     errors: list[BaseException] = []

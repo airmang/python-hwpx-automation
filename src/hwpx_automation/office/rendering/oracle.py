@@ -779,7 +779,7 @@ class WindowsComOracle(RenderBackend):
         """Render a single ``.hwpx`` to PDF; returns the PDF path or ``None``."""
 
         owned_pdf = out_pdf is None
-        if owned_pdf:
+        if out_pdf is None:
             handle, out_pdf = tempfile.mkstemp(suffix=".pdf")
             os.close(handle)
         rendered: str | None = None
@@ -1160,7 +1160,7 @@ class MacHancomOracle(RenderBackend):
         if not self.available():
             return None
         owned_pdf = out_pdf is None
-        if owned_pdf:
+        if out_pdf is None:
             handle, out_pdf = tempfile.mkstemp(suffix=".pdf")
             os.close(handle)
 
