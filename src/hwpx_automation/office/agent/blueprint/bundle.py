@@ -220,10 +220,55 @@ def write_blueprint_bundle(
     return read_blueprint_bundle(data)
 
 
+def _read_zip_member_bounded(
+    archive: zipfile.ZipFile,
+    info: zipfile.ZipInfo,
+    limit: int,
+    *,
+    target: str,
+) -> bytes:
+    chunks: list[bytes] = []
+    total = 0
+    with archive.open(info, "r") as handle:
+        while True:
+            block = handle.read(65536)
+            if not block:
+                break
+            total += len(block)
+            if total > limit:
+                raise _error("resource_limit", "bundle entry exceeds its byte limit", target=target)
+            chunks.append(block)
+    return b"".join(chunks)
+
+
+def _bundle_bytes(source: str | os.PathLike[str] | bytes) -> bytes:
+    """The bundle's bytes; a file larger than the bundle limit is refused before it is read."""
+
+    if isinstance(source, bytes):
+        return bytes(source)
+    source_path = Path(source)
+    if source_path.stat().st_size > MAX_BUNDLE_BYTES:
+        raise _error("resource_limit", "blueprint bundle exceeds total byte limit")
+    return source_path.read_bytes()
+
+
+def _read_assets_bounded(archive: zipfile.ZipFile, infos: list[zipfile.ZipInfo]) -> dict[str, bytes]:
+    """Read the asset members in order, each within its own limit and all within the total."""
+
+    assets: dict[str, bytes] = {}
+    total = 0
+    for info in infos:
+        limit = min(MAX_ASSET_BYTES, max(0, MAX_TOTAL_ASSET_BYTES - total))
+        payload = _read_zip_member_bounded(archive, info, limit, target=info.filename)
+        total += len(payload)
+        assets[info.filename] = payload
+    return assets
+
+
 def read_blueprint_bundle(source: str | os.PathLike[str] | bytes) -> BlueprintBundle:
     """Validate a complete bundle in memory before returning any materialized data."""
 
-    data = bytes(source) if isinstance(source, bytes) else Path(source).read_bytes()
+    data = _bundle_bytes(source)
     if len(data) > MAX_BUNDLE_BYTES:
         raise _error("resource_limit", "blueprint bundle exceeds total byte limit")
     try:
@@ -236,14 +281,17 @@ def read_blueprint_bundle(source: str | os.PathLike[str] | bytes) -> BlueprintBu
                 raise _error("invariant_violation", "bundle must contain exactly one blueprint.json")
             if len(infos) > MAX_ASSETS + 1:
                 raise _error("resource_limit", "bundle entry count exceeds limit")
+            info_by_name: dict[str, zipfile.ZipInfo] = {}
             for info in infos:
                 _validate_zip_info(info)
+                info_by_name[info.filename] = info
             if sum(info.file_size for info in infos if info.filename != MANIFEST_PATH) > MAX_TOTAL_ASSET_BYTES:
                 raise _error("resource_limit", "bundle assets exceed total byte limit", target="resources")
-            manifest_data = archive.read(MANIFEST_PATH)
+            manifest_data = _read_zip_member_bounded(
+                archive, info_by_name[MANIFEST_PATH], MAX_MANIFEST_BYTES, target=MANIFEST_PATH
+            )
             manifest = validate_blueprint_manifest(_json_without_duplicate_keys(manifest_data))
-            asset_names = sorted(name for name in names if name != MANIFEST_PATH)
-            assets = {name: archive.read(name) for name in asset_names}
+            assets = _read_assets_bounded(archive, [info_by_name[name] for name in sorted(names) if name != MANIFEST_PATH])
     except AgentContractError:
         raise
     except (OSError, zipfile.BadZipFile, zipfile.LargeZipFile, RuntimeError) as exc:

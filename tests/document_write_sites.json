@@ -52,14 +52,6 @@
       "reason": "the gate saves into a temporary file; its bytes go through publish_document_bytes"
     },
     {
-      "file": "src/hwpx_automation/handlers/quality_render.py",
-      "function": "render_status",
-      "call": ".write_bytes",
-      "count": 1,
-      "class": "not-document",
-      "reason": "rendered PDF/PNG artifacts saved to output_dir"
-    },
-    {
       "file": "src/hwpx_automation/handlers/tracked_changes.py",
       "function": "_save_verified_redline_document",
       "call": "save_through_pipeline",

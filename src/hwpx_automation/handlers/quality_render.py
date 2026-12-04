@@ -658,8 +658,10 @@ def render_status(job_id: str, output_dir: str = None) -> dict:
         }
     response = {"ok": True, "receipt": receipt.model_dump(mode="json")}
     if output_dir and receipt.status.value == "succeeded":
-        destination = Path(resolve_path(output_dir))
+        resolver = WorkspaceResolver.from_environment()
+        destination = resolver.resolve(output_dir, must_exist=False)
         destination.mkdir(parents=True, exist_ok=True)
+        destination = resolver.resolve(str(destination), must_exist=True)
         saved = []
         for artifact in receipt.artifacts:
             name = (
@@ -668,11 +670,11 @@ def render_status(job_id: str, output_dir: str = None) -> dict:
                 else f"page-{artifact.page_number:04d}.png"
             )
             data = client.fetch_artifact(job_id, artifact.content_hash)
-            target = destination / name
-            target.write_bytes(data)
+            guard = resolver.capture_output(destination / name, create_parents=True)
+            resolver.atomic_publish_bytes(guard, data)
             saved.append(
                 {
-                    "path": str(target),
+                    "path": str(guard.path),
                     "contentHash": artifact.content_hash,
                     "kind": artifact.kind.value,
                 }

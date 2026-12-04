@@ -61,6 +61,7 @@ from ..storage import (
 )
 from ..upstream import hwp5_conversion_report
 from ..utils.helpers import resolve_path
+from ..workspace import WorkspaceResolver, active_workspace_resolver
 from ._shared import (
     _decode_image_base64,
     _id_integrity_payload,
@@ -143,17 +144,18 @@ def mail_merge(
         raise RuntimeError("installed python-hwpx does not provide mail merge tools")
     data_source = _mail_merge_data_source(data_rows, data_filename)
     try:
-        report = build_hwpx_mail_merge(
-            resolve_path(template_filename),
-            data_source,
-            output_dir=resolve_path(output_dir) if output_dir else None,
-            filename_pattern=filename_pattern,
-            zip_path=resolve_path(zip_filename) if zip_filename else None,
-            strict=strict,
-            split_newlines=split_newlines,
-            fit_mode=fit_mode,
-            max_lines=max_lines,
-        )
+        with active_workspace_resolver(WorkspaceResolver.from_environment()):
+            report = build_hwpx_mail_merge(
+                resolve_path(template_filename),
+                data_source,
+                output_dir=resolve_path(output_dir) if output_dir else None,
+                filename_pattern=filename_pattern,
+                zip_path=resolve_path(zip_filename) if zip_filename else None,
+                strict=strict,
+                split_newlines=split_newlines,
+                fit_mode=fit_mode,
+                max_lines=max_lines,
+            )
     except MailMergeFilenameCollisionError as exc:
         # Refused before anything was written: the client gets the code, the names and the rows.
         raise HwpDocumentError(
