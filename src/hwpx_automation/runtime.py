@@ -428,9 +428,15 @@ async def _strict_call_tool_handler(req: mcp_types.CallToolRequest):
 
 
 async def _call_tool_strictly(req: mcp_types.CallToolRequest):
+    # Every read of the gate error (the error paths and the embedded-failure check on a
+    # structured result) happens inside this call's own error slot.
+    with quality_contract.gate_error_scope():
+        return await _call_tool_in_scope(req)
+
+
+async def _call_tool_in_scope(req: mcp_types.CallToolRequest):
     tool_name = req.params.name
     arguments = req.params.arguments or {}
-    quality_contract.clear_last_gate_error()
     try:
         result = await RUNTIME_SERVICES.require_mcp().call_tool(tool_name, arguments)
     except Exception as exc:

@@ -93,10 +93,12 @@ def test_compat_metadata_exactly_delegates_to_canonical_distribution() -> None:
     assert project["scripts"] == {
         "hwpx-mcp-server": "hwpx_automation.mcp_cli:main"
     }
-    for extra in ("mcp", "workflow", "hwp", "http", "ingest", "oracle", "vision"):
-        assert project["optional-dependencies"][extra] == [
-            f"python-hwpx-automation[{extra}]=={canonical_version}"
-        ]
+    expected_extras = {
+        extra: [f"python-hwpx-automation[{extra}]=={canonical_version}"]
+        for extra in canonical["project"]["optional-dependencies"]
+        if extra not in {"test", "typecheck"}
+    }
+    assert project["optional-dependencies"] == expected_extras
 
 
 def test_compat_license_and_notice_are_canonical_copies() -> None:

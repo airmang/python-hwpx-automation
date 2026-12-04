@@ -23,9 +23,9 @@ from hwpx.quality import SavePipeline
 from ._batch_publication import BatchPublication
 from ._text_scope import TextScope
 from ...upstream import (
+    _numbered_fill_target_pairs,
     content_seed,
     flow_tables_cut_at_page_end,
-    numbered_fill_targets,
     numbered_fill_warning,
     stamp_save_dates,
 )
@@ -1915,15 +1915,15 @@ def _report_numbered_fill_targets(
     (``verificationReport.numberedFillTargets``, each with its path and the ``set`` that takes the head away),
     and say so on each command result that wrote into one."""
 
-    numbered = numbered_fill_targets(document)
+    numbered = _numbered_fill_target_pairs(document)
     paths = {
-        str(record.attributes.get("id")): record.path
+        record.native.element: record.path
         for record in HwpxAgentDocument.from_document(document, revision=revision).records
-        if record.kind == "paragraph" and record.attributes.get("id")
+        if record.kind == "paragraph" and getattr(record.native, "element", None) is not None
     } if numbered else {}
     entries = []
-    for entry in numbered:
-        path = paths.get(str(entry.get("paragraphId")))
+    for paragraph_el, entry in numbered:
+        path = paths.get(paragraph_el)
         entries.append({
             **entry,
             "path": path,

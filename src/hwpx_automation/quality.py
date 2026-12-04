@@ -45,19 +45,41 @@ from .tool_contract import (
 )
 
 # FastMCP's call_tool catches a tool's exception and returns an isError result in
-# a copied context, so the structured gate/skew error can't be caught at the
-# dispatch boundary nor handed back via a ContextVar. A plain module global is
-# shared across that boundary (and across threads): the exceptions stash
-# themselves here on construction; the dispatch handler reads it back to rebuild
-# the structured payload (codes + suggestedRetry). Dispatch is serial per request
-# (clear-then-read brackets each call), so this is not a concurrency hazard.
+# a copied context, so a bare immutable ContextVar set inside the tool would not
+# survive back to the caller while a module global would race under concurrency.
+# Binding a per-call mutable one-element slot inside a ContextVar preserves
+# reference visibility across copy_context() / executor boundaries while
+# isolating concurrent tool invocations from each other.
+_GATE_ERROR_SLOT: ContextVar[list[Any] | None] = ContextVar(
+    "hwpx_gate_error_slot", default=None
+)
+#: Outside a scope (a tool called directly, not through the MCP dispatch) the
+#: error goes where it always went: one module global, read back across the
+#: copied context FastMCP runs the tool in.
 _LAST_GATE_ERROR: Any = None
+
+
+@contextmanager
+def gate_error_scope() -> Iterator[None]:
+    """Bind a fresh per-call error slot across copied async/worker contexts."""
+
+    slot: list[Any] = [None]
+    token = _GATE_ERROR_SLOT.set(slot)
+    try:
+        yield
+    finally:
+        _GATE_ERROR_SLOT.reset(token)
 
 
 def take_last_gate_error() -> Any:
     """Pop the most recent gate/skew error recorded since the last clear."""
 
     global _LAST_GATE_ERROR
+    slot = _GATE_ERROR_SLOT.get()
+    if slot is not None:
+        err = slot[0]
+        slot[0] = None
+        return err
     err = _LAST_GATE_ERROR
     _LAST_GATE_ERROR = None
     return err
@@ -65,12 +87,20 @@ def take_last_gate_error() -> Any:
 
 def clear_last_gate_error() -> None:
     global _LAST_GATE_ERROR
-    _LAST_GATE_ERROR = None
+    slot = _GATE_ERROR_SLOT.get()
+    if slot is not None:
+        slot[0] = None
+    else:
+        _LAST_GATE_ERROR = None
 
 
 def _record_gate_error(err: Any) -> None:
     global _LAST_GATE_ERROR
-    _LAST_GATE_ERROR = err
+    slot = _GATE_ERROR_SLOT.get()
+    if slot is not None:
+        slot[0] = err
+    else:
+        _LAST_GATE_ERROR = err
 
 _QUALITY_ENV = canonical_env_name("QUALITY")
 _REQUIRE_CAPABILITY_ENV = canonical_env_name("REQUIRE_CAPABILITY")

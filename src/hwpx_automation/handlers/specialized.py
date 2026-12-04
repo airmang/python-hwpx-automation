@@ -862,20 +862,21 @@ def verify_question_splits(
             measured=False,
             passed=None,
         )
-    pdf = oracle.render_pdf(path)
-    if not pdf:
-        # The render was tried and gave nothing: not measured, so unverified (#244).
-        return quality_contract.with_verdict(
-            {**unmeasured, "note": "한컴 렌더가 PDF를 생성하지 못했습니다 (renderChecked=false)."},
-            measured=False,
-            passed=None,
-        )
-    kwargs: dict[str, Any] = {}
-    if valid_question_numbers is not None:
-        kwargs["valid_ids"] = {str(n) for n in valid_question_numbers}
-    if marker_re is not None:
-        kwargs["marker_re"] = marker_re
-    report = measure_question_splits(pdf, **kwargs)
+    with tempfile.TemporaryDirectory(prefix="hwpx-split-check-") as tmpdir:
+        pdf = oracle.render_pdf(path, out_pdf=os.path.join(tmpdir, "rendered.pdf"))
+        if not pdf:
+            # The render was tried and gave nothing: not measured, so unverified (#244).
+            return quality_contract.with_verdict(
+                {**unmeasured, "note": "한컴 렌더가 PDF를 생성하지 못했습니다 (renderChecked=false)."},
+                measured=False,
+                passed=None,
+            )
+        kwargs: dict[str, Any] = {}
+        if valid_question_numbers is not None:
+            kwargs["valid_ids"] = {str(n) for n in valid_question_numbers}
+        if marker_re is not None:
+            kwargs["marker_re"] = marker_re
+        report = measure_question_splits(pdf, **kwargs)
     if report.n_blocks == 0:
         # Rendered, but no question found in the text layer: the split check could not run.
         return quality_contract.with_verdict({

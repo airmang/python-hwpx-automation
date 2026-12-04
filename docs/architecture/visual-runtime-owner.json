@@ -12,8 +12,8 @@
   "canonical": {
     "status": "canonical",
     "pythonFiles": 13,
-    "loc": 3952,
-    "manifestSha256": "f3545ee76dfc7c20dda990018b4f45deccbce0a18fd3d6951784b405659db819",
+    "loc": 3972,
+    "manifestSha256": "0592647e9d1e5cad6441675383ce975569d8f1a390be011aff741d91708ef816",
     "nomenclatureRefrozenFrom": {
       "loc": 2704,
       "manifestSha256": "9587ff0e479f7d221e5202a51ee3635293794a16272e1e89a68b9a3dfd1e7676",
