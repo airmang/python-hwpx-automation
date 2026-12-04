@@ -165,3 +165,30 @@ def test_compact_location_template_drives_text_lookup(tmp_path: Path) -> None:
     location.update(table_index=result["tables"][0]["table_index"], row=cell["row"], col=cell["col"])
 
     assert get_paragraph_text(str(target), location=location)["text"] == cell["text"] == "R2C2"
+
+
+def test_compact_map_carries_the_parent_cell_and_the_table_caption(tmp_path: Path) -> None:
+    """python-hwpx#896 put ``parent`` and ``caption`` in the map; compact keeps them (#289)."""
+
+    target = tmp_path / "nested.hwpx"
+    doc = HwpxDocument.new()
+    outer = doc.add_paragraph("").add_table(1, 2)
+    outer.set_cell_text(0, 0, "바깥 칸")
+    outer.set_caption("합성 표 캡션")
+    inner = outer.cell(0, 1).paragraphs[0].add_table(1, 1)
+    inner.set_cell_text(0, 0, "안쪽 칸")
+    doc.save(str(target))
+    doc.close()
+    doc = HwpxDocument.open(str(target))
+    try:
+        full = get_table_map_in_doc(doc)
+        compact = get_table_map_in_doc(doc, detail="compact")
+    finally:
+        doc.close()
+    if "parent" not in full["tables"][0]:
+        pytest.skip("the installed python-hwpx map has no parent/caption (python-hwpx#896)")
+    outer_entry, inner_entry = compact["tables"]
+    assert "parent" not in outer_entry and outer_entry["caption"] == "합성 표 캡션"
+    assert inner_entry["parent"] == full["tables"][1]["parent"]
+    assert inner_entry["parent"]["table_index"] == 0 and inner_entry["parent"]["col"] == 1
+    assert "caption" not in inner_entry
