@@ -459,7 +459,12 @@ def _compact_table_map(
             "cols": entry["cols"],
             "is_empty": entry.get("is_empty", False),
         }
-        for key in ("caption_text", "preceding_paragraph_text", "header_text"):
+        if entry.get("parent") is not None:
+            # The cell a nested table sits in (python-hwpx#896); a body table has none.
+            head["parent"] = dict(entry["parent"])
+        for key in ("caption", "caption_text", "preceding_paragraph_text", "header_text"):
+            # caption is the table's own caption (hp:caption); caption_text is the text before the
+            # table in the same paragraph.
             value, _cut = _preview(str(entry.get(key) or ""), text_preview_chars)
             if value:
                 head[key] = value

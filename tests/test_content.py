@@ -1408,7 +1408,8 @@ def test_get_table_map_returns_stable_json_shape(tmp_path: Path):
     assert result["document_revision"].startswith("sha256:")
     assert result["documentWarnings"] == []
     entry = result["tables"][0]
-    assert set(entry) == {
+    # python-hwpx#896 added parent and caption to the core map (its next release).
+    assert set(entry) - {"parent", "caption"} == {
         "table_index",
         "paragraph_index",
         "location",
