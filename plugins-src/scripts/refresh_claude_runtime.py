@@ -12,6 +12,10 @@ the skill's engine copy from the new lock and changes the Claude plugin's versio
 string so Claude Code sees an update. The workflow never writes to main: it opens
 a pull request that a maintainer reviews.
 
+Only the Claude manifest changes version here. The other hosts' manifests (Codex, OpenClaw,
+Hermes) do not carry this locked runtime -- they install through the managed launcher -- and keep
+the plugin's ``currentVersion``, which ``validate_hwpx_plugin.py`` checks.
+
 Usage::
 
     python3 scripts/refresh_claude_runtime.py            # update files if a newer pair exists

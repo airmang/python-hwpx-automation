@@ -31,6 +31,13 @@ def env_value(suffix: str, default: str | None = None) -> str | None:
     return default
 
 
+def auto_backup_enabled() -> bool:
+    """``HWPX_AUTOMATION_AUTOBACKUP`` (default ``"1"``): whether a save keeps the file it replaces as
+    ``<name>.bak``. Every storage the server and the in-process tools build reads it (#293)."""
+
+    return env_value("AUTOBACKUP", "1") == "1"
+
+
 def env_int(suffix: str, default: int) -> int:
     raw = env_value(suffix)
     if raw is None:

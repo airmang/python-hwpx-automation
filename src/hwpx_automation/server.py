@@ -7,7 +7,7 @@ import argparse
 import json
 import os
 
-from .configuration import env_int, env_value
+from .configuration import auto_backup_enabled, env_int, env_value
 from .handlers import _shared, authoring, quality_render, read_export, specialized
 from . import quality as _quality_contract
 from .hwpx_ops import HwpxOps
@@ -235,7 +235,7 @@ def main(argv: list[str] | None = None) -> None:
     if args.workspace_root:
         os.environ[WORKSPACE_ROOTS_ENV] = json.dumps(args.workspace_root)
     try:
-        storage = LocalDocumentStorage(auto_backup=False)
+        storage = LocalDocumentStorage(auto_backup=auto_backup_enabled())
     except WorkspaceConfigurationError as exc:
         # Explicit HWPX_AUTOMATION_WORKSPACE_ROOTS (or its supported 6.x
         # HWPX_MCP_WORKSPACE_ROOTS fallback) / --workspace-root configuration is

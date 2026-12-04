@@ -12,6 +12,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from typing import Any, TYPE_CHECKING
 
+from .configuration import auto_backup_enabled
 from .hwpx_ops import HwpxOps
 
 if TYPE_CHECKING:
@@ -27,7 +28,7 @@ ToolBindings = Mapping[str, Callable[..., Any]]
 class RuntimeServices:
     """One typed service graph for FastMCP and durable workflow dispatch."""
 
-    ops: HwpxOps = field(default_factory=lambda: HwpxOps(auto_backup=False))
+    ops: HwpxOps = field(default_factory=lambda: HwpxOps(auto_backup=auto_backup_enabled()))
     idempotency_cache: dict[str, dict[str, Any]] = field(default_factory=dict)
     max_idempotency_cache_entries: int = 512
     active_advanced: bool = False
