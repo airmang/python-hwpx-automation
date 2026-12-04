@@ -167,6 +167,24 @@ class TestTables:
         assert 'colspan="2"' in md
         assert 'rowspan="2"' in md
 
+    def test_title_cells_below_the_first_row_stay_th(self):
+        """A second title row (한/글 제목 셀) is a header in the HTML too; data rows are not."""
+        doc = HwpxDocument.new()
+        table = doc.add_table(3, 3)
+        table.merge_cells(0, 0, 1, 0)
+        table.merge_cells(0, 1, 0, 2)
+        for (row, col), text in {
+            (0, 0): "대상", (0, 1): "지점", (1, 1): "기한", (1, 2): "금액",
+            (2, 0): "회원", (2, 1): "8일", (2, 2): "500원",
+        }.items():
+            table.cell(row, col).text = text
+        table.set_header_rows(2)
+
+        md = export_markdown(doc)
+
+        assert "<th>기한</th>" in md and "<th>금액</th>" in md
+        assert "<td>8일</td>" in md and "<td>500원</td>" in md
+
     def test_nested_table_recursion(self, stress_doc):
         md = export_markdown(stress_doc)
         # 외부 표 안에 또 다른 <table> 들어있어야 (재귀 처리)
