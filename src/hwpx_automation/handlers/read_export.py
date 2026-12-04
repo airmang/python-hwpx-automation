@@ -174,6 +174,64 @@ _UNMASKED_KEYS = frozenset(
 )
 
 
+def _is_run_node(value: Any) -> bool:
+    return (
+        isinstance(value, dict)
+        and value.get("kind") == "run"
+        and isinstance(value.get("summary"), dict)
+        and isinstance(value["summary"].get("text"), str)
+    )
+
+
+def _mask_run_list_for_read(runs: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    texts = _mask_texts_as_one([run["text"] for run in runs])
+    return [
+        {
+            key: (
+                val
+                if key in _UNMASKED_KEYS
+                else (text if key == "text" else mask_read_result(val, True))
+            )
+            for key, val in run.items()
+        }
+        for run, text in zip(runs, texts)
+    ]
+
+
+def _mask_children_nodes(children: list[Any]) -> list[Any]:
+    out = [None] * len(children)
+    index = 0
+    while index < len(children):
+        if _is_run_node(children[index]):
+            end = index + 1
+            while end < len(children) and _is_run_node(children[end]):
+                end += 1
+            group = children[index:end]
+            masked_texts = _mask_texts_as_one([item["summary"]["text"] for item in group])
+            for offset, (item, masked_text) in enumerate(zip(group, masked_texts)):
+                summary = {
+                    k: (
+                        v
+                        if k in _UNMASKED_KEYS
+                        else (masked_text if k == "text" else mask_read_result(v, True))
+                    )
+                    for k, v in item["summary"].items()
+                }
+                out[index + offset] = {
+                    k: (
+                        v
+                        if k in _UNMASKED_KEYS
+                        else (summary if k == "summary" else mask_read_result(v, True))
+                    )
+                    for k, v in item.items()
+                }
+            index = end
+        else:
+            out[index] = mask_read_result(children[index], True)
+            index += 1
+    return out
+
+
 def mask_read_result(result: Any, mask: bool) -> Any:
     """The one masking step of the read tools' ``mask`` argument (#248).
 
@@ -185,10 +243,17 @@ def mask_read_result(result: Any, mask: bool) -> Any:
     if not mask:
         return result
     if isinstance(result, dict):
-        return {
-            key: value if key in _UNMASKED_KEYS else mask_read_result(value, True)
-            for key, value in result.items()
-        }
+        masked_dict: dict[Any, Any] = {}
+        for key, value in result.items():
+            if key in _UNMASKED_KEYS:
+                masked_dict[key] = value
+            elif key in _RUN_LIST_KEYS and _is_run_list(value):
+                masked_dict[key] = _mask_run_list_for_read(value)
+            elif key == "children" and isinstance(value, list) and any(_is_run_node(item) for item in value):
+                masked_dict[key] = _mask_children_nodes(value)
+            else:
+                masked_dict[key] = mask_read_result(value, True)
+        return masked_dict
     if isinstance(result, list):
         return [mask_read_result(item, True) for item in result]
     return _deep_mask_pii(result, True)
