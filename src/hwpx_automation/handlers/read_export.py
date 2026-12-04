@@ -183,52 +183,40 @@ def _is_run_node(value: Any) -> bool:
     )
 
 
+def _mask_keyed(item: dict[str, Any], replaced: dict[str, Any]) -> dict[str, Any]:
+    """*item* masked key by key: identifier keys kept, *replaced* keys given, the rest masked."""
+
+    return {
+        key: val if key in _UNMASKED_KEYS else replaced[key] if key in replaced else mask_read_result(val, True)
+        for key, val in item.items()
+    }
+
+
 def _mask_run_list_for_read(runs: list[dict[str, Any]]) -> list[dict[str, Any]]:
     texts = _mask_texts_as_one([run["text"] for run in runs])
-    return [
-        {
-            key: (
-                val
-                if key in _UNMASKED_KEYS
-                else (text if key == "text" else mask_read_result(val, True))
-            )
-            for key, val in run.items()
-        }
-        for run, text in zip(runs, texts)
-    ]
+    return [_mask_keyed(run, {"text": text}) for run, text in zip(runs, texts)]
 
 
 def _mask_children_nodes(children: list[Any]) -> list[Any]:
-    out = [None] * len(children)
+    """Mask a node list; each stretch of run nodes is masked as one paragraph text (split-run PII)."""
+
+    out: list[Any] = []
     index = 0
     while index < len(children):
-        if _is_run_node(children[index]):
-            end = index + 1
-            while end < len(children) and _is_run_node(children[end]):
-                end += 1
-            group = children[index:end]
-            masked_texts = _mask_texts_as_one([item["summary"]["text"] for item in group])
-            for offset, (item, masked_text) in enumerate(zip(group, masked_texts)):
-                summary = {
-                    k: (
-                        v
-                        if k in _UNMASKED_KEYS
-                        else (masked_text if k == "text" else mask_read_result(v, True))
-                    )
-                    for k, v in item["summary"].items()
-                }
-                out[index + offset] = {
-                    k: (
-                        v
-                        if k in _UNMASKED_KEYS
-                        else (summary if k == "summary" else mask_read_result(v, True))
-                    )
-                    for k, v in item.items()
-                }
-            index = end
-        else:
-            out[index] = mask_read_result(children[index], True)
+        end = index
+        while end < len(children) and _is_run_node(children[end]):
+            end += 1
+        if end == index:
+            out.append(mask_read_result(children[index], True))
             index += 1
+            continue
+        group = children[index:end]
+        texts = _mask_texts_as_one([item["summary"]["text"] for item in group])
+        out.extend(
+            _mask_keyed(item, {"summary": _mask_keyed(item["summary"], {"text": text})})
+            for item, text in zip(group, texts)
+        )
+        index = end
     return out
 
 

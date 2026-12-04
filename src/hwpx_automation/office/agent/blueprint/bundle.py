@@ -241,16 +241,34 @@ def _read_zip_member_bounded(
     return b"".join(chunks)
 
 
+def _bundle_bytes(source: str | os.PathLike[str] | bytes) -> bytes:
+    """The bundle's bytes; a file larger than the bundle limit is refused before it is read."""
+
+    if isinstance(source, bytes):
+        return bytes(source)
+    source_path = Path(source)
+    if source_path.stat().st_size > MAX_BUNDLE_BYTES:
+        raise _error("resource_limit", "blueprint bundle exceeds total byte limit")
+    return source_path.read_bytes()
+
+
+def _read_assets_bounded(archive: zipfile.ZipFile, infos: list[zipfile.ZipInfo]) -> dict[str, bytes]:
+    """Read the asset members in order, each within its own limit and all within the total."""
+
+    assets: dict[str, bytes] = {}
+    total = 0
+    for info in infos:
+        limit = min(MAX_ASSET_BYTES, max(0, MAX_TOTAL_ASSET_BYTES - total))
+        payload = _read_zip_member_bounded(archive, info, limit, target=info.filename)
+        total += len(payload)
+        assets[info.filename] = payload
+    return assets
+
+
 def read_blueprint_bundle(source: str | os.PathLike[str] | bytes) -> BlueprintBundle:
     """Validate a complete bundle in memory before returning any materialized data."""
 
-    if isinstance(source, bytes):
-        data = bytes(source)
-    else:
-        source_path = Path(source)
-        if source_path.stat().st_size > MAX_BUNDLE_BYTES:
-            raise _error("resource_limit", "blueprint bundle exceeds total byte limit")
-        data = source_path.read_bytes()
+    data = _bundle_bytes(source)
     if len(data) > MAX_BUNDLE_BYTES:
         raise _error("resource_limit", "blueprint bundle exceeds total byte limit")
     try:
@@ -273,16 +291,7 @@ def read_blueprint_bundle(source: str | os.PathLike[str] | bytes) -> BlueprintBu
                 archive, info_by_name[MANIFEST_PATH], MAX_MANIFEST_BYTES, target=MANIFEST_PATH
             )
             manifest = validate_blueprint_manifest(_json_without_duplicate_keys(manifest_data))
-            asset_names = sorted(name for name in names if name != MANIFEST_PATH)
-            assets: dict[str, bytes] = {}
-            total_asset_bytes = 0
-            for name in asset_names:
-                remaining = MAX_TOTAL_ASSET_BYTES - total_asset_bytes
-                payload = _read_zip_member_bounded(
-                    archive, info_by_name[name], min(MAX_ASSET_BYTES, max(0, remaining)), target=name
-                )
-                total_asset_bytes += len(payload)
-                assets[name] = payload
+            assets = _read_assets_bounded(archive, [info_by_name[name] for name in sorted(names) if name != MANIFEST_PATH])
     except AgentContractError:
         raise
     except (OSError, zipfile.BadZipFile, zipfile.LargeZipFile, RuntimeError) as exc:
