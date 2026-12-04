@@ -18,6 +18,7 @@ from ..upstream import (
     validate_document_path,
 )
 
+from ..storage import LocalDocumentStorage
 from ..workspace import publish_document_file
 from .context import DocumentContext
 
@@ -73,6 +74,8 @@ class PackageValidationService:
         # overwrite an output already there is refused by core as before (nothing written).
         with tempfile.TemporaryDirectory(prefix="hwpx-repair-") as folder:
             staged = Path(folder) / (output_path.name or "repaired.hwpx")
+            storage = self._context.storage
+            resolver = storage.workspace if isinstance(storage, LocalDocumentStorage) else None
             if output_path.exists() and not overwrite:
                 staged = output_path  # core refuses it: FileExistsError, nothing written
             if recover:
@@ -93,7 +96,12 @@ class PackageValidationService:
                     max_total_size=max_total_size,
                 )
             if staged != output_path:
-                publish_document_file(output_path, staged)
+                publish_document_file(
+                    output_path,
+                    staged,
+                    resolver=resolver,
+                    if_exists="backup" if overwrite else "refuse",
+                )
         validation = validate_package(output_path)
         open_safety = validate_editor_open_safety(output_path)
         return {

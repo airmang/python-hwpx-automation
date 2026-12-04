@@ -24,7 +24,7 @@ from zipfile import ZIP_DEFLATED, ZipFile
 from hwpx import HwpxDocument, validate_editor_open_safety
 
 from .upstream import open_seeded_input, stamp_save_dates
-from .workspace import publish_document_bytes
+from .workspace import current_workspace_resolver, publish_document_bytes
 
 MAIL_MERGE_REPORT_VERSION = "mail-merge-v1"
 
@@ -294,7 +294,10 @@ def merge_template_rows(
     if not rows:
         raise ValueError("mail merge requires at least one data row")
 
+    resolver = current_workspace_resolver()
     output_root = Path(output_dir) if output_dir is not None else template_path.with_suffix("").parent / "mail_merge_out"
+    if resolver is not None:
+        output_root = resolver.resolve(output_root, must_exist=False)
 
     placeholder_report = inspect_mail_merge_placeholders(template_path)
     placeholders = list(placeholder_report["placeholders"])
@@ -318,9 +321,12 @@ def merge_template_rows(
         if out_path.suffix.lower() != ".hwpx":
             out_path = out_path.with_suffix(".hwpx")
         planned.append((index, row, missing_keys, out_path))
+    zip_target = Path(zip_path) if zip_path is not None else None
+    if zip_target is not None and resolver is not None:
+        zip_target = resolver.resolve(zip_target, must_exist=False)
     _refuse_filename_collisions(
         [(index, out_path) for index, _row, missing_keys, out_path in planned if not (strict and missing_keys)],
-        zip_path=Path(zip_path) if zip_path is not None else None,
+        zip_path=zip_target,
     )
     # The output folder is made by the first publish: a run that fails before it leaves none.
 
@@ -415,7 +421,8 @@ def merge_template_rows(
     replaced_paths: list[Path] = []
     for index, out_path, payload in generated:
         try:
-            receipt_ = publish_document_bytes(out_path, payload)
+            guard = resolver.capture_output(out_path, create_parents=True) if resolver is not None else None
+            receipt_ = publish_document_bytes(out_path, payload, resolver=resolver, guard=guard)
         except Exception as exc:
             raise MailMergePartialWriteError(
                 written=generated_paths,
@@ -429,15 +436,16 @@ def merge_template_rows(
             replaced_paths.append(out_path)
 
     zip_result: dict[str, Any] | None = None
-    if zip_path is not None:
-        zip_file = Path(zip_path)
+    if zip_target is not None:
+        zip_file = zip_target
         stream = BytesIO()
         with ZipFile(stream, "w", compression=ZIP_DEFLATED) as archive:
             for _index, path, payload in generated:
                 archive.writestr(path.name, payload)
         try:
             # A file already at the archive's name stays as .bak too.
-            publish_document_bytes(zip_file, stream.getvalue())
+            zip_guard = resolver.capture_output(zip_file, create_parents=True) if resolver is not None else None
+            publish_document_bytes(zip_file, stream.getvalue(), resolver=resolver, guard=zip_guard)
         except Exception as exc:
             raise MailMergePartialWriteError(
                 written=generated_paths,

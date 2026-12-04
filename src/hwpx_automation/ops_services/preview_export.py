@@ -21,6 +21,7 @@ from ..preview._chrome import capture_page as capture_chrome_page
 from ..upstream import (
     export_document,
 )
+from ..workspace import guard_workspace_output, publish_workspace_artifact
 
 from .context import DocumentContext
 
@@ -71,9 +72,11 @@ def _page_viewport(page: Dict[str, Any]) -> tuple[int, int]:
     return width, height
 
 
-def _write_json(path: Path, payload: Dict[str, Any]) -> None:
-    path.write_text(
-        json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
+def _write_json(storage: Any, path: Path, payload: Dict[str, Any]) -> None:
+    publish_workspace_artifact(
+        storage,
+        path,
+        (json.dumps(payload, ensure_ascii=False, indent=2) + "\n").encode("utf-8"),
     )
 
 
@@ -147,12 +150,10 @@ class PreviewExportService:
         return {"content": export_document(document, "markdown"), "format": "markdown"}
 
     def _preview_output_dir(self, source_path: Path, output_dir: Optional[str]) -> Path:
-        if output_dir:
-            resolved = self._context.storage.resolve_path(output_dir, must_exist=False)
-        else:
-            resolved = source_path.parent / f"{_preview_slug(source_path)}-preview"
+        candidate = output_dir or str(source_path.parent / f"{_preview_slug(source_path)}-preview")
+        resolved = self._context.storage.resolve_path(candidate, must_exist=False)
         resolved.mkdir(parents=True, exist_ok=True)
-        return resolved
+        return self._context.storage.resolve_path(str(resolved), must_exist=True)
 
     def _embed_screenshot_image(
         self,
@@ -208,7 +209,9 @@ class PreviewExportService:
                     for index, html_path in enumerate(page_html_paths[:capture_count]):
                         page_info = pages[index]
                         width, height = _page_viewport(page_info)
-                        output_path = output_dir / f"page-{index + 1:03d}.png"
+                        output_path = guard_workspace_output(
+                            self._context.storage, output_dir / f"page-{index + 1:03d}.png"
+                        )
                         browser_page = browser.new_page(
                             viewport={"width": width, "height": height},
                             device_scale_factor=1,
@@ -262,7 +265,9 @@ class PreviewExportService:
         for index, html_path in enumerate(page_html_paths[:capture_count]):
             page_info = pages[index]
             width, height = _page_viewport(page_info)
-            output_path = output_dir / f"page-{index + 1:03d}.png"
+            output_path = guard_workspace_output(
+                self._context.storage, output_dir / f"page-{index + 1:03d}.png"
+            )
             try:
                 height, error = capture_chrome_page(
                     chrome, html_path, output_path, width, height, flow=index in flow_pages,
@@ -325,7 +330,9 @@ class PreviewExportService:
         html = viewer.html
         byte_size = len(html.encode("utf-8"))
         viewer_path = output_path / "viewer.html"
-        viewer_path.write_text(html, encoding="utf-8")
+        publish_workspace_artifact(
+            self._context.storage, viewer_path, html.encode("utf-8")
+        )
 
         equation_rendering = _count_equation_modes(html)
         library_available = _latex2mathml_available()
@@ -397,13 +404,17 @@ class PreviewExportService:
         html_path = output_path / "preview.html"
         manifest_path = output_path / "manifest.json"
         evidence_path = output_path / "visual-review.json"
-        html_path.write_text(preview.html, encoding="utf-8")
+        publish_workspace_artifact(
+            self._context.storage, html_path, preview.html.encode("utf-8")
+        )
 
         page_html_paths: list[Path] = []
         page_documents = preview.page_html_documents(title=source_path.name)
         for index, page_html in enumerate(page_documents):
             page_html_path = output_path / f"page-{index + 1:03d}.html"
-            page_html_path.write_text(page_html, encoding="utf-8")
+            publish_workspace_artifact(
+                self._context.storage, page_html_path, page_html.encode("utf-8")
+            )
             page_html_paths.append(page_html_path)
 
         pages = []
@@ -480,7 +491,7 @@ class PreviewExportService:
                 "layout_preview_status": status,
             },
         }
-        _write_json(evidence_path, visual_review)
+        _write_json(self._context.storage, evidence_path, visual_review)
 
         manifest = {
             "schemaVersion": _PREVIEW_SCHEMA_VERSION,
@@ -504,7 +515,7 @@ class PreviewExportService:
                 source_path, mode, output_path, max_viewer_bytes=max_viewer_bytes
             )
         # Keep the on-disk manifest lean — never persist inline base64/HTML payloads.
-        _write_json(manifest_path, _lean_disk_manifest(manifest))
+        _write_json(self._context.storage, manifest_path, _lean_disk_manifest(manifest))
         return manifest
 
     def convert_hwp_to_hwpx(

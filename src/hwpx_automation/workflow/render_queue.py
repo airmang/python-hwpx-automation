@@ -76,7 +76,18 @@ def inspect_hwpx(data: bytes, *, filename: str, principal_id: str) -> RenderInpu
             if "mimetype" not in names or not any(name.startswith("Contents/") for name in names):
                 raise RenderSecurityViolation("INVALID_HWPX_PACKAGE", "required HWPX package members are missing")
             try:
-                media = archive.read("mimetype", pwd=None).decode("ascii").strip()
+                chunks: list[bytes] = []
+                read_bytes = 0
+                with archive.open("mimetype", "r") as handle:
+                    while True:
+                        block = handle.read(4096)
+                        if not block:
+                            break
+                        read_bytes += len(block)
+                        if read_bytes > 4096:
+                            raise RenderSecurityViolation("INVALID_HWPX_PACKAGE", "HWPX mimetype exceeds size limit")
+                        chunks.append(block)
+                media = b"".join(chunks).decode("ascii").strip()
             except (KeyError, UnicodeDecodeError, RuntimeError) as exc:
                 raise RenderSecurityViolation("INVALID_HWPX_PACKAGE", "HWPX mimetype is unreadable") from exc
             if media != HWPX_MEDIA_TYPE:

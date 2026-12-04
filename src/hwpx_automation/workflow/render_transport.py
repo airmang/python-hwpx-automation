@@ -176,7 +176,17 @@ def make_queue_handler(
             return None  # never log paths, query strings, headers, or document metadata
 
         def _body(self) -> bytes:
-            length = int(self.headers.get("Content-Length", "0"))
+            raw_length = self.headers.get("Content-Length", "0")
+            try:
+                length = int(raw_length)
+            except ValueError as exc:
+                raise RenderQueueError(
+                    "INVALID_CONTENT_LENGTH", "invalid Content-Length header"
+                ) from exc
+            if length < 0:
+                raise RenderQueueError(
+                    "INVALID_CONTENT_LENGTH", "negative Content-Length header"
+                )
             if length > queue.policy.max_input_bytes * 2:
                 raise RenderQueueError(
                     "REQUEST_TOO_LARGE", "remote request body exceeds limit"
