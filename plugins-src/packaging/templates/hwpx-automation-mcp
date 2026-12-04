@@ -145,6 +145,7 @@ POINTER_FILE="${ENV_DIR}/current"
 STATE_FILE="${ENV_DIR}/update-state.json"
 STAMP_FILE="${ENV_DIR}/last-check"
 REFRESH_LOCK_DIR="${ENV_DIR}/refresh.lock"
+REFRESH_RECOVERY_LOCK_DIR="${ENV_DIR}/refresh.lock.recovery"
 REFRESH_LOG="${ENV_DIR}/refresh.log"
 mkdir -p "${ENV_DIR}"
 export HWPX_STACK_UPDATE_STATE="${STATE_FILE}"
@@ -343,6 +344,41 @@ except Exception:
 PY
 }
 
+_reclaim_stale_refresh_lock() {
+  if [ ! -d "${REFRESH_LOCK_DIR}" ]; then
+    return 0
+  fi
+  local lock_pid current_lock_pid stale_lock
+  lock_pid=""
+  if [ -f "${REFRESH_LOCK_DIR}/pid" ]; then
+    lock_pid="$(cat "${REFRESH_LOCK_DIR}/pid" 2>/dev/null || true)"
+  fi
+  if [ -n "${lock_pid}" ] && ! kill -0 "${lock_pid}" 2>/dev/null; then
+    if mkdir "${REFRESH_RECOVERY_LOCK_DIR}" 2>/dev/null; then
+      current_lock_pid="$(cat "${REFRESH_LOCK_DIR}/pid" 2>/dev/null || true)"
+      if [ "${current_lock_pid}" = "${lock_pid}" ] \
+        && ! kill -0 "${current_lock_pid}" 2>/dev/null; then
+        stale_lock="${ENV_DIR}/refresh.lock.stale.$$"
+        if mv "${REFRESH_LOCK_DIR}" "${stale_lock}" 2>/dev/null; then
+          rm -rf "${stale_lock}"
+        fi
+      fi
+      rmdir "${REFRESH_RECOVERY_LOCK_DIR}" 2>/dev/null || true
+    fi
+  elif [ ! -f "${REFRESH_LOCK_DIR}/pid" ] \
+    && [ -n "$(find "${REFRESH_LOCK_DIR}" -maxdepth 0 -mmin +1 2>/dev/null)" ]; then
+    if mkdir "${REFRESH_RECOVERY_LOCK_DIR}" 2>/dev/null; then
+      if [ ! -f "${REFRESH_LOCK_DIR}/pid" ]; then
+        stale_lock="${ENV_DIR}/refresh.lock.stale.$$"
+        if mv "${REFRESH_LOCK_DIR}" "${stale_lock}" 2>/dev/null; then
+          rm -rf "${stale_lock}"
+        fi
+      fi
+      rmdir "${REFRESH_RECOVERY_LOCK_DIR}" 2>/dev/null || true
+    fi
+  fi
+}
+
 # One refresh pass. Runs only inside the detached job (HWPX_STACK_REFRESH_JOB=1)
 # or by an operator invoking the launcher with that variable. Exits 0 on every
 # path: a refresh failure is recorded in update-state.json, never surfaced as
@@ -353,10 +389,12 @@ _run_refresh() {
   if [ "${STACK_AUTO_UPDATE}" != "1" ] || ! _request_is_floating; then
     exit 0
   fi
+  _reclaim_stale_refresh_lock
   if ! mkdir "${REFRESH_LOCK_DIR}" 2>/dev/null; then
     exit 0
   fi
-  trap 'rmdir "${REFRESH_LOCK_DIR}" 2>/dev/null || true' EXIT INT TERM
+  printf '%s\n' "$$" > "${REFRESH_LOCK_DIR}/pid"
+  trap 'rm -rf "${REFRESH_LOCK_DIR}" 2>/dev/null || true' EXIT INT TERM
   touch "${STAMP_FILE}"
   current_dir="$(_current_generation)"
   if [ -z "${current_dir}" ]; then
@@ -365,7 +403,10 @@ _run_refresh() {
   current_python="${current_dir}/bin/python"
   read -r core automation <<<"$(_installed_versions "${current_python}")"
   plugin_latest="$(_fetch_plugin_latest "${current_python}")"
-  if ! dry_run_output="$(uv pip install --dry-run --upgrade --python "${current_python}" "${SERVER_PACKAGE}" "${CORE_PACKAGE}" 2>&1)"; then
+  if ! dry_run_output="$(uv pip install --dry-run --upgrade \
+    --refresh-package python-hwpx-automation \
+    --refresh-package python-hwpx \
+    --python "${current_python}" "${SERVER_PACKAGE}" "${CORE_PACKAGE}" 2>&1)"; then
     _write_state "${current_python}" "${core}" "${automation}" "" "" \
       "refresh: dependency resolution failed: $(printf '%s\n' "${dry_run_output}" | tail -n 1)" "${plugin_latest}"
     exit 0
@@ -419,6 +460,7 @@ _maybe_spawn_refresh() {
   if [ "${STACK_AUTO_UPDATE}" != "1" ] || ! _request_is_floating; then
     return 0
   fi
+  _reclaim_stale_refresh_lock
   if [ -d "${REFRESH_LOCK_DIR}" ] || ! _refresh_due; then
     return 0
   fi

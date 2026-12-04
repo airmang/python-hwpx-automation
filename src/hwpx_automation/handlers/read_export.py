@@ -6,7 +6,6 @@ from __future__ import annotations
 import base64
 import binascii
 import html
-import os
 import re
 from datetime import datetime
 from io import BytesIO
@@ -1446,16 +1445,17 @@ def get_table_map(
 
 def list_available_documents(directory: str = ".") -> dict:
     """지정 디렉토리의 .hwpx 파일 목록을 조회합니다."""
-    import glob
-
-    path = resolve_path(directory)
-    files = glob.glob(os.path.join(path, "*.hwpx"))
+    path = Path(resolve_path(directory))
+    files = sorted(
+        (entry for entry in path.iterdir() if entry.is_file() and entry.name.endswith(".hwpx")),
+        key=lambda item: item.name,
+    )
     docs = []
-    for file_path in sorted(files):
-        stat = os.stat(file_path)
+    for file_path in files:
+        stat = file_path.stat()
         docs.append(
             {
-                "filename": os.path.basename(file_path),
+                "filename": file_path.name,
                 "size": f"{stat.st_size / 1024:.1f}KB",
                 "modified": datetime.fromtimestamp(stat.st_mtime).isoformat(),
             }

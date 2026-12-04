@@ -9,8 +9,10 @@ import hashlib
 import logging
 import os
 import re
+import shutil
 import tempfile
 import threading
+import weakref
 import zipfile
 from collections import OrderedDict
 from dataclasses import dataclass, field
@@ -573,6 +575,21 @@ class HttpDocumentStorage:
         )
         self._cache_dir = Path(tempfile.mkdtemp(prefix="hwpx_http_cache_"))
         self._cache: Dict[str, Path] = {}
+        self._cache_finalizer = weakref.finalize(
+            self, shutil.rmtree, str(self._cache_dir), True
+        )
+
+    def close(self) -> None:
+        """Remove the temporary cache directory created for this HTTP storage."""
+
+        self._cache.clear()
+        self._cache_finalizer()
+
+    def __enter__(self) -> HttpDocumentStorage:
+        return self
+
+    def __exit__(self, exc_type: Any, exc: Any, tb: Any) -> None:
+        self.close()
 
     def resolve_path(self, path: str, *, must_exist: bool = True) -> Path:
         # HTTP storage treats the provided path as an opaque identifier.

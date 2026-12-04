@@ -778,10 +778,20 @@ class WindowsComOracle(RenderBackend):
     def render_pdf(self, hwpx_path: str, out_pdf: str | None = None) -> str | None:
         """Render a single ``.hwpx`` to PDF; returns the PDF path or ``None``."""
 
-        if out_pdf is None:
+        owned_pdf = out_pdf is None
+        if owned_pdf:
             handle, out_pdf = tempfile.mkstemp(suffix=".pdf")
             os.close(handle)
-        return self.render_many([(hwpx_path, out_pdf)]).get(hwpx_path)
+        rendered: str | None = None
+        try:
+            rendered = self.render_many([(hwpx_path, out_pdf)]).get(hwpx_path)
+            return rendered
+        finally:
+            if owned_pdf and not rendered:
+                try:
+                    os.unlink(out_pdf)
+                except OSError:
+                    pass
 
     def refresh_document(self, hwpx_path: str) -> bool:
         """Open ``hwpx_path`` in Hancom, lay it out, and save it in place as HWPX.
@@ -1149,58 +1159,68 @@ class MacHancomOracle(RenderBackend):
         self.last_hang = None
         if not self.available():
             return None
-        if out_pdf is None:
+        owned_pdf = out_pdf is None
+        if owned_pdf:
             handle, out_pdf = tempfile.mkstemp(suffix=".pdf")
             os.close(handle)
 
         src = os.path.abspath(hwpx_path)
         out_pdf = os.path.abspath(out_pdf)
         out_dir = os.path.dirname(out_pdf)
-        os.makedirs(out_dir, exist_ok=True)
+        keep_out_pdf = not owned_pdf
+        try:
+            os.makedirs(out_dir, exist_ok=True)
 
-        deadline = _deadline_from(self.budget_seconds)
-        run_timeout = _clamped_timeout(self.timeout + 60.0, deadline)
-        if run_timeout is None:
-            return None
-        run_timeout = _leave_room_for_hang_probe(run_timeout, deadline)
-        script_timeout = max(1, int(min(self.timeout, run_timeout)))
-        # Unique owned document name: a prior render or user document can never
-        # be mistaken for this job. Never pre-delete or stage over caller files.
-        with tempfile.TemporaryDirectory(prefix="hwpx-render-", dir=out_dir) as folder:
-            name = Path(folder).name
-            staged = Path(folder) / (name + ".hwpx")
-            staged_pdf = staged.with_suffix(".pdf")
-            shutil.copyfile(src, staged)
-            with _mac_script_file(_MAC_BACKEND_SCRIPT) as script:
-                cmd = [self._osascript, str(script), str(staged), str(staged_pdf), str(script_timeout)]
-                try:
-                    proc = self._run_render_script(cmd, run_timeout)
-                except (subprocess.TimeoutExpired, OSError):
-                    # Best-effort cleanup is restricted to our uniquely named
-                    # document. The worker adapter also handles cancellation.
-                    self._close_owned_document(script, staged.name)
-                    self.last_hang = self._hancom_hung(deadline)
-                    return None
-                except BaseException:
-                    # Interrupted (a signal turned into an exception): run() has
-                    # killed osascript; close the document it may have opened.
-                    self._close_owned_document(script, staged.name)
-                    raise
-            answer = (proc.stdout or "").strip()
-            if answer.startswith(_MAC_REFUSED_PREFIX):
-                self.last_refusal = answer[len(_MAC_REFUSED_PREFIX):].strip()
+            deadline = _deadline_from(self.budget_seconds)
+            run_timeout = _clamped_timeout(self.timeout + 60.0, deadline)
+            if run_timeout is None:
                 return None
-            written = (
-                proc.returncode == 0
-                and answer == "OK"
-                and staged_pdf.is_file()
-                and staged_pdf.read_bytes().rstrip().endswith(b"%%EOF")
-            )
-            if written:
-                os.replace(staged_pdf, out_pdf)
-                return out_pdf
-            self.last_hang = self._hancom_hung(deadline)
-            return None
+            run_timeout = _leave_room_for_hang_probe(run_timeout, deadline)
+            script_timeout = max(1, int(min(self.timeout, run_timeout)))
+            # Unique owned document name: a prior render or user document can never
+            # be mistaken for this job. Never pre-delete or stage over caller files.
+            with tempfile.TemporaryDirectory(prefix="hwpx-render-", dir=out_dir) as folder:
+                name = Path(folder).name
+                staged = Path(folder) / (name + ".hwpx")
+                staged_pdf = staged.with_suffix(".pdf")
+                shutil.copyfile(src, staged)
+                with _mac_script_file(_MAC_BACKEND_SCRIPT) as script:
+                    cmd = [self._osascript, str(script), str(staged), str(staged_pdf), str(script_timeout)]
+                    try:
+                        proc = self._run_render_script(cmd, run_timeout)
+                    except (subprocess.TimeoutExpired, OSError):
+                        # Best-effort cleanup is restricted to our uniquely named
+                        # document. The worker adapter also handles cancellation.
+                        self._close_owned_document(script, staged.name)
+                        self.last_hang = self._hancom_hung(deadline)
+                        return None
+                    except BaseException:
+                        # Interrupted (a signal turned into an exception): run() has
+                        # killed osascript; close the document it may have opened.
+                        self._close_owned_document(script, staged.name)
+                        raise
+                answer = (proc.stdout or "").strip()
+                if answer.startswith(_MAC_REFUSED_PREFIX):
+                    self.last_refusal = answer[len(_MAC_REFUSED_PREFIX):].strip()
+                    return None
+                written = (
+                    proc.returncode == 0
+                    and answer == "OK"
+                    and staged_pdf.is_file()
+                    and staged_pdf.read_bytes().rstrip().endswith(b"%%EOF")
+                )
+                if written:
+                    os.replace(staged_pdf, out_pdf)
+                    keep_out_pdf = True
+                    return out_pdf
+                self.last_hang = self._hancom_hung(deadline)
+                return None
+        finally:
+            if not keep_out_pdf:
+                try:
+                    os.unlink(out_pdf)
+                except OSError:
+                    pass
 
     def _hancom_hung(self, deadline: float | None) -> str | None:
         """Why Hancom looks hung after a render with no PDF, or ``None``."""

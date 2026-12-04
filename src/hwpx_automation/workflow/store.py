@@ -94,7 +94,7 @@ class WorkflowStore:
             self._compact_sensitive_storage()
         self.purge_expired_results()
 
-    def _connect(self) -> sqlite3.Connection:
+    def _open_connection(self) -> sqlite3.Connection:
         connection = sqlite3.connect(self.path, timeout=30, isolation_level=None)
         connection.row_factory = sqlite3.Row
         connection.execute("PRAGMA foreign_keys=ON")
@@ -102,6 +102,15 @@ class WorkflowStore:
         connection.execute("PRAGMA synchronous=FULL")
         connection.execute("PRAGMA secure_delete=ON")
         return connection
+
+    @contextmanager
+    def _connect(self) -> Iterator[sqlite3.Connection]:
+        connection = self._open_connection()
+        try:
+            with connection:
+                yield connection
+        finally:
+            connection.close()
 
     def _load_or_create_key(self, supplied: bytes | str | None) -> bytes:
         if supplied is not None:
@@ -188,7 +197,7 @@ class WorkflowStore:
 
     @contextmanager
     def _transaction(self) -> Iterator[sqlite3.Connection]:
-        connection = self._connect()
+        connection = self._open_connection()
         try:
             connection.execute("BEGIN IMMEDIATE")
             yield connection
