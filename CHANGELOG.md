@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+### Changed
+
+- 쓰기 도구가 저장한 바이트를 다시 검사하지 않는다. python-hwpx의 저장 관문이 그 바이트에 낸 열림 안전 판정
+  (`MutationReport.editor_open_safety`, 바이트의 해시에 묶임)을 그대로 쓴다. 판정이 실패이거나, `.hwp` 저장이거나, 검사 함수가
+  바뀌어 있으면 전처럼 다시 검사한다. `add_paragraph`가 131 KB 양식에서 1.0 s → 0.75 s(감사 EFF-08·EFF-15).
+
 ### Fixed
 
 - 리치 Markdown·ingest의 HTML 표가 파일에 제목 칸(`hp:tc/@header`)으로 표시된 칸을 첫 행이 아니어도 `<th>`로 쓴다. 제목 행이
