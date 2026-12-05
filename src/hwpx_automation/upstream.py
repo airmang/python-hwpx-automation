@@ -808,10 +808,10 @@ def _paragraph_direct_text(paragraph: Any) -> str:
     for child in paragraph:
         if child.tag == run_tag:
             for node in child:
-                if node.tag == t_tag and node.text:
-                    parts.append(node.text)
-        elif child.tag == t_tag and child.text:
-            parts.append(child.text)
+                if node.tag == t_tag:
+                    parts.append("".join(node.itertext()))
+        elif child.tag == t_tag:
+            parts.append("".join(child.itertext()))
     return "".join(parts).strip()
 
 

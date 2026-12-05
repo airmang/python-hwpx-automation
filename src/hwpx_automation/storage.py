@@ -666,34 +666,37 @@ class HttpDocumentStorage:
             dir=str(cache_path.parent),
         )
         tmp_path = Path(tmp_path_str)
+        replaced = False
 
         try:
             os.close(tmp_fd)
-            report = quality_contract.save_through_pipeline(document, tmp_path, quality=quality)
-            verification_report = build_hwpx_verification_report(tmp_path, pre_save_snapshot)
-            if not verification_report["openSafety"]["ok"]:
-                raise RuntimeError(
-                    "saved HWPX failed open-safety verification: "
-                    + verification_report["openSafety"]["summary"]
-                )
-            verification_report["visualComplete"] = quality_contract.visual_complete_block(report)
-            payload = _published_bytes(document, target, tmp_path, verification_report)
-            if is_hwp5_target(target):
-                tmp_path.write_bytes(payload)
-        except quality_contract.QualityGateError:
-            tmp_path.unlink(missing_ok=True)
-            raise
-        except Exception as exc:  # pragma: no cover - unexpected save error
-            tmp_path.unlink(missing_ok=True)
-            raise RuntimeError(f"HTTP storage save failed: {exc}") from exc
+            try:
+                report = quality_contract.save_through_pipeline(document, tmp_path, quality=quality)
+                verification_report = build_hwpx_verification_report(tmp_path, pre_save_snapshot)
+                if not verification_report["openSafety"]["ok"]:
+                    raise RuntimeError(
+                        "saved HWPX failed open-safety verification: "
+                        + verification_report["openSafety"]["summary"]
+                    )
+                verification_report["visualComplete"] = quality_contract.visual_complete_block(report)
+                payload = _published_bytes(document, target, tmp_path, verification_report)
+                if is_hwp5_target(target):
+                    tmp_path.write_bytes(payload)
+            except quality_contract.QualityGateError:
+                raise
+            except Exception as exc:  # pragma: no cover - unexpected save error
+                raise RuntimeError(f"HTTP storage save failed: {exc}") from exc
 
-        try:
-            self._client.upload(remote_key, payload)
-        except Exception as exc:  # pragma: no cover - handled in tests for fake clients
-            tmp_path.unlink(missing_ok=True)
-            raise RuntimeError(f"HTTP storage save failed: {exc}") from exc
-        os.replace(tmp_path, cache_path)
-        return verification_report
+            try:
+                self._client.upload(remote_key, payload)
+            except Exception as exc:  # pragma: no cover - handled in tests for fake clients
+                raise RuntimeError(f"HTTP storage save failed: {exc}") from exc
+            os.replace(tmp_path, cache_path)
+            replaced = True
+            return verification_report
+        finally:
+            if not replaced:
+                tmp_path.unlink(missing_ok=True)
 
     def _cache_path(self, path: str) -> Path:
         suffix = Path(path).suffix or ".hwpx"
