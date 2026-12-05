@@ -2874,10 +2874,10 @@ def finalize_evalplan(data: bytes, content: EvalPlanContent) -> tuple[bytes, dic
     }
 
     def _sec_hdr(d: bytes) -> tuple[str, str]:
-        z = zipfile.ZipFile(io.BytesIO(d))
-        sec = z.read("Contents/section0.xml").decode("utf-8")
-        hdr_name = next(n for n in z.namelist() if n.endswith("header.xml"))
-        return sec, z.read(hdr_name).decode("utf-8")
+        with zipfile.ZipFile(io.BytesIO(d)) as z:
+            sec = z.read("Contents/section0.xml").decode("utf-8")
+            hdr_name = next(n for n in z.namelist() if n.endswith("header.xml"))
+            return sec, z.read(hdr_name).decode("utf-8")
 
     def _red_ids(hdr: str) -> set[str]:
         out: set[str] = set()

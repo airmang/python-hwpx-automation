@@ -5,12 +5,14 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
 import time
 import shutil
 import subprocess
 import tempfile
 import threading
+import uuid
 from dataclasses import asdict, dataclass, field
 from importlib import resources
 from pathlib import Path
@@ -89,7 +91,9 @@ class PowerShellHancomSession:
         self.hancom_build = hancom_build
         self.powershell = windows_powershell(powershell)
         self._process: subprocess.Popen[bytes] | None = None
+        self._pid_path: Path | None = None
         self._guard = threading.Lock()
+        self._cancelled = threading.Event()
 
     def render_pdf(self, source: Path, target: Path) -> Path | None:
         target.parent.mkdir(parents=True, exist_ok=True)
@@ -97,41 +101,64 @@ class PowerShellHancomSession:
         jobs = work / "jobs.json"
         result = work / "result.json"
         jobs.write_text(json.dumps([{"src": str(source.resolve()), "pdf": str(target.resolve())}]), encoding="utf-8")
+        pid_fd, pid_name = tempfile.mkstemp(prefix="hancom-pid-", suffix=".json", dir=work)
+        os.close(pid_fd)
+        pid_path = Path(pid_name)
+        pid_path.unlink(missing_ok=True)
         script = resources.files("hwpx_automation.office.rendering").joinpath(
             "_render_hwpx.ps1"
         )
-        with resources.as_file(script) as ps1:
-            command = [
-                self.powershell, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
-                "-File", str(ps1), "-Jobs", str(jobs), "-ResultPath", str(result),
-            ]
-            from .oracle import hancom_desktop_lock
+        try:
+            with resources.as_file(script) as ps1:
+                command = [
+                    self.powershell, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
+                    "-File", str(ps1), "-Jobs", str(jobs), "-ResultPath", str(result),
+                    "-PidPath", str(pid_path),
+                ]
+                from .oracle import _end_own_hancom, hancom_desktop_lock
 
-            # A COM client can attach to the automation Hancom another one
-            # started, and the backend ends with Quit(): hold the per-user
-            # desktop lock the CLI and the COM oracle hold, as the Mac session
-            # does. Busy now is HANCOM_DESKTOP_BUSY, not a wait.
-            with hancom_desktop_lock(wait=0):
-                with self._guard:
-                    self._process = subprocess.Popen(command, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-                try:
-                    return_code = self._process.wait()
-                finally:
+                # A COM client can attach to the automation Hancom another one
+                # started, and the backend ends with Quit(): hold the per-user
+                # desktop lock the CLI and the COM oracle hold, as the Mac session
+                # does. Busy now is HANCOM_DESKTOP_BUSY, not a wait.
+                with hancom_desktop_lock(wait=0):
                     with self._guard:
-                        self._process = None
-        if return_code != 0 or not target.is_file():
-            return None
-        return target
+                        if self._cancelled.is_set():
+                            return None
+                        self._pid_path = pid_path
+                        process = subprocess.Popen(command, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                        self._process = process
+                    return_code: int | None = None
+                    try:
+                        return_code = process.wait()
+                    finally:
+                        if self._cancelled.is_set() or return_code != 0:
+                            _end_own_hancom(pid_path, powershell=self.powershell)
+                        with self._guard:
+                            self._process = None
+                            if self._pid_path == pid_path:
+                                self._pid_path = None
+            if self._cancelled.is_set() or return_code != 0 or not target.is_file():
+                return None
+            return target
+        finally:
+            pid_path.unlink(missing_ok=True)
 
     def abort(self) -> None:
+        self._cancelled.set()
         with self._guard:
             process = self._process
+            pid_path = self._pid_path
         if process and process.poll() is None:
             process.kill()
             try:
                 process.wait(timeout=10)
             except subprocess.TimeoutExpired:
                 process.terminate()
+        if pid_path is not None:
+            from .oracle import _end_own_hancom
+
+            _end_own_hancom(pid_path, powershell=self.powershell)
 
     def close(self) -> None:
         self.abort()
@@ -236,6 +263,7 @@ class SerializedHancomWorker:
                     outcome["error"] = type(exc).__name__
                     # A session may name a more exact reason (e.g. HANCOM_REFUSED).
                     outcome["reason"] = getattr(exc, "worker_reason", None)
+                    outcome["retryable"] = bool(getattr(exc, "worker_retryable", False))
 
             thread = threading.Thread(target=invoke, name=f"hancom-{job.job_id}", daemon=True)
             thread.start()
@@ -256,10 +284,13 @@ class SerializedHancomWorker:
                     self._restart_session()
                 return self._failure(job, "CLIENT_CANCELLED" if was_cancelled else "COM_WATCHDOG_TIMEOUT", retryable=not was_cancelled)
             if "error" in outcome or not outcome.get("pdf") or not pdf.is_file():
-                self._restart_session()
                 reason = outcome.get("reason")
                 if isinstance(reason, str):
-                    return self._failure(job, reason, retryable=False)
+                    retryable = bool(outcome.get("retryable", False))
+                    if not retryable:
+                        self._restart_session()
+                    return self._failure(job, reason, retryable=retryable)
+                self._restart_session()
                 return self._failure(job, "HANCOM_RENDER_FAILED", retryable=True)
 
             if cancelled and cancelled():
@@ -282,7 +313,16 @@ class SerializedHancomWorker:
             destination = self.artifacts / artifact_key
             destination.parent.mkdir(parents=True, exist_ok=True)
             if not destination.exists():
-                shutil.copytree(staged_artifacts, destination)
+                staging_tmp = destination.parent / f".{bundle_hash}.{uuid.uuid4().hex}.tmp"
+                try:
+                    shutil.copytree(staged_artifacts, staging_tmp)
+                    try:
+                        os.replace(staging_tmp, destination)
+                    except OSError:
+                        if not destination.exists():
+                            raise
+                finally:
+                    shutil.rmtree(staging_tmp, ignore_errors=True)
             artifacts = [
                 WorkerArtifact("pdf", sha256_file(final_pdf), final_pdf.stat().st_size, f"{artifact_key}/document.pdf")
             ]

@@ -215,7 +215,7 @@ class WorkflowStore:
     def _initialize(self) -> bool:
         migrated = False
         with self._transaction() as connection:
-            connection.executescript(
+            connection.execute(
                 """
                 CREATE TABLE IF NOT EXISTS workflows (
                     workflow_id TEXT PRIMARY KEY,
@@ -229,7 +229,11 @@ class WorkflowStore:
                     original_content_hash TEXT,
                     output_content_hash TEXT,
                     stop_reason TEXT
-                );
+                )
+                """
+            )
+            connection.execute(
+                """
                 CREATE TABLE IF NOT EXISTS workflow_events (
                     workflow_id TEXT NOT NULL REFERENCES workflows(workflow_id),
                     event_index INTEGER NOT NULL,
@@ -244,9 +248,17 @@ class WorkflowStore:
                     PRIMARY KEY (workflow_id, event_index),
                     UNIQUE (workflow_id, event_hash),
                     UNIQUE (workflow_id, event_key)
-                );
+                )
+                """
+            )
+            connection.execute(
+                """
                 CREATE INDEX IF NOT EXISTS workflow_events_lookup
-                    ON workflow_events(workflow_id, event_index);
+                    ON workflow_events(workflow_id, event_index)
+                """
+            )
+            connection.execute(
+                """
                 CREATE TABLE IF NOT EXISTS workflow_action_results (
                     workflow_id TEXT NOT NULL REFERENCES workflows(workflow_id) ON DELETE CASCADE,
                     action_hash TEXT NOT NULL,
@@ -256,9 +268,13 @@ class WorkflowStore:
                     created_at TEXT NOT NULL,
                     expires_at TEXT NOT NULL,
                     PRIMARY KEY (workflow_id, action_hash)
-                );
+                )
+                """
+            )
+            connection.execute(
+                """
                 CREATE INDEX IF NOT EXISTS workflow_action_results_expiry
-                    ON workflow_action_results(expires_at);
+                    ON workflow_action_results(expires_at)
                 """
             )
             columns = {
