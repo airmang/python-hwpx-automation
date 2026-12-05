@@ -23,6 +23,7 @@ import mcp.types as mcp_types
 import pytest
 
 import hwpx
+from hwpx._document import persistence
 from hwpx.hwp5.errors import Hwp5ConversionReport
 import hwpx_automation.server as server
 from hwpx_automation import quality as quality_contract
@@ -39,7 +40,7 @@ CORE_WARNING_SITES: dict[str, tuple[int, str]] = {
     "_document/layout.py": (1, "a header/footer that replaces a page number or text -- set_header_footer (test_a_footer_that_drops_the_page_number_says_so)"),
     "_document/ns/page.py": (1, "page settings without a section on a document of several -- set_page_setup (test_page_setup_on_two_sections_says_only_the_last_changed)"),
     "_document/ns/text.py": (1, "doc.text.replace that matched nothing in its default scope -- no tool calls doc.text.replace"),
-    "_document/persistence.py": (4, "every save: experimental .hwp writer, a name/format note, a table taller than the page, section settings moved -- every writing tool"),
+    "_document/persistence.py": (4, "every save: experimental .hwp writer, a name/format note, a table taller than the page, section settings moved (7.1.x; gone after python-hwpx#912, which keeps them) -- every writing tool"),
     "_document/save_checks.py": (2, "every save of an edited part: a line cache its text outgrew dropped, header definitions out of their places -- every writing tool"),
     "__init__.py": (1, "a removed public name (DeprecationWarning, not forwarded)"),
 }
@@ -78,7 +79,10 @@ def test_every_python_hwpx_warning_is_listed_with_the_tool_that_reaches_it() -> 
     if not CORE_REPORTS_HWP_DAMAGE:
         assert _core_warning_counts() == CORE_703_WARNING_COUNTS
         return
-    assert _core_warning_counts() == {name: count for name, (count, _how) in CORE_WARNING_SITES.items()}
+    expected = {name: count for name, (count, _how) in CORE_WARNING_SITES.items()}
+    if hasattr(persistence, "_later_section_settings_notices"):  # python-hwpx#912: the save keeps the settings
+        expected["_document/persistence.py"] -= 1
+    assert _core_warning_counts() == expected
 
 
 def _call(name: str, arguments: dict[str, Any]) -> Any:

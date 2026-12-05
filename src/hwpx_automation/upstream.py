@@ -270,10 +270,10 @@ def section_index_of(document: HwpxDocument, item: Any) -> int | None:
 def sections_with_settings_not_first(document: Any) -> list[int]:
     """Indexes of the sections whose ``hp:secPr`` sits in a later paragraph than the first.
 
-    Hancom reads a section's settings only from its first paragraph. python-hwpx
-    reports this shape (``section-properties-not-first``; 6.x's
-    ``section.insert_paragraphs(0, ...)`` left files that way) and, from 7.0.2, moves
-    the settings to the first paragraph when the document is saved.
+    Hancom starts a new section at the paragraph that holds them. python-hwpx reports
+    this shape (``section-properties-not-first``; 6.x's ``section.insert_paragraphs(0,
+    ...)`` left files that way); 7.0.2 through 7.1.x move the settings to the first
+    paragraph when saving, and after python-hwpx#912 the save keeps them.
     """
 
     settings = f"{HP_NS}run/{HP_NS}secPr"
