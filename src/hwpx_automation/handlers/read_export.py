@@ -41,8 +41,7 @@ from ..upstream import (
 )
 from ..utils.helpers import default_max_chars, resolve_path, truncate_response
 from ..utils.read_budget import bound_document_summary
-from ._read_masking import _deep_mask_pii, _mask_pii_text, mask_read_result
-from ._shared import _with_document_state
+from ._shared import _deep_mask_pii, _mask_pii_text, _with_document_state, mask_read_result
 
 _OUTPUT_MODES = {"full", "chunks"}
 
