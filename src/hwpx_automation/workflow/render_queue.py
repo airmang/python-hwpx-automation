@@ -67,11 +67,9 @@ def inspect_hwpx(
 ) -> RenderInputInspection:
     """Inspect the actual archive; no caller-supplied ZIP facts are trusted."""
 
-    limit = (
-        RenderSecurityPolicy().max_uncompressed_bytes
-        if max_uncompressed_bytes is None
-        else max_uncompressed_bytes
-    )
+    # The policy's own default: it cannot be built here, as it needs a sandbox root.
+    default_limit = RenderSecurityPolicy.model_fields["max_uncompressed_bytes"].default
+    limit = default_limit if max_uncompressed_bytes is None else max_uncompressed_bytes
     encrypted = symlink = traversal = False
     total = 0
     try:

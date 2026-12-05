@@ -8,9 +8,9 @@ from pathlib import Path
 
 from hwpx_automation import form_fill
 from hwpx_automation.handlers import (
+    _read_masking,
     content_edit,
     quality_render,
-    read_export,
     specialized,
 )
 from hwpx_automation.office import authoring, compliance, quality, utilities
@@ -74,7 +74,7 @@ def test_all_policy_production_bindings_use_the_automation_owner() -> None:
         specialized.DEFAULT_POLICY.__class__,
         specialized.detect_pii,
         specialized.mask_value,
-        read_export.mask_pii,
+        _read_masking.mask_pii,
         form_fill.mask_pii,
         content_edit.build_hwpx_table_compute,
     )

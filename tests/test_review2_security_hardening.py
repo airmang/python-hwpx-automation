@@ -20,6 +20,7 @@ from hwpx_automation import form_fill, mail_merge, server, storage
 from hwpx_automation.handlers import _shared, agent_document, read_export
 from hwpx_automation.office.agent.blueprint.bundle import write_blueprint_bundle
 from hwpx_automation.office.authoring import style_profile
+from hwpx_automation.office.authoring.builder import core as builder_core
 from hwpx_automation.ops_services import package_validation, preview_export
 from hwpx_automation.workflow import render_queue, render_transport
 from hwpx_automation.workflow.render_security import HWPX_MEDIA_TYPE, RenderSecurityViolation
@@ -527,7 +528,7 @@ def test_m12_decode_image_base64_bounds_size_and_validates_headers():
     assert _shared._decode_image_base64(VALID_PNG_1X1_B64) == VALID_PNG_1X1_BYTES
 
     # Oversized base64 string rejected BEFORE decoding
-    oversized = "A" * (_shared._MAX_IMAGE_BASE64_CHARS + 4)
+    oversized = "A" * (builder_core.MAX_IMAGE_BASE64_CHARS + 4)
     with pytest.raises(ValueError, match="maximum allowed size"):
         _shared._decode_image_base64(oversized)
 

@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import base64
-import binascii
 import logging
 from typing import Any, Dict, Optional
 
@@ -31,9 +29,9 @@ class MediaService:
     def _decode_image_base64(
         self, image_base64: str, image_format: str | None = None
     ) -> bytes:
-        from ..handlers._shared import _decode_image_base64 as decode_bounded_image
+        from ..office.authoring.builder.core import decode_image_base64
 
-        return decode_bounded_image(image_base64, image_format=image_format)
+        return decode_image_base64(image_base64, image_format=image_format)
 
     def _id_integrity_payload(self, document: HwpxDocument) -> Dict[str, Any]:
         report = check_id_integrity(document)
