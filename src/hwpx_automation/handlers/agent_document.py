@@ -57,6 +57,7 @@ def get_document_node(
             depth=depth,
             child_limit=child_limit,
             expected_revision=expected_revision,
+            mask=mask,
         )
         payload = mask_read_result(payload, mask)
         payload.update(document_state_payload(resolved))
@@ -86,6 +87,7 @@ def query_document_nodes(
             node_depth=node_depth,
             child_limit=child_limit,
             expected_revision=expected_revision,
+            mask=mask,
         )
         payload = mask_read_result(payload, mask)
         payload.update(document_state_payload(resolved))

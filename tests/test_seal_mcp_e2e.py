@@ -19,7 +19,7 @@ from hwpx_automation.office.form_fill.fit.wordbox import OracleUnavailable, Rect
 HP = "{http://www.hancom.co.kr/hwpml/2011/paragraph}"
 SENDER = "행정안전부장관 홍길동"
 # 1x1 PNG.
-PNG_1X1 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMB/axwAqkAAAAASUVORK5CYII="
+PNG_1X1 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
 
 
 def _sender_boxes(*, y: float = 700.0):

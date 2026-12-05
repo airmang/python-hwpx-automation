@@ -58,9 +58,20 @@ def authenticate_submission(secret: bytes, job: RenderJobV2, signature: str) -> 
         raise RenderSecurityViolation("AUTH_SIGNATURE_INVALID", "render submission signature rejected")
 
 
-def inspect_hwpx(data: bytes, *, filename: str, principal_id: str) -> RenderInputInspection:
+def inspect_hwpx(
+    data: bytes,
+    *,
+    filename: str,
+    principal_id: str,
+    max_uncompressed_bytes: int | None = None,
+) -> RenderInputInspection:
     """Inspect the actual archive; no caller-supplied ZIP facts are trusted."""
 
+    limit = (
+        RenderSecurityPolicy().max_uncompressed_bytes
+        if max_uncompressed_bytes is None
+        else max_uncompressed_bytes
+    )
     encrypted = symlink = traversal = False
     total = 0
     try:
@@ -74,7 +85,6 @@ def inspect_hwpx(data: bytes, *, filename: str, principal_id: str) -> RenderInpu
                 encrypted |= bool(info.flag_bits & 0x1)
                 mode = info.external_attr >> 16
                 symlink |= stat.S_ISLNK(mode)
-                total += info.file_size
             if "mimetype" not in names or not any(name.startswith("Contents/") for name in names):
                 raise RenderSecurityViolation("INVALID_HWPX_PACKAGE", "required HWPX package members are missing")
             try:
@@ -94,6 +104,23 @@ def inspect_hwpx(data: bytes, *, filename: str, principal_id: str) -> RenderInpu
                 raise RenderSecurityViolation("INVALID_HWPX_PACKAGE", "HWPX mimetype is unreadable") from exc
             if media != HWPX_MEDIA_TYPE:
                 raise RenderSecurityViolation("INVALID_HWPX_PACKAGE", "HWPX mimetype is invalid")
+            if encrypted:
+                total = sum(info.file_size for info in infos)
+            else:
+                for info in infos:
+                    if info.is_dir():
+                        continue
+                    with archive.open(info, "r") as handle:
+                        while True:
+                            block = handle.read(min(65536, limit - total + 1))
+                            if not block:
+                                break
+                            total += len(block)
+                            if total > limit:
+                                raise RenderSecurityViolation(
+                                    "ZIP_EXPANDED_SIZE_LIMIT",
+                                    "render input exceeded uncompressed byte limit",
+                                )
     except (zipfile.BadZipFile, OSError) as exc:
         raise RenderSecurityViolation("INVALID_HWPX_ZIP", "render input is not a readable HWPX ZIP") from exc
     return RenderInputInspection(
@@ -232,7 +259,12 @@ class DurableRenderQueue:
         authenticate_submission(self.secret, job, signature)
         if len(data) != job.source_size_bytes:
             raise RenderQueueError("CONTENT_SIZE_MISMATCH", "input bytes do not match source_size_bytes")
-        inspection = inspect_hwpx(data, filename=filename, principal_id=principal_id)
+        inspection = inspect_hwpx(
+            data,
+            filename=filename,
+            principal_id=principal_id,
+            max_uncompressed_bytes=self.policy.max_uncompressed_bytes,
+        )
         validate_render_input(inspection, self.policy)
         source_path = self.content.put(data, job.source_content_hash)
         now = utcnow()

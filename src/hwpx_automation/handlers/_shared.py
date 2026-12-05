@@ -123,13 +123,38 @@ def _normalize_fill_mappings(mappings: dict[str, str]) -> dict[str, str]:
     return normalized
 
 
-def _decode_image_base64(image_base64: str) -> bytes:
+_MAX_IMAGE_BYTES = 20 * 1024 * 1024
+_MAX_IMAGE_BASE64_CHARS = ((_MAX_IMAGE_BYTES + 2) // 3) * 4
+
+
+def _detect_image_format(data: bytes) -> str | None:
+    if data.startswith(b"\x89PNG\r\n\x1a\n"):
+        return "png"
+    if data.startswith(b"\xff\xd8\xff"):
+        return "jpeg"
+    if data.startswith((b"GIF87a", b"GIF89a")):
+        return "gif"
+    return None
+
+
+def _decode_image_base64(image_base64: str, image_format: str | None = None) -> bytes:
+    from ..office.authoring.builder.core import validate_image_bytes
+
+    cleaned = (image_base64 or "").strip()
+    if len(cleaned) > _MAX_IMAGE_BASE64_CHARS:
+        raise ValueError("image_base64 exceeds maximum allowed size (20 MiB)")
     try:
-        payload = base64.b64decode((image_base64 or "").strip(), validate=True)
+        payload = base64.b64decode(cleaned, validate=True)
     except (binascii.Error, ValueError) as exc:
         raise ValueError("invalid image_base64 payload") from exc
     if not payload:
         raise ValueError("image_base64 decoded to empty payload")
+    if len(payload) > _MAX_IMAGE_BYTES:
+        raise ValueError("image_base64 must be at most 20 MiB")
+    detected_format = image_format if image_format is not None else _detect_image_format(payload)
+    if detected_format is None:
+        raise ValueError("image_base64 content is not a supported PNG, JPEG, or GIF image")
+    validate_image_bytes(payload, detected_format, label="image_base64")
     return payload
 
 

@@ -7,6 +7,7 @@ import json
 import logging
 import math
 import re
+import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Collection, Dict, Mapping, Optional, Sequence
@@ -21,7 +22,7 @@ from ..preview._chrome import capture_page as capture_chrome_page
 from ..upstream import (
     export_document,
 )
-from ..workspace import guard_workspace_output, publish_workspace_artifact
+from ..workspace import publish_workspace_artifact
 
 from .context import DocumentContext
 
@@ -209,20 +210,24 @@ class PreviewExportService:
                     for index, html_path in enumerate(page_html_paths[:capture_count]):
                         page_info = pages[index]
                         width, height = _page_viewport(page_info)
-                        output_path = guard_workspace_output(
-                            self._context.storage, output_dir / f"page-{index + 1:03d}.png"
+                        target_name = f"page-{index + 1:03d}.png"
+                        with tempfile.TemporaryDirectory(prefix="hwpx-preview-shot-") as tmp_dir:
+                            staged_path = Path(tmp_dir) / target_name
+                            browser_page = browser.new_page(
+                                viewport={"width": width, "height": height},
+                                device_scale_factor=1,
+                            )
+                            browser_page.goto(html_path.as_uri(), wait_until="load")
+                            height = (
+                                browser_page.evaluate("document.documentElement.scrollHeight")
+                                if index in flow_pages else height
+                            )
+                            browser_page.screenshot(path=str(staged_path), full_page=True)
+                            browser_page.close()
+                            png_bytes = staged_path.read_bytes()
+                        output_path = publish_workspace_artifact(
+                            self._context.storage, output_dir / target_name, png_bytes
                         )
-                        browser_page = browser.new_page(
-                            viewport={"width": width, "height": height},
-                            device_scale_factor=1,
-                        )
-                        browser_page.goto(html_path.as_uri(), wait_until="load")
-                        height = (
-                            browser_page.evaluate("document.documentElement.scrollHeight")
-                            if index in flow_pages else height
-                        )
-                        browser_page.screenshot(path=str(output_path), full_page=True)
-                        browser_page.close()
                         item = {
                             "pageIndex": index,
                             "path": self._context._relative_path(output_path),
@@ -265,19 +270,23 @@ class PreviewExportService:
         for index, html_path in enumerate(page_html_paths[:capture_count]):
             page_info = pages[index]
             width, height = _page_viewport(page_info)
-            output_path = guard_workspace_output(
-                self._context.storage, output_dir / f"page-{index + 1:03d}.png"
+            target_name = f"page-{index + 1:03d}.png"
+            with tempfile.TemporaryDirectory(prefix="hwpx-preview-shot-") as tmp_dir:
+                staged_path = Path(tmp_dir) / target_name
+                try:
+                    height, error = capture_chrome_page(
+                        chrome, html_path, staged_path, width, height, flow=index in flow_pages,
+                    )
+                except Exception as exc:  # pragma: no cover - environment specific
+                    failures.append(f"page {index + 1}: {exc}")
+                    continue
+                if error is not None:
+                    failures.append(f"page {index + 1}: {error}")
+                    continue
+                png_bytes = staged_path.read_bytes()
+            output_path = publish_workspace_artifact(
+                self._context.storage, output_dir / target_name, png_bytes
             )
-            try:
-                height, error = capture_chrome_page(
-                    chrome, html_path, output_path, width, height, flow=index in flow_pages,
-                )
-            except Exception as exc:  # pragma: no cover - environment specific
-                failures.append(f"page {index + 1}: {exc}")
-                continue
-            if error is not None:
-                failures.append(f"page {index + 1}: {error}")
-                continue
             item = {
                 "pageIndex": index,
                 "path": self._context._relative_path(output_path),

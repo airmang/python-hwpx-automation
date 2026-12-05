@@ -38,6 +38,8 @@ from .tool_contract import (
 from .workspace import (
     WorkspaceConfigurationError,
     WorkspacePathError,
+    WorkspaceResolver,
+    active_workspace_resolver,
 )
 
 
@@ -438,7 +440,8 @@ async def _call_tool_in_scope(req: mcp_types.CallToolRequest):
     tool_name = req.params.name
     arguments = req.params.arguments or {}
     try:
-        result = await RUNTIME_SERVICES.require_mcp().call_tool(tool_name, arguments)
+        with active_workspace_resolver(WorkspaceResolver.from_environment()):
+            result = await RUNTIME_SERVICES.require_mcp().call_tool(tool_name, arguments)
     except Exception as exc:
         # FastMCP wraps a tool's exception in ToolError, so the structured gate/
         # skew error never matches a specific `except` here — recover it from the

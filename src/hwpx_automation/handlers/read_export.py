@@ -196,19 +196,36 @@ def _mask_run_list_for_read(runs: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return [_mask_keyed(run, {"text": text}) for run, text in zip(runs, texts)]
 
 
+def _run_parent_key(item: dict[str, Any]) -> str | None:
+    path = item.get("path")
+    if isinstance(path, str) and "/run[" in path:
+        return path.rsplit("/run[", 1)[0]
+    summary = item.get("summary")
+    if isinstance(summary, dict):
+        place = summary.get("place")
+        if isinstance(place, dict) and isinstance(place.get("paragraph"), str):
+            return place["paragraph"]
+    return None
+
+
 def _mask_children_nodes(children: list[Any]) -> list[Any]:
-    """Mask a node list; each stretch of run nodes is masked as one paragraph text (split-run PII)."""
+    """Mask a node list; each stretch of sibling run nodes is masked as one paragraph text (split-run PII)."""
 
     out: list[Any] = []
     index = 0
     while index < len(children):
-        end = index
-        while end < len(children) and _is_run_node(children[end]):
-            end += 1
-        if end == index:
+        if not _is_run_node(children[index]):
             out.append(mask_read_result(children[index], True))
             index += 1
             continue
+        parent_key = _run_parent_key(children[index])
+        end = index + 1
+        while (
+            end < len(children)
+            and _is_run_node(children[end])
+            and _run_parent_key(children[end]) == parent_key
+        ):
+            end += 1
         group = children[index:end]
         texts = _mask_texts_as_one([item["summary"]["text"] for item in group])
         out.extend(
@@ -236,7 +253,11 @@ def mask_read_result(result: Any, mask: bool) -> Any:
                 masked_dict[key] = value
             elif key in _RUN_LIST_KEYS and _is_run_list(value):
                 masked_dict[key] = _mask_run_list_for_read(value)
-            elif key == "children" and isinstance(value, list) and any(_is_run_node(item) for item in value):
+            elif (
+                key in {"children", "nodes"}
+                and isinstance(value, list)
+                and any(_is_run_node(item) for item in value)
+            ):
                 masked_dict[key] = _mask_children_nodes(value)
             else:
                 masked_dict[key] = mask_read_result(value, True)
@@ -1171,13 +1192,11 @@ def hwpx_to_markdown(
         ),
     }
     if mode == "chunks":
-        result["chunks"] = _deep_mask_pii(
-            _markdown_chunks(
-                model,
-                chunk_strategy=strategy,
-                max_chars_per_chunk=chunk_size,
-            ),
-            mask,
+        chunk_model = _deep_mask_pii(model, mask) if mask else model
+        result["chunks"] = _markdown_chunks(
+            chunk_model,
+            chunk_strategy=strategy,
+            max_chars_per_chunk=chunk_size,
         )
         result["meta"]["chunk_strategy"] = strategy
         result["meta"]["max_chars_per_chunk"] = chunk_size
@@ -1247,13 +1266,11 @@ def hwpx_to_html(
     payload["meta"]["image_policy"] = "omitted"
 
     if mode == "chunks":
-        payload["chunks"] = _deep_mask_pii(
-            _html_chunks(
-                model,
-                chunk_strategy=strategy,
-                max_chars_per_chunk=chunk_size,
-            ),
-            mask,
+        chunk_model = _deep_mask_pii(model, mask) if mask else model
+        payload["chunks"] = _html_chunks(
+            chunk_model,
+            chunk_strategy=strategy,
+            max_chars_per_chunk=chunk_size,
         )
         payload["meta"]["chunk_strategy"] = strategy
         payload["meta"]["max_chars_per_chunk"] = chunk_size
@@ -1528,9 +1545,8 @@ def package_get_xml(
     """[고급] 특정 패키지 파트의 XML을 조회합니다. mask=True면 결과 글의 개인정보(기계세트: 주민등록번호·휴대폰·이메일·카드)를 가립니다(기본 False: 원문이 이 도구의 계약). 가리면 숫자 속성 값도 가려질 수 있습니다."""
     path = resolve_path(filename)
     result = RUNTIME_SERVICES.ops.package_get_xml(path, part_name)
-    return mask_read_result(
-        truncate_response(result.get("xmlString", ""), max_chars=max_chars), mask
-    )
+    xml_text = _mask_pii_text(result.get("xmlString", ""), mask)
+    return truncate_response(xml_text, max_chars=max_chars)
 
 
 def package_get_text(
@@ -1539,9 +1555,8 @@ def package_get_text(
     """[고급] 특정 패키지 파트의 텍스트를 조회합니다. mask=True면 결과 글의 개인정보(기계세트: 주민등록번호·휴대폰·이메일·카드)를 가립니다(기본 False: 원문이 이 도구의 계약)."""
     path = resolve_path(filename)
     result = RUNTIME_SERVICES.ops.package_get_text(path, part_name)
-    return mask_read_result(
-        truncate_response(result.get("text", ""), max_chars=max_chars), mask
-    )
+    text = _mask_pii_text(result.get("text", ""), mask)
+    return truncate_response(text, max_chars=max_chars)
 
 
 def object_find_by_tag(
