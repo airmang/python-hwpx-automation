@@ -332,6 +332,14 @@
       "reason": "render artifacts (PDF/PNG) folder"
     },
     {
+      "file": "src/hwpx_automation/office/rendering/worker.py",
+      "function": "SerializedHancomWorker._render_locked",
+      "call": "os.replace",
+      "count": 1,
+      "class": "not-document",
+      "reason": "render artifacts (PDF/PNG) folder, copied beside its place and moved in whole"
+    },
+    {
       "file": "src/hwpx_automation/ops_services/form_fields.py",
       "function": "FormFieldService.run_edit_plan",
       "call": "apply_edit_plan",

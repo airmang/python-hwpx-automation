@@ -613,15 +613,11 @@ def test_l08_score_render_unlinks_oracle_temp_pdf_and_uses_context_manager(
 def test_l09_evalplan_runtime_sec_hdr_closes_zipfile(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    buf = io.BytesIO()
-    with zipfile.ZipFile(buf, "w") as zf:
-        zf.writestr("Contents/header.xml", "<hh:head/>")
-        zf.writestr(
-            "Contents/section0.xml",
-            "<hs:sec><hp:p><hp:run><hp:t>hello</hp:t></hp:run></hp:p></hs:sec>",
-        )
-    hwpx_path = tmp_path / "evalplan.hwpx"
-    hwpx_path.write_bytes(buf.getvalue())
+    from hwpx import HwpxDocument
+
+    with HwpxDocument.new() as document:
+        document.add_paragraph("hello")
+        data = document.to_bytes()
 
     real_zipfile = zipfile.ZipFile
     exit_calls = 0
@@ -633,5 +629,5 @@ def test_l09_evalplan_runtime_sec_hdr_closes_zipfile(
             super().__exit__(*args)
 
     monkeypatch.setattr(zipfile, "ZipFile", TrackingZipFile)
-    evalplan_runtime.finalize_evalplan(buf.getvalue(), evalplan_runtime.EvalPlanContent())
+    evalplan_runtime.finalize_evalplan(data, evalplan_runtime.EvalPlanContent())
     assert exit_calls >= 1, "_sec_hdr must open ZipFile with a context manager"
