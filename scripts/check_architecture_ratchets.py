@@ -85,12 +85,12 @@ EXPECTED_SERVICE_LINES = {
     # repair_hwpx refuses an .hwp already at its output, with overwrite too (164 -> 166).
     # #241: core's repair writes into a private temporary folder and the publish module puts
     # the result at the output (a document already there stays as .bak) (166 -> 178).
-    "package_validation.py": 178,
+    "package_validation.py": 186,  # repair_hwpx publishes through the workspace resolver with an if_exists policy
     "planning.py": 201,
     # S-108: canonical Chrome-path guidance names the 6.x fallback explicitly.
     # 8.0: the layout preview moved into this package (hwpx_automation.preview),
     # so the branches for a core without it went away (585 -> 549).
-    "preview_export.py": 540,  # 087: imports PAGE_COUNT_IS_ESTIMATE (render_preview says its page count is an estimate)
+    "preview_export.py": 551,  # 087: page count is an estimate; preview artifacts publish through the workspace guard
     "read_query.py": 606,
     # Receipt-truthfulness repair: the written verification report copied the
     # domain payload's preservation claim verbatim, so an incoherent payload
@@ -275,7 +275,7 @@ EXPECTED_C901 = (
     ("src/hwpx_automation/ops_services/transactions.py", "undo_last_edit", 20),
     # 8.1 (#244): the call gate records python-hwpx's warnings around the strict dispatch, which
     # kept its body under its own name.
-    ("src/hwpx_automation/runtime.py", "_call_tool_strictly", 11),
+    ("src/hwpx_automation/runtime.py", "_call_tool_in_scope", 11),
     ("src/hwpx_automation/runtime.py", "_classified_error_payload", 11),
     ("src/hwpx_automation/workflow/service.py", "continue_workflow", 22),
 )

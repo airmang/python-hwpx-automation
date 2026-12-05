@@ -11,9 +11,11 @@ import sqlite3
 import stat
 import tempfile
 import zipfile
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from typing import Iterator
 
 from .render_security import (
     HWPX_MEDIA_TYPE,
@@ -76,7 +78,18 @@ def inspect_hwpx(data: bytes, *, filename: str, principal_id: str) -> RenderInpu
             if "mimetype" not in names or not any(name.startswith("Contents/") for name in names):
                 raise RenderSecurityViolation("INVALID_HWPX_PACKAGE", "required HWPX package members are missing")
             try:
-                media = archive.read("mimetype", pwd=None).decode("ascii").strip()
+                chunks: list[bytes] = []
+                read_bytes = 0
+                with archive.open("mimetype", "r") as handle:
+                    while True:
+                        block = handle.read(4096)
+                        if not block:
+                            break
+                        read_bytes += len(block)
+                        if read_bytes > 4096:
+                            raise RenderSecurityViolation("INVALID_HWPX_PACKAGE", "HWPX mimetype exceeds size limit")
+                        chunks.append(block)
+                media = b"".join(chunks).decode("ascii").strip()
             except (KeyError, UnicodeDecodeError, RuntimeError) as exc:
                 raise RenderSecurityViolation("INVALID_HWPX_PACKAGE", "HWPX mimetype is unreadable") from exc
             if media != HWPX_MEDIA_TYPE:
@@ -167,11 +180,16 @@ class DurableRenderQueue:
         self.content = ContentAddressedStore(self.root / "content")
         self._init_db()
 
-    def _connect(self) -> sqlite3.Connection:
+    @contextmanager
+    def _connect(self) -> Iterator[sqlite3.Connection]:
         con = sqlite3.connect(self.db_path, timeout=10, isolation_level=None)
-        con.row_factory = sqlite3.Row
-        con.execute("PRAGMA foreign_keys=ON")
-        return con
+        try:
+            con.row_factory = sqlite3.Row
+            con.execute("PRAGMA foreign_keys=ON")
+            with con:
+                yield con
+        finally:
+            con.close()
 
     def _init_db(self) -> None:
         with self._connect() as con:

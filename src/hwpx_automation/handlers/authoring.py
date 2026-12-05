@@ -63,9 +63,10 @@ from ..storage import (
     build_hwpx_open_safety_report,
     build_hwpx_verification_report,
     refuse_existing_hwp_overwrite,
+    take_over_gate_verdict,
 )
 from ..utils.helpers import resolve_path
-from ..workspace import publish_document_bytes
+from ..workspace import WorkspaceResolver, publish_document_bytes
 from ._shared import (
     _diff_sources,
     _inspect_authoring_quality,
@@ -178,7 +179,9 @@ def _save_generated_document(
     target = Path(path)
     # An .hwp already there is never replaced. Asked first: nothing is written before the refusal.
     refuse_existing_hwp_overwrite(target)
-    target.parent.mkdir(parents=True, exist_ok=True)
+    resolver = WorkspaceResolver.from_environment()
+    guard = resolver.capture_output(target, create_parents=True)
+    target = guard.path
     # Phase F: generation also funnels through the one SavePipeline gate.
     quality_contract.assert_write_capability()
     fd, tmp_name = tempfile.mkstemp(
@@ -191,6 +194,7 @@ def _save_generated_document(
         os.close(fd)
         with quality_contract.collect_save_receipts() as receipts:
             report = quality_contract.save_through_pipeline(doc, tmp_path, quality=quality)
+        take_over_gate_verdict(tmp_path, receipts)  # the gate checked these bytes (EFF-08/15)
         verification = build_hwpx_verification_report(tmp_path)
         if receipts:
             verification["mutationReport"] = quality_contract.mutation_receipt_payload(receipts[-1])
@@ -207,6 +211,8 @@ def _save_generated_document(
     receipt = publish_document_bytes(
         target,
         data,
+        resolver=resolver,
+        guard=guard,
         verify=(lambda written: inspected.append(inspect(str(written)))) if inspect else None,
     )
     verification["backup"] = receipt.backup.to_dict()

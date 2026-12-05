@@ -16,7 +16,7 @@ from ..storage import (
     build_hwpx_verification_report,
 )
 from ..utils.helpers import resolve_path
-from ..workspace import publish_document_bytes
+from ..workspace import WorkspaceResolver, publish_document_bytes
 
 _REDLINE_RECEIPT_FIELDS = (
     "changeCount",
@@ -350,8 +350,9 @@ def _save_verified_redline_document(
             "installed python-hwpx does not provide hwpx.tools.redline.verify_redline"
         )
 
-    destination = Path(destination_path)
-    destination.parent.mkdir(parents=True, exist_ok=True)
+    resolver = WorkspaceResolver.from_environment()
+    guard = resolver.capture_output(Path(destination_path), create_parents=True)
+    destination = guard.path
     fd, tmp_name = tempfile.mkstemp(
         prefix=f".{destination.stem}.",
         suffix=".hwpx",
@@ -378,7 +379,7 @@ def _save_verified_redline_document(
     finally:
         tmp_path.unlink(missing_ok=True)
     # A document already at the destination stays as .bak: a wrong name does not erase it.
-    receipt = publish_document_bytes(destination, data)
+    receipt = publish_document_bytes(destination, data, resolver=resolver, guard=guard)
     verification["backup"] = receipt.backup.to_dict()
     verification["filePath"] = str(destination)
     verification["visualComplete"] = quality_contract.visual_complete_block(save_report)

@@ -783,6 +783,75 @@ _HP_NS = "{http://www.hancom.co.kr/hwpml/2011/paragraph}"
 _LIST_HEADS = {"OUTLINE": "outline", "NUMBER": "number", "BULLET": "bullet"}
 
 
+def _cell_direct_paragraphs(cell: Any) -> list[Any]:
+    """Return direct paragraph elements inside *cell*, excluding nested tables and drawings."""
+
+    p_tag = f"{_HP_NS}p"
+    sublist_tag = f"{_HP_NS}subList"
+    paragraphs: list[Any] = []
+    for child in cell:
+        if child.tag == sublist_tag:
+            for item in child:
+                if item.tag == p_tag:
+                    paragraphs.append(item)
+        elif child.tag == p_tag:
+            paragraphs.append(child)
+    return paragraphs
+
+
+def _paragraph_direct_text(paragraph: Any) -> str:
+    """Return text from direct ``hp:run``/``hp:t`` children of *paragraph*."""
+
+    run_tag = f"{_HP_NS}run"
+    t_tag = f"{_HP_NS}t"
+    parts: list[str] = []
+    for child in paragraph:
+        if child.tag == run_tag:
+            for node in child:
+                if node.tag == t_tag and node.text:
+                    parts.append(node.text)
+        elif child.tag == t_tag and child.text:
+            parts.append(child.text)
+    return "".join(parts).strip()
+
+
+def _numbered_fill_target_pairs(document: Any) -> list[tuple[Any, dict[str, Any]]]:
+    """Internal implementation returning ``(paragraph_element, summary_dict)`` pairs."""
+
+    found: list[tuple[Any, dict[str, Any]]] = []
+    styles = getattr(document, "styles", None)
+    shapes: dict[str, Any] = {}
+    for index, section in enumerate(getattr(document, "sections", ())):
+        root = section.element
+        if next(root.iter(f"{_HP_NS}linesegarray"), None) is None:
+            continue  # never laid out by Hancom: nothing tells a filled paragraph from the rest
+        for cell in root.iter(f"{_HP_NS}tc"):
+            for paragraph in _cell_direct_paragraphs(cell):
+                if paragraph.find(f"{_HP_NS}linesegarray") is not None:
+                    continue
+                text = _paragraph_direct_text(paragraph)
+                ref = paragraph.get("paraPrIDRef")
+                if not text or ref is None or styles is None:
+                    continue
+                if ref not in shapes:
+                    shapes[ref] = getattr(styles.paragraph_property(ref), "heading", None)
+                heading = shapes[ref]
+                head = _LIST_HEADS.get(str(getattr(heading, "type", "") or "").upper())
+                if head is None:
+                    continue
+                found.append((
+                    paragraph,
+                    {
+                        "paragraphId": paragraph.get("id"),
+                        "section": index,
+                        "text": text[:40],
+                        "head": head,
+                        "level": int(getattr(heading, "level", 0) or 0) + 1,
+                    },
+                ))
+    return found
+
+
 def numbered_fill_targets(document: Any) -> list[dict[str, Any]]:
     """Table cell paragraphs this write filled whose paragraph shape has a number, bullet or outline head:
     Hancom draws a number such as ``가)`` or ``1)`` before the value, which no text extraction shows (a filled
@@ -793,35 +862,7 @@ def numbered_fill_targets(document: Any) -> list[dict[str, Any]]:
     paragraph whose text it changes. Each entry: ``paragraphId``, ``section`` (from 0), ``text`` (the first
     40 characters), ``head`` (outline, number or bullet) and ``level``."""
 
-    found: list[dict[str, Any]] = []
-    styles = getattr(document, "styles", None)
-    shapes: dict[str, Any] = {}
-    for index, section in enumerate(getattr(document, "sections", ())):
-        root = section.element
-        if next(root.iter(f"{_HP_NS}linesegarray"), None) is None:
-            continue  # never laid out by Hancom: nothing tells a filled paragraph from the rest
-        for cell in root.iter(f"{_HP_NS}tc"):
-            for paragraph in cell.iter(f"{_HP_NS}p"):
-                if paragraph.find(f"{_HP_NS}linesegarray") is not None:
-                    continue
-                text = "".join(t.text or "" for t in paragraph.iter(f"{_HP_NS}t")).strip()
-                ref = paragraph.get("paraPrIDRef")
-                if not text or ref is None or styles is None:
-                    continue
-                if ref not in shapes:
-                    shapes[ref] = getattr(styles.paragraph_property(ref), "heading", None)
-                heading = shapes[ref]
-                head = _LIST_HEADS.get(str(getattr(heading, "type", "") or "").upper())
-                if head is None:
-                    continue
-                found.append({
-                    "paragraphId": paragraph.get("id"),
-                    "section": index,
-                    "text": text[:40],
-                    "head": head,
-                    "level": int(getattr(heading, "level", 0) or 0) + 1,
-                })
-    return found
+    return [entry for _, entry in _numbered_fill_target_pairs(document)]
 
 
 def numbered_fill_warning(entry: dict[str, Any]) -> str:

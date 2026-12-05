@@ -13,6 +13,7 @@ import stat
 import sys
 import tempfile
 from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass, replace
 from functools import lru_cache
 from pathlib import Path, PurePath, PureWindowsPath
@@ -2033,6 +2034,48 @@ class PublishReceipt:
     replaced: bool
     written: bool
     publication: WorkspaceOutputGuard | None = None
+
+
+_ACTIVE_WORKSPACE_RESOLVER: ContextVar[WorkspaceResolver | None] = ContextVar(
+    "hwpx_active_workspace_resolver", default=None
+)
+
+
+def current_workspace_resolver() -> WorkspaceResolver | None:
+    """Return the active request-scoped workspace resolver, if any."""
+
+    return _ACTIVE_WORKSPACE_RESOLVER.get()
+
+
+@contextmanager
+def active_workspace_resolver(resolver: WorkspaceResolver) -> Iterator[None]:
+    """Bind *resolver* for downstream helpers that preserve a frozen signature."""
+
+    token = _ACTIVE_WORKSPACE_RESOLVER.set(resolver)
+    try:
+        yield
+    finally:
+        _ACTIVE_WORKSPACE_RESOLVER.reset(token)
+
+
+def guard_workspace_output(storage: Any, target: Path) -> Path:
+    """Bind *target* to an authorized symlink-free parent when local storage supports guards."""
+
+    if hasattr(storage, "capture_output_guard"):
+        return storage.capture_output_guard(target, create_parents=True).path
+    return target
+
+
+def publish_workspace_artifact(storage: Any, target: Path, data: bytes) -> Path:
+    """Publish non-document artifact bytes atomically through the storage output guard."""
+
+    if hasattr(storage, "capture_output_guard") and hasattr(storage, "atomic_publish_bytes"):
+        guard = storage.capture_output_guard(target, create_parents=True)
+        storage.atomic_publish_bytes(guard, data)
+        return guard.path
+    target.parent.mkdir(parents=True, exist_ok=True)
+    replace_file_bytes(target, data)
+    return target
 
 
 def publish_document_bytes(

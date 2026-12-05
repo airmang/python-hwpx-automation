@@ -9,8 +9,10 @@ import hashlib
 import logging
 import os
 import re
+import shutil
 import tempfile
 import threading
+import weakref
 import zipfile
 from collections import OrderedDict
 from dataclasses import dataclass, field
@@ -306,6 +308,9 @@ class LocalDocumentStorage:
             os.close(tmp_fd)
             with quality_contract.collect_save_receipts() as receipts:
                 report = quality_contract.save_through_pipeline(document, tmp_path, quality=quality)
+            # The gate already checked these exact bytes (audit EFF-08/15): take its verdict over
+            # instead of running the same three checks again on them.
+            take_over_gate_verdict(tmp_path, receipts)
             verification_report = build_hwpx_verification_report(tmp_path, pre_save_snapshot)
             if not verification_report["openSafety"]["ok"]:
                 raise RuntimeError(
@@ -573,6 +578,21 @@ class HttpDocumentStorage:
         )
         self._cache_dir = Path(tempfile.mkdtemp(prefix="hwpx_http_cache_"))
         self._cache: Dict[str, Path] = {}
+        self._cache_finalizer = weakref.finalize(
+            self, shutil.rmtree, str(self._cache_dir), True
+        )
+
+    def close(self) -> None:
+        """Remove the temporary cache directory created for this HTTP storage."""
+
+        self._cache.clear()
+        self._cache_finalizer()
+
+    def __enter__(self) -> HttpDocumentStorage:
+        return self
+
+    def __exit__(self, exc_type: Any, exc: Any, tb: Any) -> None:
+        self.close()
 
     def resolve_path(self, path: str, *, must_exist: bool = True) -> Path:
         # HTTP storage treats the provided path as an opaque identifier.
@@ -837,24 +857,7 @@ def _compute_hwpx_open_safety_report(
     else:
         try:
             assert validate_package is not None
-            assert is_editor_open_blocking_issue is not None
-            package_report = validate_package(source)
-            package_errors = _issue_messages(package_report, "errors")
-            blocking_issues = [
-                issue for issue in package_report.errors if is_editor_open_blocking_issue(issue)
-            ]
-            advisory_issues = [
-                issue for issue in package_report.errors if not is_editor_open_blocking_issue(issue)
-            ]
-            blocking_package_errors = [str(issue) for issue in blocking_issues]
-            compatibility_warnings = [str(issue) for issue in advisory_issues]
-            package_payload = {
-                "ok": not blocking_package_errors,
-                "validatorOk": bool(package_report.ok),
-                "errors": blocking_package_errors,
-                "warnings": [*_issue_messages(package_report, "warnings"), *compatibility_warnings],
-                "validatorErrors": package_errors,
-            }
+            package_payload = _package_payload(validate_package(source))
         except Exception as exc:  # noqa: BLE001
             package_payload = {
                 "ok": False,
@@ -865,12 +868,7 @@ def _compute_hwpx_open_safety_report(
             }
 
     try:
-        document_report = validate_document_path(source)
-        document_payload = {
-            "ok": bool(document_report.ok),
-            "errors": _issue_messages(document_report, "errors"),
-            "warnings": _issue_messages(document_report, "warnings"),
-        }
+        document_payload = _document_payload(validate_document_path(source))
     except Exception as exc:  # noqa: BLE001
         document_payload = {
             "ok": False,
@@ -887,6 +885,103 @@ def _compute_hwpx_open_safety_report(
     except Exception as exc:  # noqa: BLE001
         reopen_payload = {"ok": False, "error": str(exc)}
 
+    return _open_safety_payload(package_payload, document_payload, reopen_payload)
+
+
+def _package_payload(package_report: Any) -> Dict[str, Any]:
+    assert is_editor_open_blocking_issue is not None
+    package_errors = _issue_messages(package_report, "errors")
+    blocking_issues = [
+        issue for issue in package_report.errors if is_editor_open_blocking_issue(issue)
+    ]
+    advisory_issues = [
+        issue for issue in package_report.errors if not is_editor_open_blocking_issue(issue)
+    ]
+    blocking_package_errors = [str(issue) for issue in blocking_issues]
+    compatibility_warnings = [str(issue) for issue in advisory_issues]
+    return {
+        "ok": not blocking_package_errors,
+        "validatorOk": bool(package_report.ok),
+        "errors": blocking_package_errors,
+        "warnings": [*_issue_messages(package_report, "warnings"), *compatibility_warnings],
+        "validatorErrors": package_errors,
+    }
+
+
+def _document_payload(document_report: Any) -> Dict[str, Any]:
+    return {
+        "ok": bool(document_report.ok),
+        "errors": _issue_messages(document_report, "errors"),
+        "warnings": _issue_messages(document_report, "warnings"),
+    }
+
+
+# The checks python-hwpx's own save gate runs, as this module imported them. A saved archive's
+# verdict is taken over from the gate only while these are still the ones in use here.
+_ENGINE_OPEN_SAFETY_CHECKS = (validate_package, is_editor_open_blocking_issue, validate_document_path, open_document)
+
+
+def remember_open_safety_from_save(data: bytes, gate_report: Any) -> bool:
+    """Take over the save gate's open-safety verdict for the archive it just wrote.
+
+    ``doc.save`` runs python-hwpx's ``validate_editor_open_safety`` on the archive it writes --
+    the package check, the document check and a reopen, the three checks
+    :func:`build_hwpx_open_safety_report` runs -- and returns that report as
+    ``MutationReport.editor_open_safety``, bound to those bytes by their digest. Checking the
+    same bytes again only repeats the work, so a passing report is remembered under *data*'s
+    key, as if this module had computed it. Nothing is remembered for a failing or missing
+    report, or while any of the checks here has been replaced (a test double, a reloaded
+    module): then the next check runs in full. Returns whether the verdict was taken over.
+    """
+
+    if gate_report is None or not getattr(gate_report, "ok", False):
+        return False
+    if not data.startswith(b"PK\x03\x04"):
+        # An .hwp save's report is about the HWPX it was made from, not these bytes.
+        return False
+    current =(validate_package, is_editor_open_blocking_issue, validate_document_path, open_document)
+    if any(now is not then for now, then in zip(current, _ENGINE_OPEN_SAFETY_CHECKS)):
+        return False
+    if validate_package is None or is_editor_open_blocking_issue is None:
+        return False
+    package_report = getattr(gate_report, "validate_package", None)
+    document_report = getattr(gate_report, "validate_document", None)
+    if package_report is None or document_report is None or not getattr(gate_report, "reopen_ok", False):
+        return False
+    report = _open_safety_payload(
+        _package_payload(package_report),
+        _document_payload(document_report),
+        {"ok": True, "error": None},
+    )
+    if not report["ok"]:
+        return False
+    key = _open_safety_memo_key(data)
+    with _OPEN_SAFETY_MEMO_LOCK:
+        _OPEN_SAFETY_MEMO[key] = copy.deepcopy(report)
+        _OPEN_SAFETY_MEMO.move_to_end(key)
+        while len(_OPEN_SAFETY_MEMO) > _OPEN_SAFETY_MEMO_LIMIT:
+            _OPEN_SAFETY_MEMO.popitem(last=False)
+    return True
+
+
+def take_over_gate_verdict(path: Path, receipts: Any) -> bool:
+    """:func:`remember_open_safety_from_save` for the file a ``doc.save`` in a
+    ``collect_save_receipts()`` block just wrote at *path* (its last receipt)."""
+
+    if not receipts:
+        return False
+    try:
+        data = Path(path).read_bytes()
+    except OSError:
+        return False
+    return remember_open_safety_from_save(data, getattr(receipts[-1], "editor_open_safety", None))
+
+
+def _open_safety_payload(
+    package_payload: Dict[str, Any],
+    document_payload: Dict[str, Any],
+    reopen_payload: Dict[str, Any],
+) -> Dict[str, Any]:
     ok = bool(package_payload["ok"] and document_payload["ok"] and reopen_payload["ok"])
     failures: List[str] = []
     if not package_payload["ok"]:

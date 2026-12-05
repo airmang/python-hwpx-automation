@@ -88,9 +88,13 @@ def _template_formfit_baseline_arg(baseline: dict | str) -> dict | str:
     if isinstance(baseline, dict):
         return baseline
     text = str(baseline or "").strip()
-    if text.endswith(".json") or Path(text).exists():
+    if text.endswith(".json") or "/" in text or "\\" in text:
         return resolve_path(text)
-    return text
+    try:
+        candidate = resolve_path(text)
+    except Exception:
+        return text
+    return candidate if Path(candidate).exists() else text
 
 
 def _confined_formfit_analysis(analysis: Any) -> dict | None:
