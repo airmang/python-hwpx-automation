@@ -354,8 +354,9 @@ class RemoteDocumentClient(Protocol):
 #: The one package error the open gate admits. python-hwpx reports a section whose
 #: ``hp:secPr`` sits in a later paragraph than its first one with this code in the
 #: message (6.x's ``section.insert_paragraphs(0, ...)`` left files that way). Such a
-#: file opens and reads as it is, and python-hwpx 7.0.2 moves the settings back to
-#: the first paragraph when the document is saved.
+#: file opens and reads as it is: Hancom starts a new section at that paragraph.
+#: python-hwpx 7.0.2 through 7.1.x report it as a package error and move the settings
+#: to the first paragraph when saving; after python-hwpx#912 it is a warning and kept.
 _SECTION_SETTINGS_NOT_FIRST_MARKER = "(section-properties-not-first)"
 
 
@@ -404,8 +405,9 @@ def require_hwpx_editor_open_safe(
     """Fail only on conditions expected to stop an editor from opening HWPX.
 
     A file whose only package error is ``section-properties-not-first`` is admitted
-    (the returned report still says ``ok: False``): read tools read it, and a save
-    through python-hwpx 7.0.2 moves the settings to the first paragraph. Any other
+    (the returned report still says ``ok: False``; after python-hwpx#912 the shape is a
+    warning and the report says ``ok: True``): read tools read it, and a save keeps or
+    moves the settings as the installed python-hwpx does. Any other
     failure is refused as ``DOCUMENT_OPEN_FAILED``, whose suggestion names
     ``repair_hwpx``; the error carries no path and none of the validators' text.
     """
