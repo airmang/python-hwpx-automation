@@ -73,7 +73,7 @@ EXPECTED_SERVICE_LINES = {
     # local rebuilding went away (208 -> 199).
     # 8.0: add_shape/add_control went away (python-hwpx 7.0 refuses to save the
     # bare elements they appended) (199 -> 169).
-    "media.py": 169,
+    "media.py": 165,  # inline images decode in the builder core, bounded like workspace images
     # WP-F: add_memo/fill now create the host paragraph explicitly before
     # calling notes.add_memo(anchor=...), which has no auto-create fallback
     # (unlike 5.x's add_memo_with_anchor(paragraph=None)).
@@ -85,12 +85,12 @@ EXPECTED_SERVICE_LINES = {
     # repair_hwpx refuses an .hwp already at its output, with overwrite too (164 -> 166).
     # #241: core's repair writes into a private temporary folder and the publish module puts
     # the result at the output (a document already there stays as .bak) (166 -> 178).
-    "package_validation.py": 186,  # repair_hwpx publishes through the workspace resolver with an if_exists policy
+    "package_validation.py": 205,  # repair_hwpx publishes through the workspace resolver with an if_exists policy; caller limits are clamped
     "planning.py": 201,
     # S-108: canonical Chrome-path guidance names the 6.x fallback explicitly.
     # 8.0: the layout preview moved into this package (hwpx_automation.preview),
     # so the branches for a core without it went away (585 -> 549).
-    "preview_export.py": 551,  # 087: page count is an estimate; preview artifacts publish through the workspace guard
+    "preview_export.py": 560,  # 087: page count is an estimate; preview artifacts publish through the workspace guard; screenshots are staged then published
     "read_query.py": 606,
     # Receipt-truthfulness repair: the written verification report copied the
     # domain payload's preservation claim verbatim, so an incoherent payload

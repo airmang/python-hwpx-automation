@@ -24,6 +24,16 @@ from .context import DocumentContext
 
 logger = logging.getLogger("hwpx_automation.hwpx_ops")
 
+_MAX_REPAIR_ENTRY_SIZE = 64 * 1024 * 1024
+_MAX_REPAIR_TOTAL_SIZE = 512 * 1024 * 1024
+_MAX_REPAIR_SOURCE_SIZE = 128 * 1024 * 1024
+
+
+def _clamp_repair_limit(value: int, *, name: str, ceiling: int) -> int:
+    if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
+        raise ValueError(f"{name} must be a positive integer")
+    return min(value, ceiling)
+
 
 class PackageValidationService:
     def __init__(self, context: DocumentContext) -> None:
@@ -52,8 +62,17 @@ class PackageValidationService:
         overwrite: bool = False,
         max_entry_size: int = 64 * 1024 * 1024,
         max_total_size: int = 512 * 1024 * 1024,
-        max_source_size: int = 512 * 1024 * 1024,
+        max_source_size: int = 128 * 1024 * 1024,
     ) -> Dict[str, Any]:
+        effective_entry_size = _clamp_repair_limit(
+            max_entry_size, name="max_entry_size", ceiling=_MAX_REPAIR_ENTRY_SIZE
+        )
+        effective_total_size = _clamp_repair_limit(
+            max_total_size, name="max_total_size", ceiling=_MAX_REPAIR_TOTAL_SIZE
+        )
+        effective_source_size = _clamp_repair_limit(
+            max_source_size, name="max_source_size", ceiling=_MAX_REPAIR_SOURCE_SIZE
+        )
         try:
             from hwpx.tools.package_validator import validate_editor_open_safety
             from hwpx.tools.package_validator import validate_package
@@ -83,17 +102,17 @@ class PackageValidationService:
                     source_path,
                     staged,
                     overwrite=overwrite,
-                    max_entry_size=max_entry_size,
-                    max_total_size=max_total_size,
-                    max_source_size=max_source_size,
+                    max_entry_size=effective_entry_size,
+                    max_total_size=effective_total_size,
+                    max_source_size=effective_source_size,
                 )
             else:
                 result = repair_repack(
                     source_path,
                     staged,
                     overwrite=overwrite,
-                    max_entry_size=max_entry_size,
-                    max_total_size=max_total_size,
+                    max_entry_size=effective_entry_size,
+                    max_total_size=effective_total_size,
                 )
             if staged != output_path:
                 publish_document_file(

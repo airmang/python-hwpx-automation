@@ -44,6 +44,7 @@ class RemoteRenderClientV2:
         timeout: float = 30,
         allow_insecure_loopback: bool = False,
         allow_private_network: bool = False,
+        max_response_bytes: int = 128 * 1024 * 1024,
     ) -> None:
         parsed = urlparse(base_url)
         if transport_auth not in {"mtls", "signed_https"}:
@@ -81,6 +82,9 @@ class RemoteRenderClientV2:
         self.transport_auth = transport_auth
         self._ssl_context = context
         self.timeout = timeout
+        if max_response_bytes <= 0:
+            raise ValueError("max_response_bytes must be positive")
+        self.max_response_bytes = max_response_bytes
         self._network_policy = NetworkPolicy(
             allow_private_network=allow_private_network or allow_insecure_loopback,
             allow_http=insecure_loopback,
@@ -120,11 +124,16 @@ class RemoteRenderClientV2:
                 timeout=self.timeout,
                 context=self._ssl_context,
             ) as response:
-                data = response.read()
+                data = response.read(self.max_response_bytes + 1)
         except HTTPError as exc:
             raise RenderQueueError(
                 f"REMOTE_HTTP_{exc.code}", "remote render queue request failed"
             ) from exc
+        if len(data) > self.max_response_bytes:
+            raise RenderQueueError(
+                "REMOTE_RESPONSE_TOO_LARGE",
+                f"remote render response exceeded {self.max_response_bytes} bytes",
+            )
         return data if raw else json.loads(data)
 
     def capabilities(self) -> dict[str, object]:

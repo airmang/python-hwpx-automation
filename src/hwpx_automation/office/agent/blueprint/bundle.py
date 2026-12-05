@@ -194,10 +194,21 @@ def write_blueprint_bundle(
     overwrite: bool = False,
 ) -> BlueprintBundle:
     """Atomically write one deterministic bundle and return its validated view."""
+    from ....workspace import current_workspace_resolver
 
     path = Path(destination)
     if path.suffix.casefold() != ".hwpxbp":
         raise _error("invalid_syntax", "blueprint output must use .hwpxbp", target="output")
+    resolver = current_workspace_resolver()
+    if resolver is not None:
+        guard = resolver.capture_output(path, create_parents=True)
+        if guard.target_existed and not overwrite:
+            raise _error("identity_collision", "blueprint output already exists", target=str(guard.path))
+        data = build_blueprint_bundle(manifest, assets)
+        resolver.atomic_publish_bytes(guard, data)
+        return read_blueprint_bundle(data)
+    if os.path.islink(path):
+        raise _error("invalid_syntax", "blueprint output must not be a symlink", target=str(path))
     if path.exists() and not overwrite:
         raise _error("identity_collision", "blueprint output already exists", target=str(path))
     data = build_blueprint_bundle(manifest, assets)
@@ -208,6 +219,8 @@ def write_blueprint_bundle(
             handle.write(data)
             handle.flush()
             os.fsync(handle.fileno())
+        if os.path.islink(path):
+            raise _error("invalid_syntax", "blueprint output must not be a symlink", target=str(path))
         if path.exists() and not overwrite:
             raise _error("identity_collision", "blueprint output already exists", target=str(path))
         os.replace(temp_name, path)

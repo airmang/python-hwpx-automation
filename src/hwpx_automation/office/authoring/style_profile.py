@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import copy
 import json
+import os
 from collections.abc import Mapping, Sequence
 from datetime import datetime, timezone
 from pathlib import Path
@@ -407,8 +408,22 @@ def _load_registry(path: Path) -> dict[str, Any]:
 
 
 def _write_registry(path: Path, registry: Mapping[str, Any]) -> None:
+    from ...workspace import WorkspaceResolver, current_workspace_resolver, replace_file_bytes
+
+    data = (json.dumps(registry, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
+    resolver = current_workspace_resolver()
+    if resolver is None:
+        env_resolver = WorkspaceResolver.from_environment()
+        if path == env_resolver.primary_root / ".hwpx" / "template_registry.json":
+            resolver = env_resolver
+    if resolver is not None:
+        guard = resolver.capture_output(path, create_parents=True)
+        resolver.atomic_publish_bytes(guard, data)
+        return
+    if os.path.islink(path):
+        raise ValueError(f"refusing to overwrite symlink registry path: {path}")
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(registry, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    replace_file_bytes(path, data)
 
 
 def _most_common_mapping(values: Sequence[Mapping[str, Any]]) -> dict[str, Any]:

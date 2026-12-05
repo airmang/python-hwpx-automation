@@ -201,6 +201,30 @@ class ScopedIdempotencyStore(MutableMapping[str, Any]):
         return sum(1 for _ in self)
 
 
+def _mask_agent_document_runs(document: HwpxAgentDocument) -> None:
+    """Mask every paragraph's sibling run records together before slicing or projection."""
+
+    from .handlers._shared import _mask_texts_as_one
+
+    records = document._records
+    for record in document.records:
+        if record.kind != "paragraph":
+            continue
+        run_records = [
+            records[child_path]
+            for child_path in record.child_paths
+            if child_path in records and records[child_path].kind == "run"
+        ]
+        if not run_records:
+            continue
+        masked_texts = _mask_texts_as_one(
+            [str(run_rec.summary.get("text", "")) for run_rec in run_records]
+        )
+        for run_rec, masked_text in zip(run_records, masked_texts):
+            run_rec.summary["text"] = masked_text
+            run_rec.search_text = masked_text
+
+
 def read_document_node(
     filename: str,
     *,
@@ -208,14 +232,32 @@ def read_document_node(
     depth: int,
     child_limit: int,
     expected_revision: str | None,
+    mask: bool = False,
 ) -> dict[str, Any]:
     with HwpxAgentDocument.open(filename) as document:
-        return document.get(
+        if mask:
+            _mask_agent_document_runs(document)
+        node = document.get(
             path,
             depth=depth,
             child_limit=child_limit,
             expected_revision=expected_revision,
-        ).to_dict()
+        )
+        payload = node.to_dict()
+        if mask and node.kind == "text" and "/text[" in node.path:
+            parent_path = node.path.rsplit("/text[", 1)[0]
+            parent_record = document._records.get(parent_path)
+            if parent_record is not None and parent_record.kind == "paragraph":
+                from .handlers._shared import _mask_texts_as_one
+
+                full_text = str(parent_record.native.text or "")
+                start = int(payload["summary"].get("start", 0))
+                end = int(payload["summary"].get("end", len(full_text)))
+                masked_parts = _mask_texts_as_one(
+                    [full_text[:start], full_text[start:end], full_text[end:]]
+                )
+                payload["summary"]["text"] = masked_parts[1]
+        return payload
 
 
 def query_document_node_records(
@@ -226,8 +268,11 @@ def query_document_node_records(
     node_depth: int,
     child_limit: int,
     expected_revision: str | None,
+    mask: bool = False,
 ) -> dict[str, Any]:
     with HwpxAgentDocument.open(filename) as document:
+        if mask:
+            _mask_agent_document_runs(document)
         return document.query(
             selector,
             limit=limit,

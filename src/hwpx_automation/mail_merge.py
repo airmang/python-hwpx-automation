@@ -691,12 +691,43 @@ def _is_missing(value: Any) -> bool:
     return value is None or str(value) == ""
 
 
+_FILENAME_PLACEHOLDER_RE = re.compile(r"\{([^{}]*)\}")
+_SAFE_FORMAT_SPEC_RE = re.compile(r"^(0)?([1-9]\d?)d?$")
+_MAX_FORMAT_WIDTH = 16
+
+
 def _format_filename(pattern: str, *, row: Mapping[str, Any], index: int) -> str:
     values = _FormatValues(row, index=index)
-    try:
-        filename = pattern.format_map(values)
-    except (KeyError, ValueError):
-        filename = f"{index:03d}.hwpx"
+
+    def _replace(match: re.Match[str]) -> str:
+        expr = match.group(1)
+        if not expr:
+            raise ValueError("empty placeholder in filename_pattern")
+        if ":" in expr:
+            key, spec = expr.split(":", 1)
+        else:
+            key, spec = expr, ""
+        if not key or any(ch in key for ch in ".[]!"):
+            raise ValueError(f"unsupported placeholder key in filename_pattern: {key!r}")
+        raw_value = values[key]
+        if not spec:
+            return str(raw_value)
+        spec_match = _SAFE_FORMAT_SPEC_RE.fullmatch(spec)
+        if spec_match is None:
+            raise ValueError(f"unsupported format specifier in filename_pattern: {spec!r}")
+        zero_pad = bool(spec_match.group(1))
+        width = int(spec_match.group(2))
+        if width < 1 or width > _MAX_FORMAT_WIDTH:
+            raise ValueError(f"filename_pattern format width must be 1..{_MAX_FORMAT_WIDTH}")
+        try:
+            numeric = int(raw_value)
+        except (TypeError, ValueError) as exc:
+            raise ValueError(f"numeric format specifier requires integer value for {key!r}") from exc
+        return f"{numeric:0{width}d}" if zero_pad else f"{numeric:{width}d}"
+
+    filename = _FILENAME_PLACEHOLDER_RE.sub(_replace, pattern)
+    if "{" in filename or "}" in filename:
+        raise ValueError("unmatched brace in filename_pattern")
     name = Path(str(filename)).name.strip() or f"{index:03d}.hwpx"
     return _SAFE_FILENAME_RE.sub("_", name)
 

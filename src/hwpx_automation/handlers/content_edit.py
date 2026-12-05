@@ -817,7 +817,7 @@ def insert_picture(
         return guard
     target_path = resolve_path(output) if output else path
     doc = open_doc(path)
-    image_data = _decode_image_base64(image_base64)
+    image_data = _decode_image_base64(image_base64, image_format=image_format)
     doc.add_picture(
         image_data,
         image_format,
@@ -879,7 +879,7 @@ def replace_picture(
         _validate_workspace_image(image_data, image_format)
     else:
         assert image_base64 is not None
-        image_data = _decode_image_base64(image_base64)
+        image_data = _decode_image_base64(image_base64, image_format=image_format)
     doc = open_doc(path)
     # media.replace_picture now returns a frozen PictureReplacement (design
     # §2.4) whose own .to_dict() uses different field names than this op's

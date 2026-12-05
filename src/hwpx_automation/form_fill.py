@@ -496,6 +496,24 @@ def _normalize_canonical_input(payload: dict[str, Any]) -> dict[str, Any]:
     return normalized
 
 
+_MAX_DOCX_DOCUMENT_XML_BYTES = 64 * 1024 * 1024
+
+
+def _read_docx_member_bounded(archive: zipfile.ZipFile, name: str, *, max_bytes: int) -> bytes:
+    chunks: list[bytes] = []
+    total = 0
+    with archive.open(name, "r") as handle:
+        while True:
+            block = handle.read(65536)
+            if not block:
+                break
+            total += len(block)
+            if total > max_bytes:
+                raise ValueError(f"input_docx {name} exceeds maximum size of {max_bytes} bytes")
+            chunks.append(block)
+    return b"".join(chunks)
+
+
 def _canonical_input_from_docx(path: str) -> dict[str, Any]:
     docx_path = Path(path)
     if docx_path.suffix.lower() != ".docx":
@@ -504,7 +522,9 @@ def _canonical_input_from_docx(path: str) -> dict[str, Any]:
         raise ValueError("input_docx is not a valid DOCX zip package; provide input_json instead")
     try:
         with zipfile.ZipFile(docx_path) as archive:
-            xml = archive.read("word/document.xml")
+            xml = _read_docx_member_bounded(
+                archive, "word/document.xml", max_bytes=_MAX_DOCX_DOCUMENT_XML_BYTES
+            )
     except KeyError as exc:
         raise ValueError("input_docx does not contain word/document.xml; provide input_json instead") from exc
 

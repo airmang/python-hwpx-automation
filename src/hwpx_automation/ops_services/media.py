@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import base64
-import binascii
 import logging
 from typing import Any, Dict, Optional
 
@@ -28,14 +26,12 @@ class MediaService:
         self._context = context
         self._save = save
 
-    def _decode_image_base64(self, image_base64: str) -> bytes:
-        try:
-            payload = base64.b64decode((image_base64 or "").strip(), validate=True)
-        except (binascii.Error, ValueError) as exc:
-            raise ValueError("invalid image_base64 payload") from exc
-        if not payload:
-            raise ValueError("image_base64 decoded to empty payload")
-        return payload
+    def _decode_image_base64(
+        self, image_base64: str, image_format: str | None = None
+    ) -> bytes:
+        from ..office.authoring.builder.core import decode_image_base64
+
+        return decode_image_base64(image_base64, image_format=image_format)
 
     def _id_integrity_payload(self, document: HwpxDocument) -> Dict[str, Any]:
         report = check_id_integrity(document)
@@ -68,7 +64,7 @@ class MediaService:
             else resolved
         )
         document.add_picture(
-            self._decode_image_base64(image_base64),
+            self._decode_image_base64(image_base64, image_format=image_format),
             image_format,
             width=width,
             height=height,
@@ -130,7 +126,7 @@ class MediaService:
         # which existing callers/tests depend on, so rebuild that exact shape
         # from the new object instead of using PictureReplacement.to_dict().
         replacement = document.media.replace_picture(
-            self._decode_image_base64(image_base64),
+            self._decode_image_base64(image_base64, image_format=image_format),
             image_format,
             index=picture_index,
             old_item_id=binary_item_id_ref,

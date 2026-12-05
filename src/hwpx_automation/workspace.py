@@ -2111,6 +2111,8 @@ def publish_document_bytes(
     refuse_existing_hwp_overwrite(path)
     if if_exists not in {"backup", "refuse", "replace"}:
         raise ValueError(f"unknown if_exists policy: {if_exists!r}")
+    if guard is None and resolver is None:
+        resolver = current_workspace_resolver()
     if guard is None and resolver is not None:
         guard = resolver.capture_output(path, create_parents=create_parents)
         path = guard.path

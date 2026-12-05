@@ -503,6 +503,7 @@ class _RestDocumentClient:
     timeout: float | None
     headers: Mapping[str, str]
     allow_private_network: bool | None = None
+    max_response_bytes: int = 128 * 1024 * 1024
     _network_policy: NetworkPolicy = field(init=False, repr=False)
     _opener: Any = field(init=False, repr=False)
 
@@ -523,13 +524,18 @@ class _RestDocumentClient:
             req.add_header(key, value)
         try:
             with self._opener.open(req, timeout=self.timeout) as response:
-                return response.read()
+                data = response.read(self.max_response_bytes + 1)
         except error.HTTPError as exc:
             if exc.code == 404:
                 raise FileNotFoundError(path) from exc
             raise RuntimeError(f"HTTP download failed: {exc}") from exc
         except error.URLError as exc:
             raise RuntimeError(f"HTTP download failed: {exc}") from exc
+        if len(data) > self.max_response_bytes:
+            raise ValueError(
+                f"HTTP download exceeded maximum size of {self.max_response_bytes} bytes"
+            )
+        return data
 
     def upload(self, path: str, data: bytes) -> None:
         url = self._build_url(path)
@@ -1071,6 +1077,25 @@ def build_hwpx_verification_report(
     }
 
 
+_MAX_SNAPSHOT_MEMBER_BYTES = 64 * 1024 * 1024
+_MAX_SNAPSHOT_TOTAL_BYTES = 256 * 1024 * 1024
+
+
+def _read_zip_member_bounded(archive: zipfile.ZipFile, name: str, *, max_bytes: int) -> bytes:
+    chunks: list[bytes] = []
+    total = 0
+    with archive.open(name, "r") as handle:
+        while True:
+            block = handle.read(65536)
+            if not block:
+                break
+            total += len(block)
+            if total > max_bytes:
+                raise ValueError(f"HWPX member {name!r} exceeds inspection size limit")
+            chunks.append(block)
+    return b"".join(chunks)
+
+
 def _collect_hwpx_snapshot(source: HwpxVerificationSource) -> Dict[str, Any]:
     missing_files: List[str] = []
     section_reports: List[Dict[str, Any]] = []
@@ -1094,8 +1119,13 @@ def _collect_hwpx_snapshot(source: HwpxVerificationSource) -> Dict[str, Any]:
 
         section_names = sorted(name for name in names if _SECTION_XML_RE.match(name))
         totals["sections"] = len(section_names)
+        cumulative_bytes = 0
         for section_name in section_names:
-            xml_text = archive.read(section_name).decode("utf-8", errors="replace")
+            remaining = _MAX_SNAPSHOT_TOTAL_BYTES - cumulative_bytes
+            member_limit = min(_MAX_SNAPSHOT_MEMBER_BYTES, remaining)
+            raw_xml = _read_zip_member_bounded(archive, section_name, max_bytes=member_limit)
+            cumulative_bytes += len(raw_xml)
+            xml_text = raw_xml.decode("utf-8", errors="replace")
             section_index = int(section_name.removeprefix("Contents/section").removesuffix(".xml"))
             placeholder_examples: List[str] = []
             placeholder_count = 0
