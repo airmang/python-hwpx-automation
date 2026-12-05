@@ -264,7 +264,6 @@ class DurableRenderQueue:
             max_uncompressed_bytes=self.policy.max_uncompressed_bytes,
         )
         validate_render_input(inspection, self.policy)
-        source_path = self.content.put(data, job.source_content_hash)
         now = utcnow()
         queued = RenderReceiptV2(
             job_id=job.job_id,
@@ -290,6 +289,7 @@ class DurableRenderQueue:
                     raise RenderQueueError("IDEMPOTENCY_CONFLICT", "idempotency key or job id reused")
                 con.commit()
                 return self._receipt_from_row(existing)
+            source_path = self.content.put(data, job.source_content_hash)
             con.execute(
                 """INSERT INTO render_jobs
                 (job_id,workflow_id,idempotency_key,input_hash,job_json,source_path,state,receipt_json,created_at,updated_at)
@@ -513,12 +513,18 @@ class DurableRenderQueue:
                 (_iso(cutoff),),
             ).rowcount
             con.commit()
-        for row in rows:
-            path = Path(row["source_path"])
+        unique_paths = {Path(row["source_path"]) for row in rows}
+        if unique_paths:
             with self._connect() as con:
-                referenced = con.execute("SELECT 1 FROM render_jobs WHERE source_path=? LIMIT 1", (str(path),)).fetchone()
-            if not referenced:
-                path.unlink(missing_ok=True)
+                con.execute("BEGIN IMMEDIATE")
+                for path in unique_paths:
+                    referenced = con.execute(
+                        "SELECT 1 FROM render_jobs WHERE source_path=? LIMIT 1",
+                        (str(path),),
+                    ).fetchone()
+                    if not referenced:
+                        path.unlink(missing_ok=True)
+                con.commit()
         return int(removed)
 
     def _owned_running(self, con: sqlite3.Connection, lease: RenderLease) -> sqlite3.Row:

@@ -1176,7 +1176,6 @@ class MacHancomOracle(RenderBackend):
             if run_timeout is None:
                 return None
             run_timeout = _leave_room_for_hang_probe(run_timeout, deadline)
-            script_timeout = max(1, int(min(self.timeout, run_timeout)))
             # Unique owned document name: a prior render or user document can never
             # be mistaken for this job. Never pre-delete or stage over caller files.
             with tempfile.TemporaryDirectory(prefix="hwpx-render-", dir=out_dir) as folder:
@@ -1184,21 +1183,25 @@ class MacHancomOracle(RenderBackend):
                 staged = Path(folder) / (name + ".hwpx")
                 staged_pdf = staged.with_suffix(".pdf")
                 shutil.copyfile(src, staged)
-                with _mac_script_file(_MAC_BACKEND_SCRIPT) as script:
-                    cmd = [self._osascript, str(script), str(staged), str(staged_pdf), str(script_timeout)]
-                    try:
-                        proc = self._run_render_script(cmd, run_timeout)
-                    except (subprocess.TimeoutExpired, OSError):
-                        # Best-effort cleanup is restricted to our uniquely named
-                        # document. The worker adapter also handles cancellation.
-                        self._close_owned_document(script, staged.name)
-                        self.last_hang = self._hancom_hung(deadline)
+                with _desktop_turn(run_timeout) as left:
+                    if left is None:
                         return None
-                    except BaseException:
-                        # Interrupted (a signal turned into an exception): run() has
-                        # killed osascript; close the document it may have opened.
-                        self._close_owned_document(script, staged.name)
-                        raise
+                    script_timeout = max(1, int(min(self.timeout, left)))
+                    with _mac_script_file(_MAC_BACKEND_SCRIPT) as script:
+                        cmd = [self._osascript, str(script), str(staged), str(staged_pdf), str(script_timeout)]
+                        try:
+                            proc = self._run_render_script(cmd, left)
+                        except (subprocess.TimeoutExpired, OSError):
+                            # Best-effort cleanup is restricted to our uniquely named
+                            # document. The worker adapter also handles cancellation.
+                            self._close_owned_document(script, staged.name)
+                            self.last_hang = self._hancom_hung(deadline)
+                            return None
+                        except BaseException:
+                            # Interrupted (a signal turned into an exception): run() has
+                            # killed osascript; close the document it may have opened.
+                            self._close_owned_document(script, staged.name)
+                            raise
                 answer = (proc.stdout or "").strip()
                 if answer.startswith(_MAC_REFUSED_PREFIX):
                     self.last_refusal = answer[len(_MAC_REFUSED_PREFIX):].strip()
@@ -1260,7 +1263,6 @@ class MacHancomOracle(RenderBackend):
         run_timeout = _clamped_timeout(self.timeout + 60.0, deadline)
         if run_timeout is None:
             return False
-        script_timeout = max(1, int(min(self.timeout, run_timeout)))
         src = os.path.abspath(hwpx_path)
         try:
             before = os.stat(src).st_mtime_ns
@@ -1268,15 +1270,19 @@ class MacHancomOracle(RenderBackend):
             return False
         # Hancom saves this file in place itself; the publish module keeps what it replaced
         # as .bak (no copy of a document Hancom did not change).
-        with _mac_script_file(_MAC_REFRESH_SCRIPT) as script, keeping_replaced_output(src):
-            cmd = [self._osascript, str(script), src, str(script_timeout)]
-            try:
-                proc = subprocess.run(
-                    cmd, capture_output=True, text=True,
-                    timeout=run_timeout, check=False,
-                )
-            except (subprocess.TimeoutExpired, OSError):
+        with _desktop_turn(run_timeout) as left:
+            if left is None:
                 return False
+            script_timeout = max(1, int(min(self.timeout, left)))
+            with _mac_script_file(_MAC_REFRESH_SCRIPT) as script, keeping_replaced_output(src):
+                cmd = [self._osascript, str(script), src, str(script_timeout)]
+                try:
+                    proc = subprocess.run(
+                        cmd, capture_output=True, text=True,
+                        timeout=left, check=False,
+                    )
+                except (subprocess.TimeoutExpired, OSError):
+                    return False
         answer = (proc.stdout or "").strip()
         if answer.startswith(_MAC_REFUSED_PREFIX):
             self.last_refusal = answer[len(_MAC_REFUSED_PREFIX):].strip()

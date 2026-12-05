@@ -345,6 +345,10 @@ PY
 }
 
 _reclaim_stale_refresh_lock() {
+  if [ -d "${REFRESH_RECOVERY_LOCK_DIR}" ] \
+    && [ -n "$(find "${REFRESH_RECOVERY_LOCK_DIR}" -maxdepth 0 -mmin +2 2>/dev/null)" ]; then
+    rmdir "${REFRESH_RECOVERY_LOCK_DIR}" 2>/dev/null || true
+  fi
   if [ ! -d "${REFRESH_LOCK_DIR}" ]; then
     return 0
   fi
@@ -368,7 +372,8 @@ _reclaim_stale_refresh_lock() {
   elif [ ! -f "${REFRESH_LOCK_DIR}/pid" ] \
     && [ -n "$(find "${REFRESH_LOCK_DIR}" -maxdepth 0 -mmin +1 2>/dev/null)" ]; then
     if mkdir "${REFRESH_RECOVERY_LOCK_DIR}" 2>/dev/null; then
-      if [ ! -f "${REFRESH_LOCK_DIR}/pid" ]; then
+      if [ ! -f "${REFRESH_LOCK_DIR}/pid" ] \
+        && [ -n "$(find "${REFRESH_LOCK_DIR}" -maxdepth 0 -mmin +1 2>/dev/null)" ]; then
         stale_lock="${ENV_DIR}/refresh.lock.stale.$$"
         if mv "${REFRESH_LOCK_DIR}" "${stale_lock}" 2>/dev/null; then
           rm -rf "${stale_lock}"
@@ -376,6 +381,12 @@ _reclaim_stale_refresh_lock() {
       fi
       rmdir "${REFRESH_RECOVERY_LOCK_DIR}" 2>/dev/null || true
     fi
+  fi
+}
+
+_cleanup_refresh_lock() {
+  if [ "$(cat "${REFRESH_LOCK_DIR}/pid" 2>/dev/null || true)" = "$$" ]; then
+    rm -rf "${REFRESH_LOCK_DIR}" 2>/dev/null || true
   fi
 }
 
@@ -394,7 +405,7 @@ _run_refresh() {
     exit 0
   fi
   printf '%s\n' "$$" > "${REFRESH_LOCK_DIR}/pid"
-  trap 'rm -rf "${REFRESH_LOCK_DIR}" 2>/dev/null || true' EXIT INT TERM
+  trap _cleanup_refresh_lock EXIT INT TERM
   touch "${STAMP_FILE}"
   current_dir="$(_current_generation)"
   if [ -z "${current_dir}" ]; then
@@ -475,8 +486,12 @@ if [ -z "${current_dir}" ]; then
   acquired=0
   for _attempt in $(seq 1 1200); do
     if [ -d "${RECOVERY_LOCK_DIR}" ]; then
-      sleep 0.1
-      continue
+      if [ -n "$(find "${RECOVERY_LOCK_DIR}" -maxdepth 0 -mmin +2 2>/dev/null)" ]; then
+        rmdir "${RECOVERY_LOCK_DIR}" 2>/dev/null || true
+      else
+        sleep 0.1
+        continue
+      fi
     fi
     if mkdir "${LOCK_DIR}" 2>/dev/null; then
       printf '%s\n' "$$" > "${LOCK_DIR}/pid"

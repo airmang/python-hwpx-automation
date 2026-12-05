@@ -379,7 +379,13 @@ def scan_personal_info(filename: str | None = None, text: str | None = None) -> 
     if text is None:
         if not filename:
             return {"error": "filename 또는 text 중 하나가 필요합니다."}
-        places, not_scanned = _pii_scan_places(open_doc(resolve_path(filename)))
+        doc = open_doc(resolve_path(filename))
+        try:
+            places, not_scanned = _pii_scan_places(doc)
+        finally:
+            close_doc = getattr(doc, "close", None)
+            if callable(close_doc):
+                close_doc()
     else:
         places = {"text": text}
     by_type: dict[str, dict] = {}

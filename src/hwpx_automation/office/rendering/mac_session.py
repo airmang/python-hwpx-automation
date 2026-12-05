@@ -55,9 +55,13 @@ class _OwnedMacOracle(MacHancomOracle):
         try:
             try:
                 stdout, stderr = process.communicate(timeout=timeout)
-            except subprocess.TimeoutExpired:
-                process.kill()
-                process.communicate()
+            except BaseException:
+                if process.poll() is None:
+                    process.kill()
+                try:
+                    process.communicate()
+                except BaseException:
+                    process.wait()
                 raise
             if self.cancelled.is_set():
                 raise OSError("render cancelled")
