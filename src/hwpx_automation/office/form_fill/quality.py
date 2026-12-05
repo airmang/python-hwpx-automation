@@ -32,7 +32,8 @@ pass. Reuses the byte parsers in :mod:`hwpx.table_patch` and the render oracle i
 from __future__ import annotations
 
 import re
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -213,6 +214,15 @@ def detect_overflow_crossings(
     return incidents
 
 
+@contextmanager
+def _temporary_render_pdf(pdf: str, *, owned: bool) -> Iterator[str]:
+    try:
+        yield pdf
+    finally:
+        if owned:
+            Path(pdf).unlink(missing_ok=True)
+
+
 def score_render(
     produced: str | Path,
     *,
@@ -226,6 +236,7 @@ def score_render(
     oracle and no pdf the axis is ``unverified`` (score 0, flagged)."""
     key, name, weight = "A", "render_cleanliness", 30
     pdf = str(produced_pdf) if produced_pdf else None
+    oracle_owned = pdf is None and work_dir is None
     if pdf is None:
         if oracle is None:
             from ..rendering import resolve_hancom_oracle
@@ -254,23 +265,23 @@ def score_render(
                 MEASURED,
                 ["Hancom failed to render produced document (hard render failure)"],
             )
-    try:
-        crossings = detect_overflow_crossings(pdf)
-    except RuntimeError as exc:
-        return AxisScore(
-            key,
-            name,
-            weight,
-            0.0,
-            UNVERIFIED,
-            [f"render imaging deps unavailable: {exc}"],
-        )
+    with _temporary_render_pdf(pdf, owned=oracle_owned):
+        try:
+            crossings = detect_overflow_crossings(pdf)
+        except RuntimeError as exc:
+            return AxisScore(
+                key,
+                name,
+                weight,
+                0.0,
+                UNVERIFIED,
+                [f"render imaging deps unavailable: {exc}"],
+            )
 
-    import pymupdf as fitz  # already importable if we got here
+        import pymupdf as fitz  # already importable if we got here
 
-    doc = fitz.open(pdf)
-    pages = doc.page_count
-    doc.close()
+        with fitz.open(pdf) as doc:
+            pages = doc.page_count
 
     findings: list[str] = []
     penalty = 0.0

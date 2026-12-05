@@ -109,6 +109,39 @@ _ISO_INSTANT = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,7})?(Z|[+
 _END_HANCOM_TIMEOUT = 30.0
 
 
+def _end_own_hancom(pid_path: str | Path, *, powershell: str) -> None:
+    """End the Hancom a timed-out or aborted backend run started, if it still runs.
+
+    The backend records its own automation process (PID and UTC start time)
+    right after creating the COM object. The process is ended only while both
+    still match, so a reused PID or a Hancom the user opened is never touched;
+    without a record nothing is ended.
+    """
+
+    try:
+        with open(pid_path, encoding="utf-8-sig") as handle:
+            record = json.load(handle)
+        pid = int(record["pid"])
+        started = str(record["started"])
+    except (OSError, ValueError, KeyError, TypeError):
+        return
+    if pid <= 0 or not _ISO_INSTANT.fullmatch(started):
+        return
+    script = (
+        f"$p = Get-Process -Id {pid} -ErrorAction SilentlyContinue; "
+        f"if ($p -and $p.ProcessName -eq 'Hwp' -and "
+        f"$p.StartTime.ToUniversalTime().ToString('o') -eq '{started}') "
+        f"{{ Stop-Process -Id {pid} -Force }}"
+    )
+    try:
+        subprocess.run(
+            [powershell, "-NoProfile", "-NonInteractive", "-Command", script],
+            capture_output=True, timeout=_END_HANCOM_TIMEOUT, check=False,
+        )
+    except (subprocess.TimeoutExpired, OSError):
+        pass
+
+
 def structural_only() -> bool:
     """True when ``HWPX_ORACLE_STRUCTURAL_ONLY`` requests no-oracle operation.
 
@@ -362,6 +395,7 @@ class HancomBusy(TimeoutError):
     """
 
     worker_reason = "MAC_GUI_BUSY"
+    worker_retryable = True
 
 
 def _busy(wait: float) -> HancomBusy:
@@ -727,28 +761,7 @@ class WindowsComOracle(RenderBackend):
         never touched; without a record nothing is ended.
         """
 
-        try:
-            with open(pid_path, encoding="utf-8-sig") as handle:
-                record = json.load(handle)
-            pid = int(record["pid"])
-            started = str(record["started"])
-        except (OSError, ValueError, KeyError, TypeError):
-            return
-        if pid <= 0 or not _ISO_INSTANT.fullmatch(started):
-            return
-        script = (
-            f"$p = Get-Process -Id {pid} -ErrorAction SilentlyContinue; "
-            f"if ($p -and $p.ProcessName -eq 'Hwp' -and "
-            f"$p.StartTime.ToUniversalTime().ToString('o') -eq '{started}') "
-            f"{{ Stop-Process -Id {pid} -Force }}"
-        )
-        try:
-            subprocess.run(
-                [self._powershell, "-NoProfile", "-NonInteractive", "-Command", script],
-                capture_output=True, timeout=_END_HANCOM_TIMEOUT, check=False,
-            )
-        except (subprocess.TimeoutExpired, OSError):
-            pass
+        _end_own_hancom(pid_path, powershell=self._powershell)
 
     @staticmethod
     def _stage_jobs(

@@ -405,7 +405,9 @@ _run_refresh() {
     exit 0
   fi
   printf '%s\n' "$$" > "${REFRESH_LOCK_DIR}/pid"
-  trap _cleanup_refresh_lock EXIT INT TERM
+  trap _cleanup_refresh_lock EXIT
+  trap 'exit 130' INT
+  trap 'exit 143' TERM
   touch "${STAMP_FILE}"
   current_dir="$(_current_generation)"
   if [ -z "${current_dir}" ]; then
@@ -515,6 +517,19 @@ if [ -z "${current_dir}" ]; then
         rmdir "${RECOVERY_LOCK_DIR}" 2>/dev/null || true
       fi
       continue
+    elif [ ! -f "${LOCK_DIR}/pid" ] \
+      && [ -n "$(find "${LOCK_DIR}" -maxdepth 0 -mmin +1 2>/dev/null)" ]; then
+      if mkdir "${RECOVERY_LOCK_DIR}" 2>/dev/null; then
+        if [ ! -f "${LOCK_DIR}/pid" ] \
+          && [ -n "$(find "${LOCK_DIR}" -maxdepth 0 -mmin +1 2>/dev/null)" ]; then
+          stale_lock="${RUNTIME_ROOT}/install.lock.stale.$$.$_attempt"
+          if mv "${LOCK_DIR}" "${stale_lock}" 2>/dev/null; then
+            rm -rf "${stale_lock}"
+          fi
+        fi
+        rmdir "${RECOVERY_LOCK_DIR}" 2>/dev/null || true
+      fi
+      continue
     fi
     sleep 0.1
   done
@@ -526,9 +541,13 @@ if [ -z "${current_dir}" ]; then
   BUILD_DIR="${RUNTIME_ROOT}/.build-${FINGERPRINT}-$$"
   cleanup_runtime_build() {
     rm -rf "${BUILD_DIR}"
-    rm -rf "${LOCK_DIR}"
+    if [ "$(cat "${LOCK_DIR}/pid" 2>/dev/null || true)" = "$$" ]; then
+      rm -rf "${LOCK_DIR}" 2>/dev/null || true
+    fi
   }
-  trap cleanup_runtime_build EXIT INT TERM
+  trap cleanup_runtime_build EXIT
+  trap 'exit 130' INT
+  trap 'exit 143' TERM
 
   current_dir="$(_current_generation)"
   if [ -z "${current_dir}" ]; then
@@ -540,7 +559,9 @@ if [ -z "${current_dir}" ]; then
   fi
 
   trap - EXIT INT TERM
-  rm -rf "${LOCK_DIR}"
+  if [ "$(cat "${LOCK_DIR}/pid" 2>/dev/null || true)" = "$$" ]; then
+    rm -rf "${LOCK_DIR}" 2>/dev/null || true
+  fi
 fi
 
 _maybe_spawn_refresh

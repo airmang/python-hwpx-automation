@@ -131,18 +131,19 @@ class WorkflowService:
                     stop_reason="UNSUPPORTED_INTENT",
                 )
             return self.receipt(record)
-        try:
-            self.policy.validate_intake(record)
-        except PolicyViolation as error:
-            record = self.store.transition(
-                record.workflow_id,
-                WorkflowState.FAILED,
-                expected_state=record.state,
-                expected_version=record.state_version,
-                event_type="workflow.rejected",
-                payload={"code": error.code},
-                stop_reason=error.code,
-            )
+        if record.state == WorkflowState.INTAKE:
+            try:
+                self.policy.validate_intake(record)
+            except PolicyViolation as error:
+                record = self.store.transition(
+                    record.workflow_id,
+                    WorkflowState.FAILED,
+                    expected_state=record.state,
+                    expected_version=record.state_version,
+                    event_type="workflow.rejected",
+                    payload={"code": error.code},
+                    stop_reason=error.code,
+                )
         return self.receipt(record)
 
     def get(self, workflow_id: str) -> dict[str, Any]:

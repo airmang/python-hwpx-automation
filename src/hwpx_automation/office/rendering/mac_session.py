@@ -26,6 +26,7 @@ class HancomRefusedError(RuntimeError):
     """
 
     worker_reason = "HANCOM_REFUSED"
+    worker_retryable = False
 
 
 class HancomHungError(RuntimeError):
@@ -37,6 +38,7 @@ class HancomHungError(RuntimeError):
     """
 
     worker_reason = "HANCOM_HUNG"
+    worker_retryable = False
 
 
 class _OwnedMacOracle(MacHancomOracle):

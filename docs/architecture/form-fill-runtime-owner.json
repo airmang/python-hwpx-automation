@@ -10,8 +10,8 @@
   },
   "canonical": {
     "pythonFiles": 15,
-    "loc": 5410,
-    "manifestSha256": "3ed1f5d19b46bff7fee7172ea59d1b44509e4c31700fcab7fc7360269d569f22",
+    "loc": 5421,
+    "manifestSha256": "8a8d9bc985148ef32aab1968a825cf582e9c07d6928b291942e2e1221a83c12a",
     "nomenclatureRefrozenFrom": {
       "loc": 5060,
       "manifestSha256": "9da1c81298ca242f05b81f17cfac3dbe3fc5235a1a74b14f0d00be726dda70f5",
@@ -20,8 +20,8 @@
     "refrozenNote": "WP-F (core 6.0 namespace adaptation): seal.py's document.add_image(...) call and template_formfit.py's doc.export_text() call moved to document.media.add_image(...)/doc.text.plain() (design §2.6). Same line counts, no behavior change.",
     "refrozenFrom": {
       "loc": 5410,
-      "manifestSha256": "8c97c39386b41847df1ade182b8dbb04fdff5731abf61b7a2edff408cedb4720",
-      "reason": "087: inspect_fill_residue가 색 그대로 남은 예시를 잡고(범례 '예시안(청색) 지우고' 읽기), 범례 없는 색 예시를 검토로"
+      "manifestSha256": "3ed1f5d19b46bff7fee7172ea59d1b44509e4c31700fcab7fc7360269d569f22",
+      "reason": "Round 3 reliability fixes (H-11, H-12, M-14, L-08, L-09)"
     },
     "boundaryRefrozenFrom": {
       "loc": 5085,

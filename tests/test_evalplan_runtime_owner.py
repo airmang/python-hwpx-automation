@@ -54,7 +54,7 @@ def test_canonical_evalplan_inventory_is_complete() -> None:
     # 게시 모듈로 쓰기(#241)와 바이트 패치의 부분 적용 명시·관문 실패 결과 처리(_patch)로
     # LOC 3301→3334·해시를 갱신했다.
     assert expected["manifestSha256"] == (
-        "0dd6a4be9199e0183ea793580f20eb208b932984639193d833aebea94635f024"
+        "02610c985052c1c1f0a3abd9407afa91480fdc5965b113ad6c3c421ec507b0ed"
     )
     assert hashlib.sha256(payload).hexdigest() == expected["manifestSha256"]
     assert canonical.__all__ == runtime.__all__
