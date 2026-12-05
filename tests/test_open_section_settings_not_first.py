@@ -1,12 +1,14 @@
 # SPDX-License-Identifier: Apache-2.0
-"""A document whose section settings sit in a later paragraph is opened, read and repaired by a save.
+"""A document whose section settings sit in a later paragraph is opened, read and saved.
 
 python-hwpx 6.x's ``section.insert_paragraphs(0, ...)`` left ``hp:secPr`` in the old first paragraph.
-Hancom reads a section's settings only from its first paragraph, so python-hwpx reports the shape
-(``section-properties-not-first``), and from 7.0.2 a save moves the settings back. The open gate here
-refused such a file before any tool could read it or save it (reliability audit M13). It now admits
-this one shape and keeps refusing every other open-safety error, with an error code and the repair
-tool named.
+Hancom reads such a paragraph as the start of a new section (the paragraphs before it on default paper
+and margins). python-hwpx reports the shape (``section-properties-not-first``): 7.0.2 through 7.1.x as
+a package error, and a save moved the settings to the first paragraph, which changed the pages Hancom
+showed; after python-hwpx#912 as a warning, and a save keeps them where they are. The open gate here
+refused such a file before any tool could read it or save it (reliability audit M13). It admits this
+one shape and keeps refusing every other open-safety error, with an error code and the repair tool
+named.
 """
 from __future__ import annotations
 
@@ -37,10 +39,16 @@ _HP = "{http://www.hancom.co.kr/hwpml/2011/paragraph}"
 LEFT, TOP = 11339, 8504  # 40 mm, 30 mm: not the defaults (8504, 5668)
 TEXTS = ["ALPHA synthetic one", "BETA synthetic two", "GAMMA synthetic three"]
 
-#: python-hwpx 7.0.2 moves the settings on saving; 7.0.1 refuses the save.
+#: python-hwpx 7.0.2 through 7.1.x move the settings on saving; 7.0.1 refuses the save.
 core_moves_on_save = pytest.mark.skipif(
     not hasattr(persistence, "_move_section_properties_to_first"),
-    reason="python-hwpx < 7.0.2 refuses to save this shape",
+    reason="python-hwpx < 7.0.2 refuses to save this shape, and after #912 keeps it",
+)
+
+#: python-hwpx after #912 keeps the settings where Hancom reads them and calls the shape a warning.
+CORE_KEEPS_THE_SHAPE = hasattr(persistence, "_later_section_settings_notices")
+core_keeps_on_save = pytest.mark.skipif(
+    not CORE_KEEPS_THE_SHAPE, reason="python-hwpx before #912 moves the settings or refuses the save"
 )
 
 
@@ -111,20 +119,27 @@ def test_the_shape_is_still_reported_by_the_open_safety_report(tmp_path: Path) -
 
     report = build_hwpx_open_safety_report(source)
 
+    assert report["reopen"]["ok"] is True
+    if CORE_KEEPS_THE_SHAPE:
+        assert report["ok"] is True
+        assert not report["validatePackage"]["errors"]
+        assert any(
+            "(section-properties-not-first)" in warning for warning in report["validatePackage"]["warnings"]
+        )
+        return
     assert report["ok"] is False
     assert report["summary"] == "package validation failed"
     assert report["validatePackage"]["errors"]
     assert all(
         "(section-properties-not-first)" in error for error in report["validatePackage"]["errors"]
     )
-    assert report["reopen"]["ok"] is True
 
 
 def test_the_open_gate_admits_the_shape(tmp_path: Path) -> None:
     source = _made_by_6x(tmp_path / "made-by-6x.hwpx")
 
     report = require_hwpx_editor_open_safe(source, role="test open")
-    assert report["ok"] is False  # admitted, not called safe
+    assert report["ok"] is CORE_KEEPS_THE_SHAPE  # before #912: admitted, not called safe
 
     doc = open_doc(str(source))
     try:
@@ -216,6 +231,36 @@ def test_undo_restores_the_file_as_it_was(tmp_path: Path) -> None:
     assert source.read_bytes() == original
 
 
+@core_keeps_on_save
+def test_an_edit_tool_saves_and_the_settings_stay_where_hancom_reads_them(tmp_path: Path) -> None:
+    source = _made_by_6x(tmp_path / "made-by-6x.hwpx")
+    original = source.read_bytes()
+
+    replaced = server.search_and_replace(str(source), "BETA", "DELTA")
+
+    assert replaced["replaced_count"] == 1
+    assert _holders(source) == [1]
+    assert build_hwpx_open_safety_report(source)["ok"] is True
+    doc = open_doc(str(source))
+    try:
+        assert [p.text for p in doc.paragraphs][:3] == [TEXTS[0], "DELTA synthetic two", TEXTS[2]]
+    finally:
+        doc.close()
+    assert (tmp_path / "made-by-6x.hwpx.bak").read_bytes() == original
+
+
+@core_keeps_on_save
+def test_the_save_result_says_hancom_starts_a_new_section_there(tmp_path: Path) -> None:
+    source = _made_by_6x(tmp_path / "made-by-6x.hwpx")
+
+    added = server.add_paragraph(str(source), "DELTA synthetic four")
+
+    notes = added["verificationReport"]["visualComplete"]["warnings"]
+    kept = [note for note in notes if "(section-properties-not-first)" in note]
+    assert len(kept) == 1
+    assert "section 0" in kept[0] and "new section" in kept[0] and "left them" in kept[0]
+
+
 def _stale_line_cache(root) -> None:
     paragraph = root.findall(f"{_HP}p")[-1]  # plain text: the validator checks its cache
     for cache in paragraph.findall(f"{_HP}linesegarray"):
@@ -289,8 +334,10 @@ def test_the_shape_beside_another_error_is_still_refused(tmp_path: Path) -> None
 
     broken = tmp_path / "both.hwpx"
     broken.write_bytes(_rewrite_section(_good_bytes(), both))
-    errors = build_hwpx_open_safety_report(broken)["validatePackage"]["errors"]
-    assert any("(section-properties-not-first)" in error for error in errors)
+    package = build_hwpx_open_safety_report(broken)["validatePackage"]
+    errors = package["errors"]
+    reported = package["warnings"] if CORE_KEEPS_THE_SHAPE else errors
+    assert any("(section-properties-not-first)" in issue for issue in reported)
     assert any("(section-properties-not-first)" not in error for error in errors)
 
     with pytest.raises(HwpDocumentError) as refused:
@@ -307,7 +354,8 @@ def test_a_file_that_does_not_reopen_is_refused(tmp_path: Path, monkeypatch: pyt
     monkeypatch.setattr(storage_module, "open_document", fail_reopen)
     with pytest.raises(HwpDocumentError) as refused:
         require_hwpx_editor_open_safe(source, role="test open")
-    assert refused.value.details["failedChecks"] == ["validatePackage", "reopen"]
+    expected = ["reopen"] if CORE_KEEPS_THE_SHAPE else ["validatePackage", "reopen"]
+    assert refused.value.details["failedChecks"] == expected
 
 
 def test_the_marker_is_the_one_python_hwpx_reports() -> None:
