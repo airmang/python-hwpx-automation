@@ -29,6 +29,8 @@ from hwpx_automation.office.agent import (
     human_help,
 )
 from hwpx_automation.office.agent.commands import _apply_document_commands
+from hwpx_automation.office.agent.document import _bounded_text
+from hwpx_automation.office.agent.model import MAX_TEXT_CHARS
 from hwpx_automation.office.agent.blueprint import (
     BLUEPRINT_REPLAY_RESULT_SCHEMA,
     BlueprintReplayResult,
@@ -135,22 +137,51 @@ def error_payload(exc: BaseException, *, target: str) -> dict[str, Any]:
     return {"ok": False, "error": _agent_error(exc, target=target).to_dict()}
 
 
+_MAX_ERROR_REVISION_BYTES = 50 * 1024 * 1024
+
+
+def _bounded_file_revision(
+    filename: str,
+    *,
+    confined: bool,
+    max_bytes: int = _MAX_ERROR_REVISION_BYTES,
+) -> str:
+    """Compute a bounded SHA-256 revision only when the path is workspace-confined."""
+
+    if not confined or not filename:
+        return _EMPTY_REVISION
+    path = Path(filename)
+    try:
+        stat_result = path.stat()
+        if stat_result.st_size > max_bytes:
+            return _EMPTY_REVISION
+        hasher = hashlib.sha256()
+        total = 0
+        with path.open("rb") as stream:
+            while True:
+                chunk = stream.read(min(1024 * 1024, max_bytes - total + 1))
+                if not chunk:
+                    break
+                total += len(chunk)
+                if total > max_bytes:
+                    return _EMPTY_REVISION
+                hasher.update(chunk)
+    except OSError:
+        return _EMPTY_REVISION
+    return "sha256:" + hasher.hexdigest()
+
+
 def batch_error_payload(
     exc: BaseException,
     *,
     input_filename: str,
     output_filename: str,
     dry_run: bool,
+    input_confined: bool = False,
 ) -> dict[str, Any]:
     """Return a valid batch-result failure when the MCP boundary blocks a write."""
 
-    revision = _EMPTY_REVISION
-    try:
-        data = Path(input_filename).read_bytes()
-    except OSError:
-        pass
-    else:
-        revision = "sha256:" + hashlib.sha256(data).hexdigest()
+    revision = _bounded_file_revision(input_filename, confined=input_confined)
     return AgentBatchResult(
         ok=False,
         rolled_back=True,
@@ -202,27 +233,49 @@ class ScopedIdempotencyStore(MutableMapping[str, Any]):
 
 
 def _mask_agent_document_runs(document: HwpxAgentDocument) -> None:
-    """Mask every paragraph's sibling run records together before slicing or projection."""
+    """Mask full untruncated text across all records and sibling runs before projection/querying."""
 
-    from .handlers._shared import _mask_texts_as_one
+    from .handlers._shared import _mask_pii_text, _mask_texts_as_one
 
     records = document._records
+    masked_run_paths: set[str] = set()
     for record in document.records:
-        if record.kind != "paragraph":
-            continue
-        run_records = [
-            records[child_path]
-            for child_path in record.child_paths
-            if child_path in records and records[child_path].kind == "run"
-        ]
-        if not run_records:
-            continue
-        masked_texts = _mask_texts_as_one(
-            [str(run_rec.summary.get("text", "")) for run_rec in run_records]
-        )
-        for run_rec, masked_text in zip(run_records, masked_texts):
-            run_rec.summary["text"] = masked_text
-            run_rec.search_text = masked_text
+        if record.kind == "paragraph":
+            run_records = [
+                records[child_path]
+                for child_path in record.child_paths
+                if child_path in records and records[child_path].kind == "run"
+            ]
+            if run_records:
+                masked_texts = _mask_texts_as_one(
+                    [str(run_rec.search_text or "") for run_rec in run_records]
+                )
+                for run_rec, masked_text in zip(run_records, masked_texts):
+                    run_rec.search_text = masked_text
+                    run_rec.summary["text"] = _bounded_text(masked_text)
+                    masked_run_paths.add(run_rec.path)
+            masked_para = _mask_pii_text(str(record.search_text or ""), True)
+            record.search_text = masked_para
+            record.summary["text"] = _bounded_text(masked_para)
+        elif record.kind == "run":
+            if record.path in masked_run_paths:
+                continue
+            masked_run = _mask_pii_text(str(record.search_text or ""), True)
+            record.search_text = masked_run
+            record.summary["text"] = _bounded_text(masked_run)
+            masked_run_paths.add(record.path)
+        else:
+            if record.search_text:
+                record.search_text = _mask_pii_text(str(record.search_text), True)
+            if record.kind in {"cell", "memo", "footnote", "endnote"}:
+                record.summary["text"] = _bounded_text(record.search_text)
+            elif isinstance(record.summary.get("text"), str):
+                record.summary["text"] = _bounded_text(
+                    _mask_pii_text(record.summary["text"], True)
+                )
+            for field in ("caption", "altText", "author"):
+                if isinstance(record.summary.get(field), str):
+                    record.summary[field] = _mask_pii_text(record.summary[field], True)
 
 
 def read_document_node(
@@ -256,7 +309,9 @@ def read_document_node(
                 masked_parts = _mask_texts_as_one(
                     [full_text[:start], full_text[start:end], full_text[end:]]
                 )
-                payload["summary"]["text"] = masked_parts[1]
+                payload["summary"]["text"] = _bounded_text(
+                    masked_parts[1], limit=MAX_TEXT_CHARS
+                )
         return payload
 
 
@@ -357,16 +412,13 @@ def blueprint_replay_error_payload(
     exc: BaseException,
     *,
     request: Mapping[str, Any],
+    input_confined: bool = False,
 ) -> dict[str, Any]:
     target = request.get("target") if isinstance(request.get("target"), Mapping) else {}
     bundle = request.get("bundle") if isinstance(request.get("bundle"), Mapping) else {}
     input_filename = str(target.get("input") or "")
     output_filename = str(target.get("output") or "")
-    revision = _EMPTY_REVISION
-    try:
-        revision = "sha256:" + hashlib.sha256(Path(input_filename).read_bytes()).hexdigest()
-    except OSError:
-        pass
+    revision = _bounded_file_revision(input_filename, confined=input_confined)
     blueprint_hash = str(bundle.get("blueprintHash") or "")
     if not blueprint_hash.startswith("sha256:") or len(blueprint_hash) != 71:
         blueprint_hash = "sha256:" + "0" * 64

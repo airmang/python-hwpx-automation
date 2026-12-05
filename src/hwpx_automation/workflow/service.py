@@ -683,6 +683,7 @@ class WorkflowService:
         )
 
     def _render_job(self, record: WorkflowRecord) -> RenderJobV2:
+        self._require_confined(record)
         output = Path(record.work_order.output_path or "")
         if not output.is_file():
             raise PolicyViolation("RENDER_OUTPUT_MISSING", "workflow output is unavailable for rendering")

@@ -10,6 +10,7 @@ from typing import Any
 
 from ..document_state import document_state_payload
 from ..errors import HwpDocumentError
+from ..workspace import WorkspaceConfigurationError, WorkspacePathError
 from ..storage import require_hwpx_package
 from ..agent_document import (
     AgentChildLimit,
@@ -110,8 +111,10 @@ def apply_document_commands(
     """Generated from the shared python-hwpx agent catalog."""
     resolved_input = filename
     resolved_output = output
+    input_confined = False
     try:
         resolved_input = resolve_path(filename)
+        input_confined = True
         resolved_output = resolve_path(output)
         require_hwpx_package(resolved_input, output=resolved_output)
         quality_contract.assert_write_capability()
@@ -146,7 +149,7 @@ def apply_document_commands(
         if Path(state_path).exists():
             payload.update(document_state_payload(state_path))
         return payload
-    except HwpDocumentError:
+    except (HwpDocumentError, WorkspacePathError, WorkspaceConfigurationError):
         raise
     except Exception as exc:
         return agent_batch_error_payload(
@@ -154,6 +157,7 @@ def apply_document_commands(
             input_filename=resolved_input,
             output_filename=resolved_output,
             dry_run=dry_run,
+            input_confined=input_confined,
         )
 
 
@@ -195,6 +199,7 @@ def dump_document_blueprint(
 def replay_document_blueprint(request: BlueprintReplayRequest) -> dict:
     """Generated from the shared python-hwpx blueprint catalog."""
     normalized = copy.deepcopy(request)
+    input_confined = False
     try:
         bundle = normalized.get("bundle")
         target = normalized.get("target")
@@ -202,6 +207,7 @@ def replay_document_blueprint(request: BlueprintReplayRequest) -> dict:
             raise ValueError("request bundle and target must be objects")
         bundle["filename"] = resolve_path(str(bundle.get("filename") or ""))
         target["input"] = resolve_path(str(target.get("input") or ""))
+        input_confined = True
         target["output"] = resolve_path(str(target.get("output") or ""))
         quality_contract.assert_write_capability()
         store = ScopedIdempotencyStore(
@@ -227,8 +233,14 @@ def replay_document_blueprint(request: BlueprintReplayRequest) -> dict:
         if Path(state_path).exists():
             payload.update(document_state_payload(state_path))
         return payload
+    except (HwpDocumentError, WorkspacePathError, WorkspaceConfigurationError):
+        raise
     except Exception as exc:
-        return blueprint_replay_error_payload(exc, request=normalized)
+        return blueprint_replay_error_payload(
+            exc,
+            request=normalized,
+            input_confined=input_confined,
+        )
 
 
 _AGENT_TOOL_HELP = agent_tool_help()

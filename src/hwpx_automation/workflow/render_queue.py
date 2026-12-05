@@ -64,17 +64,25 @@ def inspect_hwpx(
     filename: str,
     principal_id: str,
     max_uncompressed_bytes: int | None = None,
+    max_zip_entries: int | None = None,
 ) -> RenderInputInspection:
     """Inspect the actual archive; no caller-supplied ZIP facts are trusted."""
 
     # The policy's own default: it cannot be built here, as it needs a sandbox root.
     default_limit = RenderSecurityPolicy.model_fields["max_uncompressed_bytes"].default
     limit = default_limit if max_uncompressed_bytes is None else max_uncompressed_bytes
+    default_entries = RenderSecurityPolicy.model_fields["max_zip_entries"].default
+    entries_limit = default_entries if max_zip_entries is None else max_zip_entries
     encrypted = symlink = traversal = False
     total = 0
     try:
         with zipfile.ZipFile(io.BytesIO(data)) as archive:
             infos = archive.infolist()
+            if len(infos) > entries_limit:
+                raise RenderSecurityViolation(
+                    "ZIP_ENTRY_LIMIT",
+                    "render input exceeded ZIP entry count limit",
+                )
             names = {info.filename.replace("\\", "/") for info in infos}
             for info in infos:
                 normalized = info.filename.replace("\\", "/")
@@ -262,6 +270,7 @@ class DurableRenderQueue:
             filename=filename,
             principal_id=principal_id,
             max_uncompressed_bytes=self.policy.max_uncompressed_bytes,
+            max_zip_entries=self.policy.max_zip_entries,
         )
         validate_render_input(inspection, self.policy)
         now = utcnow()
