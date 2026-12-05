@@ -65,9 +65,11 @@ def test_write_validates_source_once_and_new_bytes_once(tmp_path: Path, counted)
     result = add_paragraph(str(target), "점검 문단")
 
     assert result.get("ok", True) is not False, result
-    # 1 = the source as found, 2 = the bytes about to be published.
-    assert counted["safety"] == 2
+    # 1 = the source as found. The bytes about to be published were checked by python-hwpx's save
+    # gate, whose verdict for exactly those bytes is taken over (MutationReport.editor_open_safety).
+    assert counted["safety"] == 1
     assert counted["copy2"] == 1
+    assert result["openSafety"]["ok"] is True
     backup = target.with_suffix(".hwpx.bak")
     assert backup.exists()
     doc = HwpxDocument.open(str(target))
@@ -87,8 +89,47 @@ def test_next_call_reuses_the_verdict_of_the_bytes_just_written(tmp_path: Path, 
     assert counted["safety"] == 0
 
     add_paragraph(str(target), "둘")
-    assert counted["safety"] == 1  # only the new bytes
+    assert counted["safety"] == 0  # the source was verified, the new bytes by the save gate
     assert counted["copy2"] == 1
+
+
+def test_gate_verdict_is_not_taken_over_when_a_check_is_replaced(tmp_path: Path, monkeypatch, counted) -> None:
+    target = tmp_path / "doc.hwpx"
+    _document(target, counted)
+    real_open = storage.open_document
+    monkeypatch.setattr(storage, "open_document", lambda source: real_open(source))
+
+    add_paragraph(str(target), "점검 문단")
+
+    # the replaced reopen check runs on the source and on the new bytes
+    assert counted["safety"] == 2
+
+
+def test_a_failing_or_missing_gate_report_is_never_remembered(tmp_path: Path, counted) -> None:
+    from types import SimpleNamespace
+
+    data = b"not a zip package"
+    failing = SimpleNamespace(ok=False, validate_package=None, validate_document=None, reopen_ok=False)
+    assert storage.remember_open_safety_from_save(data, failing) is False
+    assert storage.remember_open_safety_from_save(data, None) is False
+    report = storage.build_hwpx_open_safety_report(data)
+    assert report["ok"] is False
+    assert counted["safety"] == 1
+
+
+def test_the_gate_verdict_matches_a_full_check_of_the_same_bytes(tmp_path: Path, counted) -> None:
+    doc = HwpxDocument.new()
+    doc.add_paragraph("점검 문단")
+    receipt = doc.save(str(tmp_path / "saved.hwpx"))
+    data = (tmp_path / "saved.hwpx").read_bytes()
+
+    assert storage.remember_open_safety_from_save(data, receipt.editor_open_safety) is True
+    taken_over = storage.build_hwpx_open_safety_report(data)
+    storage.clear_open_safety_memo()
+    computed = storage.build_hwpx_open_safety_report(data)
+
+    assert counted["safety"] == 1
+    assert taken_over == computed
 
 
 def test_changed_bytes_are_always_validated_again(tmp_path: Path, counted) -> None:

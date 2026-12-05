@@ -63,6 +63,7 @@ from ..storage import (
     build_hwpx_open_safety_report,
     build_hwpx_verification_report,
     refuse_existing_hwp_overwrite,
+    take_over_gate_verdict,
 )
 from ..utils.helpers import resolve_path
 from ..workspace import WorkspaceResolver, publish_document_bytes
@@ -193,6 +194,7 @@ def _save_generated_document(
         os.close(fd)
         with quality_contract.collect_save_receipts() as receipts:
             report = quality_contract.save_through_pipeline(doc, tmp_path, quality=quality)
+        take_over_gate_verdict(tmp_path, receipts)  # the gate checked these bytes (EFF-08/15)
         verification = build_hwpx_verification_report(tmp_path)
         if receipts:
             verification["mutationReport"] = quality_contract.mutation_receipt_payload(receipts[-1])
