@@ -295,15 +295,19 @@ def save_through_pipeline(
     if not report.ok:
         raise QualityGateError(report)
     if settings_not_first:
-        # python-hwpx 7.0.2 moves them while saving and says so in a UserWarning only;
-        # the result of the save says it too (reliability audit M13).
+        # python-hwpx 7.0.2 through 7.1.x move them while saving and say so in a UserWarning
+        # only; after python-hwpx#912 the save keeps them. The result of the save says which
+        # (reliability audit M13).
         still_there = sections_with_settings_not_first(document)
         report.warnings.extend(
-            f"section {index}: its settings (hp:secPr) were in a later paragraph, where Hancom "
-            "does not read them; this save moved them to the section's first paragraph and "
-            "dropped the section's line layout caches (section-properties-not-first)"
-            for index in settings_not_first
+            f"section {index}: its settings (hp:secPr) were in a later paragraph; this save "
+            "moved them to the section's first paragraph and dropped the section's line layout "
+            "caches (section-properties-not-first)"
             if index not in still_there
+            else f"section {index}: its settings (hp:secPr) are in a later paragraph, where Hancom "
+            "starts a new section (the paragraphs before it get default paper and margins); this "
+            "save left them there (section-properties-not-first)"
+            for index in settings_not_first
         )
     report.warnings.extend(
         f"table {entry['tableId']!r}: Hancom would have cut it at the page end (it was treatAsChar "
