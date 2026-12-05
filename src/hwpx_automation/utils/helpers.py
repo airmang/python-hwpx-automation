@@ -101,9 +101,18 @@ def truncate_response(text: str, max_chars: int = None) -> dict:
 _MAX_SAFE_REGEX_LENGTH = 256
 
 
-def _regex_tree_has_nested_quantifier(parsed: Any, *, inside_repeat: bool = False) -> bool:
-    import re._parser as sre_parser  # type: ignore[import-not-found]
+def _sre_parser() -> Any:
+    """The stdlib regex parser: ``re._parser`` from Python 3.11, ``sre_parse`` on 3.10."""
 
+    try:
+        import re._parser as parser  # type: ignore[import-not-found]
+    except ImportError:  # Python 3.10
+        import sre_parse as parser  # type: ignore[no-redef]
+    return parser
+
+
+def _regex_tree_has_nested_quantifier(parsed: Any, *, inside_repeat: bool = False) -> bool:
+    sre_parser = _sre_parser()
     repeat_ops = {sre_parser.MAX_REPEAT, sre_parser.MIN_REPEAT}
     possessive = getattr(sre_parser, "POSSESSIVE_REPEAT", None)
     if possessive is not None:
@@ -146,9 +155,7 @@ def compile_safe_regex(
         raise ValueError(
             f"regex pattern exceeds maximum length of {max_length} characters"
         )
-    import re._parser as sre_parser  # type: ignore[import-not-found]
-
-    parsed = sre_parser.parse(pattern)
+    parsed = _sre_parser().parse(pattern)
     if _regex_tree_has_nested_quantifier(parsed):
         raise ValueError("regex pattern contains unsafe nested quantifiers")
     return re.compile(pattern)

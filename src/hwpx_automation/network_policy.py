@@ -176,7 +176,9 @@ def _connect_validated_socket(
         sock: socket.socket | None = None
         try:
             sock = socket.socket(af, socktype, proto)
-            if timeout is not socket._GLOBAL_DEFAULT_TIMEOUT:
+            # http.client passes its default-timeout sentinel when no timeout was given: the
+            # socket then keeps the global default, as socket.create_connection does.
+            if timeout is None or isinstance(timeout, (int, float)):
                 sock.settimeout(timeout)
             if source_address:
                 sock.bind(source_address)
