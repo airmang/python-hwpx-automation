@@ -18,7 +18,7 @@ import uuid
 import zipfile
 from difflib import SequenceMatcher
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, Literal, Mapping, Sequence
 from xml.etree import ElementTree as ET
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -259,6 +259,75 @@ def analyze_form_fill_workflow(
     return analysis
 
 
+def _apply_resolved_mappings(doc: Any, resolved: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
+    """Write each resolved mapping into *doc* and say what it was before and after."""
+
+    applied: list[dict[str, Any]] = []
+    for _raw_mapping in resolved:
+        # The document receives the value exactly as given: a form that asks for a
+        # phone number must hold the phone number. ``mask`` only covers what this
+        # call reports back (see the return below).
+        mapping = dict(_raw_mapping)
+        if mapping.get("kind") == "form-field":
+            before_fields = _document_form_fields(doc)
+            before_field = _find_form_field_by_mapping(before_fields, mapping)
+            # fields.fill now returns a frozen FieldFillResult rather
+            # than a dict (design §2.3) — read its attributes directly
+            # instead of the old after_value/style_before/... dict keys.
+            fill_result = doc.fields.fill(
+                str(mapping.get("value", "")),
+                index=int(mapping["field_index"]),
+            )
+            _before_ff = before_field.get("current_value", "") if before_field else ""
+            applied.append(
+                {
+                    **mapping,
+                    "before_text": _before_ff,
+                    "after_text": fill_result.after,
+                    "style_before": list(fill_result.style_before),
+                    "style_after": list(fill_result.style_after),
+                    "style_preserved": bool(fill_result.style_preserved),
+                }
+            )
+        elif mapping.get("kind") == "cell":
+            table_index = int(mapping["table_index"])
+            row = int(mapping["row"])
+            col = int(mapping["col"])
+            before_style = _cell_style_snapshot(doc, table_index, row, col)
+            before_text = _cell_text(doc, table_index, row, col)
+            set_cell_text(doc, table_index, row, col, str(mapping.get("value", "")))
+            after_style = _cell_style_snapshot(doc, table_index, row, col)
+            applied.append(
+                {
+                    **mapping,
+                    "before_text": before_text,
+                    "after_text": str(mapping.get("value", "")),
+                    "style_before": before_style,
+                    "style_after": after_style,
+                    "style_preserved": before_style == after_style,
+                }
+            )
+        elif mapping.get("kind") == "placeholder":
+            token = str(mapping["token"])
+            value = str(mapping.get("value", ""))
+            replacements = _replace_placeholder(doc, token, value)
+            applied.append(
+                {
+                    **mapping,
+                    "replaced_count": sum(item["replace_count"] for item in replacements),
+                    "replacements": replacements,
+                    "style_preserved": all(item["style_preserved"] for item in replacements),
+                }
+            )
+    return applied
+
+
+def _close_document(doc: Any) -> None:
+    close = getattr(doc, "close", None)
+    if callable(close):
+        close()
+
+
 def apply_form_fill_workflow(
     *,
     plan_id: str | None = None,
@@ -281,9 +350,7 @@ def apply_form_fill_workflow(
         try:
             plan["mappings"] = _build_mapping_analysis(doc_for_mapping, plan["canonicalInput"])
         finally:
-            close_mapping_doc = getattr(doc_for_mapping, "close", None)
-            if callable(close_mapping_doc):
-                close_mapping_doc()
+            _close_document(doc_for_mapping)
 
     source_path = _source_path_from_plan(plan, source_filename)
     destination_path = _destination_path_from_plan(plan, destination_filename)
@@ -320,78 +387,17 @@ def apply_form_fill_workflow(
         copied_hash = sha256_file(tmp_destination)
 
         doc = open_doc(str(tmp_destination))
-        applied: list[dict[str, Any]] = []
         try:
-            for _raw_mapping in plan.get("mappings", {}).get("resolved", []):
-                # The document receives the value exactly as given: a form that asks for a
-                # phone number must hold the phone number. ``mask`` only covers what this
-                # call reports back (see the return below).
-                mapping = dict(_raw_mapping)
-                if mapping.get("kind") == "form-field":
-                    before_fields = _document_form_fields(doc)
-                    before_field = _find_form_field_by_mapping(before_fields, mapping)
-                    # fields.fill now returns a frozen FieldFillResult rather
-                    # than a dict (design §2.3) — read its attributes directly
-                    # instead of the old after_value/style_before/... dict keys.
-                    fill_result = doc.fields.fill(
-                        str(mapping.get("value", "")),
-                        index=int(mapping["field_index"]),
-                    )
-                    _before_ff = before_field.get("current_value", "") if before_field else ""
-                    applied.append(
-                        {
-                            **mapping,
-                            "before_text": _before_ff,
-                            "after_text": fill_result.after,
-                            "style_before": list(fill_result.style_before),
-                            "style_after": list(fill_result.style_after),
-                            "style_preserved": bool(fill_result.style_preserved),
-                        }
-                    )
-                elif mapping.get("kind") == "cell":
-                    table_index = int(mapping["table_index"])
-                    row = int(mapping["row"])
-                    col = int(mapping["col"])
-                    before_style = _cell_style_snapshot(doc, table_index, row, col)
-                    before_text = _cell_text(doc, table_index, row, col)
-                    set_cell_text(doc, table_index, row, col, str(mapping.get("value", "")))
-                    after_style = _cell_style_snapshot(doc, table_index, row, col)
-                    applied.append(
-                        {
-                            **mapping,
-                            "before_text": before_text,
-                            "after_text": str(mapping.get("value", "")),
-                            "style_before": before_style,
-                            "style_after": after_style,
-                            "style_preserved": before_style == after_style,
-                        }
-                    )
-                elif mapping.get("kind") == "placeholder":
-                    token = str(mapping["token"])
-                    value = str(mapping.get("value", ""))
-                    replacements = _replace_placeholder(doc, token, value)
-                    applied.append(
-                        {
-                            **mapping,
-                            "replaced_count": sum(item["replace_count"] for item in replacements),
-                            "replacements": replacements,
-                            "style_preserved": all(item["style_preserved"] for item in replacements),
-                        }
-                    )
-
+            applied = _apply_resolved_mappings(doc, plan.get("mappings", {}).get("resolved", []))
             save_report = _save_form_fill_document(doc, tmp_destination)
         finally:
-            close_doc = getattr(doc, "close", None)
-            if callable(close_doc):
-                close_doc()
+            _close_document(doc)
         repair_result = _repair_repack_destination(tmp_destination)
         reread_doc = open_doc(str(tmp_destination))
         try:
             touched = _reread_touched(reread_doc, applied)
         finally:
-            close_reread = getattr(reread_doc, "close", None)
-            if callable(close_reread):
-                close_reread()
+            _close_document(reread_doc)
         validation = _runtime_validation(str(tmp_destination))
         source_after_hash = sha256_file(source)
         source_after_mtime = source.stat().st_mtime_ns
