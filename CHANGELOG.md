@@ -13,6 +13,9 @@
 - 리치 Markdown·ingest의 HTML 표가 파일에 제목 칸(`hp:tc/@header`)으로 표시된 칸을 첫 행이 아니어도 `<th>`로 쓴다. 제목 행이
   두 줄인 표에서 둘째 제목 행이 `<td>`로 나와 값처럼 읽혔다. 첫 행을 `<th>`로 쓰던 동작은 그대로다(#287).
 
+- MCP 서버와 내장 런타임의 저장도 `HWPX_AUTOMATION_AUTOBACKUP`(기본 `1`)을 따른다. 전에는 두 곳의 저장소가
+  설정과 상관없이 `auto_backup=False`로 만들어져, README와 달리 바뀐 파일의 `.bak`을 남기지 않는 저장이 있었다.
+  `0`이면 전처럼 남기지 않는다(#293).
 - `get_table_map`(`detail="compact"`)이 core 표 지도의 `parent`(칸 안의 표가 든 칸)와 `caption`(표 캡션의 글)을 값이
   있을 때 싣는다. 전에는 간추린 지도가 이 두 필드를 걸러 내서 칸 안의 표가 어느 칸에 들었는지 알 수 없었다. 두 필드는
   python-hwpx#896이 실린 core 판부터 나온다. `caption_text`는 전처럼 같은 문단에서 표 앞에 있는 글이다(#289).
