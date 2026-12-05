@@ -60,8 +60,13 @@ from ..storage import (
     build_hwpx_open_safety_report,
 )
 from ..upstream import hwp5_conversion_report
-from ..utils.helpers import resolve_path
-from ..workspace import WorkspaceResolver, active_workspace_resolver
+from ..utils.helpers import compile_safe_regex, resolve_path
+from ..workspace import (
+    WorkspaceResolver,
+    active_workspace_resolver,
+    publish_document_file,
+    refuse_existing_hwp_overwrite,
+)
 from ._shared import (
     _decode_image_base64,
     _id_integrity_payload,
@@ -89,6 +94,8 @@ def _mail_merge_data_source(
     data_rows: list | dict | None, data_filename: str | None
 ) -> Any:
     if data_rows is not None:
+        if isinstance(data_rows, (str, Path)):
+            raise ValueError("data_rows must be a list of mappings or a mapping, not a file path")
         return data_rows
     if data_filename:
         return resolve_path(data_filename)
@@ -645,7 +652,7 @@ def place_seal(
     if guard is not None:
         return guard
     target_path = resolve_path(output) if output else path
-    image_data = _decode_image_base64(image_base64)
+    image_data = _decode_image_base64(image_base64, image_format=image_format)
 
     # 1) locate the 발신명의 anchor — explicit override, else the render oracle.
     if anchor_x is not None and anchor_y is not None:
@@ -772,6 +779,9 @@ def compose_exam(
             "note": "exam_md(인라인) 또는 exam_md_filename(경로) 중 정확히 하나를 지정하세요.",
         }
 
+    if isinstance(max_rounds, bool) or not isinstance(max_rounds, int) or not (1 <= max_rounds <= 5):
+        raise ValueError("max_rounds must be an integer between 1 and 5")
+    quality_contract.assert_write_capability()
     form_path = resolve_path(form_filename)
     if exam_md_filename is not None:
         try:
@@ -786,26 +796,31 @@ def compose_exam(
                 "note": f"exam_md_filename을 읽을 수 없습니다: {exc}",
             }
     out_path = resolve_path(output)
+    refuse_existing_hwp_overwrite(Path(out_path))
     oracle = None if verify else NullOracle()
     assert exam_md is not None  # narrowed by the XOR guard and file-load branch
-    try:
-        result = compose_exam_into_form(
-            form_path,
-            exam_md,
-            out_path,
-            oracle=oracle,
-            max_rounds=max_rounds,
-            role_style_names=role_style_names,
-        )
-    except (ExamParseError, FormProfileError) as exc:
-        return {
-            "ok": False,
-            "filename": form_filename,
-            "renderChecked": False,
-            "needsReview": True,
-            "error": type(exc).__name__,
-            "note": str(exc),
-        }
+    resolver = WorkspaceResolver.from_environment()
+    with tempfile.TemporaryDirectory(prefix="hwpx-compose-exam-") as tmpdir:
+        staged_out = Path(tmpdir) / (Path(out_path).name or "exam.hwpx")
+        try:
+            result = compose_exam_into_form(
+                form_path,
+                exam_md,
+                str(staged_out),
+                oracle=oracle,
+                max_rounds=max_rounds,
+                role_style_names=role_style_names,
+            )
+        except (ExamParseError, FormProfileError) as exc:
+            return {
+                "ok": False,
+                "filename": form_filename,
+                "renderChecked": False,
+                "needsReview": True,
+                "error": type(exc).__name__,
+                "note": str(exc),
+            }
+        publish_document_file(Path(out_path), staged_out, resolver=resolver)
 
     payload = {
         "ok": True,
@@ -847,8 +862,8 @@ def verify_question_splits(
     marker_re = None
     if marker_regex:
         try:
-            marker_re = re.compile(marker_regex)
-        except re.error as exc:
+            marker_re = compile_safe_regex(marker_regex)
+        except (re.error, ValueError) as exc:
             return {
                 "ok": False,
                 "errorCode": "INVALID_ARGUMENT",

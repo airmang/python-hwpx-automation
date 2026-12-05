@@ -145,19 +145,72 @@ class PolicyRedirectHandler(HTTPRedirectHandler):
         return super().redirect_request(req, fp, code, msg, headers, target)
 
 
+def _connect_validated_socket(
+    policy: NetworkPolicy,
+    host: str,
+    port: int,
+    *,
+    timeout: float | None,
+    source_address: tuple[str, int] | None,
+) -> socket.socket:
+    """Resolve DNS once, validate every returned IP before connecting, then connect directly."""
+
+    bare_host = host.strip("[]")
+    try:
+        answers = socket.getaddrinfo(bare_host, port, type=socket.SOCK_STREAM)
+    except socket.gaierror as exc:
+        raise NetworkPolicyError(
+            "network destination could not be resolved",
+            reason="dns_resolution_failed",
+        ) from exc
+    if not answers:
+        raise NetworkPolicyError(
+            "network destination resolved to no addresses",
+            reason="dns_resolution_empty",
+        )
+    for _af, _socktype, _proto, _canonname, sockaddr in answers:
+        policy.validate_connected_address(sockaddr[0])
+
+    last_err: OSError | None = None
+    for af, socktype, proto, _canonname, sockaddr in answers:
+        sock: socket.socket | None = None
+        try:
+            sock = socket.socket(af, socktype, proto)
+            if timeout is not socket._GLOBAL_DEFAULT_TIMEOUT:
+                sock.settimeout(timeout)
+            if source_address:
+                sock.bind(source_address)
+            sock.connect(sockaddr)
+            policy.validate_connected_address(sock.getpeername()[0])
+            return sock
+        except NetworkPolicyError:
+            if sock is not None:
+                sock.close()
+            raise
+        except OSError as exc:
+            last_err = exc
+            if sock is not None:
+                sock.close()
+    if last_err is not None:
+        raise last_err
+    raise OSError("failed to connect to any validated address")
+
+
 class _PolicyHTTPConnection(HTTPConnection):
     def __init__(self, host: str, *, policy: NetworkPolicy, **kwargs) -> None:
         self._network_policy = policy
         super().__init__(host, **kwargs)
 
     def connect(self) -> None:
-        super().connect()
-        assert self.sock is not None
-        try:
-            self._network_policy.validate_connected_address(self.sock.getpeername()[0])
-        except Exception:
-            self.close()
-            raise
+        self.sock = _connect_validated_socket(
+            self._network_policy,
+            self.host,
+            self.port,
+            timeout=self.timeout,
+            source_address=self.source_address,
+        )
+        if self._tunnel_host:
+            self._tunnel()
 
 
 class _PolicyHTTPSConnection(HTTPSConnection):
@@ -166,10 +219,23 @@ class _PolicyHTTPSConnection(HTTPSConnection):
         super().__init__(host, **kwargs)
 
     def connect(self) -> None:
-        super().connect()
-        assert self.sock is not None
+        self.sock = _connect_validated_socket(
+            self._network_policy,
+            self.host,
+            self.port,
+            timeout=self.timeout,
+            source_address=self.source_address,
+        )
+        if self._tunnel_host:
+            server_hostname = self._tunnel_host
+            self._tunnel()
+        else:
+            server_hostname = self.host
         try:
-            self._network_policy.validate_connected_address(self.sock.getpeername()[0])
+            self.sock = self._context.wrap_socket(
+                self.sock,
+                server_hostname=server_hostname,
+            )
         except Exception:
             self.close()
             raise

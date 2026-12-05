@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 from __future__ import annotations
 
+import re
 import threading
 import time
 from collections import OrderedDict
@@ -95,3 +96,59 @@ def truncate_response(text: str, max_chars: int = None) -> dict:
         "total_chars": total,
         "truncated": True,
     }
+
+
+_MAX_SAFE_REGEX_LENGTH = 256
+
+
+def _regex_tree_has_nested_quantifier(parsed: Any, *, inside_repeat: bool = False) -> bool:
+    import re._parser as sre_parser  # type: ignore[import-not-found]
+
+    repeat_ops = {sre_parser.MAX_REPEAT, sre_parser.MIN_REPEAT}
+    possessive = getattr(sre_parser, "POSSESSIVE_REPEAT", None)
+    if possessive is not None:
+        repeat_ops.add(possessive)
+
+    for op, av in parsed:
+        if op in repeat_ops:
+            min_count, max_count, subpattern = av
+            multi_repeat = max_count == sre_parser.MAXREPEAT or max_count > 1
+            if inside_repeat and (multi_repeat or min_count == 0):
+                return True
+            if _regex_tree_has_nested_quantifier(
+                subpattern,
+                inside_repeat=inside_repeat or multi_repeat,
+            ):
+                return True
+        elif op == sre_parser.SUBPATTERN:
+            if _regex_tree_has_nested_quantifier(av[3], inside_repeat=inside_repeat):
+                return True
+        elif op == sre_parser.BRANCH:
+            for branch in av[1]:
+                if _regex_tree_has_nested_quantifier(branch, inside_repeat=inside_repeat):
+                    return True
+        elif op in (sre_parser.ASSERT, sre_parser.ASSERT_NOT):
+            if _regex_tree_has_nested_quantifier(av[1], inside_repeat=inside_repeat):
+                return True
+    return False
+
+
+def compile_safe_regex(
+    pattern: str,
+    *,
+    max_length: int = _MAX_SAFE_REGEX_LENGTH,
+) -> re.Pattern[str]:
+    """Compile a caller-supplied regex after enforcing length and nested-quantifier limits."""
+
+    if not isinstance(pattern, str):
+        raise ValueError("regex pattern must be a string")
+    if len(pattern) > max_length:
+        raise ValueError(
+            f"regex pattern exceeds maximum length of {max_length} characters"
+        )
+    import re._parser as sre_parser  # type: ignore[import-not-found]
+
+    parsed = sre_parser.parse(pattern)
+    if _regex_tree_has_nested_quantifier(parsed):
+        raise ValueError("regex pattern contains unsafe nested quantifiers")
+    return re.compile(pattern)

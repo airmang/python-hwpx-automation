@@ -272,6 +272,7 @@ def text_scope(
     needle: str | None = None,
     match_case: bool = True,
     include_file_copies: bool = True,
+    text_transform: Any = None,
 ) -> dict[str, Any]:
     """Say which places of *doc* a whole-document read looked at, and which places holding text it did not.
 
@@ -299,11 +300,12 @@ def text_scope(
         for text in texts:
             if not text:
                 continue
+            transformed = text_transform(text) if text_transform is not None else text
             entry = entry_for(name)
             entry["paragraphs"] += 1
-            entry["chars"] += len(text)
+            entry["chars"] += len(transformed)
             if needle:
-                entry["matches"] += _count(text, needle, match_case)
+                entry["matches"] += _count(transformed, needle, match_case)
 
     for paragraph_place in doc.text.iter_paragraphs():
         where = paragraph_place.where

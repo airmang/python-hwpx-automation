@@ -48,6 +48,7 @@ from ..tool_contract import (
 )
 from ..utils.helpers import default_max_chars, resolve_path
 from ..workflow.render_queue import RenderQueueError
+from ..workflow.render_security import RenderSecurityPolicy, RenderSecurityViolation
 from ..workflow.rendering import NullRenderClientV2, RenderJobV2
 from ..workspace import (
     WORKSPACE_ROOTS_ENV,
@@ -609,11 +610,35 @@ def render_submit(
     """실한컴 렌더 큐에 비동기로 제출하고 즉시 receipt를 반환합니다."""
 
     source = Path(resolve_path(filename))
-    data = source.read_bytes()
-    digest = "sha256:" + hashlib.sha256(data).hexdigest()
+    client = _render_client()
+    client_policy = getattr(getattr(client, "queue", None), "policy", None)
+    max_input_bytes = (
+        client_policy.max_input_bytes
+        if client_policy is not None
+        else RenderSecurityPolicy.model_fields["max_input_bytes"].default
+    )
+    if source.stat().st_size > max_input_bytes:
+        raise RenderSecurityViolation(
+            "INPUT_TOO_LARGE",
+            f"render input exceeds max_input_bytes ({max_input_bytes})",
+        )
+    hasher = hashlib.sha256()
+    total_bytes = 0
+    with source.open("rb") as handle:
+        while True:
+            chunk = handle.read(min(1024 * 1024, max_input_bytes - total_bytes + 1))
+            if not chunk:
+                break
+            total_bytes += len(chunk)
+            if total_bytes > max_input_bytes:
+                raise RenderSecurityViolation(
+                    "INPUT_TOO_LARGE",
+                    f"render input exceeds max_input_bytes ({max_input_bytes})",
+                )
+            hasher.update(chunk)
+    digest = "sha256:" + hasher.hexdigest()
     stable = hashlib.sha256(idempotency_key.encode("utf-8")).hexdigest()[:24]
     safe_workflow = workflow_id or f"direct-{stable}"
-    client = _render_client()
     if not isinstance(client, NullRenderClientV2):
         try:
             existing = client.get(f"render-{stable}")
@@ -632,7 +657,7 @@ def render_submit(
         workflow_id=safe_workflow,
         idempotency_key=idempotency_key,
         source_content_hash=digest,
-        source_size_bytes=len(data),
+        source_size_bytes=total_bytes,
         submitted_at=datetime.now(timezone.utc),
         dpi=dpi,
     )

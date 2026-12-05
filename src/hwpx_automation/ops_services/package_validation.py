@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import dataclasses
 import logging
-import re
+from ..utils.helpers import compile_safe_regex
 import tempfile
 from dataclasses import asdict
 from pathlib import Path
@@ -174,7 +174,7 @@ class PackageValidationService:
         forbid_patterns: Optional[Sequence[str]] = None,
     ) -> Dict[str, Any]:
         resolved = self._context._resolve_path(path)
-        patterns = [re.compile(pat) for pat in (forbid_patterns or [])]
+        patterns = [compile_safe_regex(pat) for pat in (forbid_patterns or [])]
         warnings: List[Dict[str, Any]] = []
         with create_text_extractor(self._context._text_source(resolved)) as extractor:
             for paragraph in extractor.iter_document_paragraphs():
