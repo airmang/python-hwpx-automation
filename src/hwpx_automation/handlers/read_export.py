@@ -41,7 +41,13 @@ from ..upstream import (
 )
 from ..utils.helpers import default_max_chars, resolve_path, truncate_response
 from ..utils.read_budget import bound_document_summary
-from ._shared import _deep_mask_pii, _mask_pii_text, _with_document_state, mask_read_result
+from ._shared import (
+    _deep_mask_pii,
+    _mask_pii_text,
+    _mask_texts_as_one,
+    _with_document_state,
+    mask_read_result,
+)
 
 _OUTPUT_MODES = {"full", "chunks"}
 
@@ -130,8 +136,12 @@ def _load_hwpx_payload(
 
     max_input_bytes = max(1, env_int("MAX_INPUT_BYTES", _DEFAULT_MAX_INPUT_BYTES))
     if use_base64:
+        cleaned = (hwpx_base64 or "").strip()
+        max_b64_chars = ((max_input_bytes + 2) // 3) * 4
+        if len(cleaned) > max_b64_chars:
+            raise ValueError(f"input is too large: limit is {max_input_bytes} bytes")
         try:
-            payload = base64.b64decode((hwpx_base64 or "").strip(), validate=True)
+            payload = base64.b64decode(cleaned, validate=True)
         except (binascii.Error, ValueError) as exc:
             raise ValueError("invalid hwpx_base64 payload") from exc
         if len(payload) > max_input_bytes:
@@ -1240,13 +1250,15 @@ def find_text(
     mask=True면 결과 글의 개인정보(기계세트: 주민등록번호·휴대폰·이메일·카드)를 가립니다(기본 False: 원문이 이 도구의 계약). 가려도 location·anchor는 그대로입니다."""
     path = resolve_path(filename)
     doc = open_doc(path)
+    text_transform = (lambda value: _mask_pii_text(value, True)) if mask else None
     result = find_in_doc(
         doc,
         text_to_find=text_to_find,
         match_case=match_case,
         max_results=max_results,
+        text_transform=text_transform,
     )
-    result.update(search_scope(doc, text_to_find, match_case))
+    result.update(search_scope(doc, text_to_find, match_case, text_transform=text_transform))
     return _with_document_state(mask_read_result(result, mask), path)
 
 
@@ -1333,13 +1345,62 @@ def package_parts(filename: str) -> dict:
     return RUNTIME_SERVICES.ops.package_parts(path)
 
 
+def _xml_local_name(tag: object) -> str:
+    if not isinstance(tag, str):
+        return ""
+    return tag.rsplit("}", 1)[-1]
+
+
+def _paragraph_xml_text_slots(paragraph_elem: Any) -> list[tuple[Any, str]]:
+    slots: list[tuple[Any, str]] = []
+    for run in paragraph_elem:
+        if _xml_local_name(run.tag) != "run":
+            continue
+        for child in run:
+            if _xml_local_name(child.tag) != "t":
+                continue
+            if child.text:
+                slots.append((child, "text"))
+            slots.extend((sub, "tail") for sub in child if sub.tail)
+    return slots
+
+
+def _mask_xml_split_runs(xml_text: str) -> str:
+    """Mask PII split across sibling ``<hp:run>/<hp:t>`` nodes within each ``<hp:p>``."""
+
+    if not xml_text:
+        return xml_text
+    try:
+        from lxml import etree  # pyright: ignore[reportAttributeAccessIssue]
+
+        parser = etree.XMLParser(resolve_entities=False, no_network=True)
+        root = etree.fromstring(xml_text.encode("utf-8"), parser=parser)
+    except Exception:
+        return xml_text
+
+    for elem in root.iter():
+        if _xml_local_name(elem.tag) != "p":
+            continue
+        slots = _paragraph_xml_text_slots(elem)
+        if not slots:
+            continue
+        texts = [str(getattr(node, attr) or "") for node, attr in slots]
+        for (node, attr), masked in zip(slots, _mask_texts_as_one(texts)):
+            setattr(node, attr, masked)
+
+    return etree.tostring(root, encoding="unicode")
+
+
 def package_get_xml(
     filename: str, part_name: str, max_chars: int = 5000, mask: bool = False
 ) -> dict:
     """[고급] 특정 패키지 파트의 XML을 조회합니다. mask=True면 결과 글의 개인정보(기계세트: 주민등록번호·휴대폰·이메일·카드)를 가립니다(기본 False: 원문이 이 도구의 계약). 가리면 숫자 속성 값도 가려질 수 있습니다."""
     path = resolve_path(filename)
     result = RUNTIME_SERVICES.ops.package_get_xml(path, part_name)
-    xml_text = _mask_pii_text(result.get("xmlString", ""), mask)
+    xml_text = result.get("xmlString", "")
+    if mask:
+        xml_text = _mask_xml_split_runs(xml_text)
+        xml_text = _mask_pii_text(xml_text, True)
     return truncate_response(xml_text, max_chars=max_chars)
 
 

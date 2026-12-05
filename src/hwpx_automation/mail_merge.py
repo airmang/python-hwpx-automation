@@ -105,11 +105,20 @@ class MailMergePartialWriteError(RuntimeError):
         )
 
 
-def load_mail_merge_rows(data: str | Path | Sequence[Mapping[str, Any]] | Mapping[str, Any]) -> list[dict[str, Any]]:
+def load_mail_merge_rows(
+    data: str | Path | Sequence[Mapping[str, Any]] | Mapping[str, Any],
+    *,
+    _allow_path: bool = True,
+) -> list[dict[str, Any]]:
     """Load mail-merge rows from CSV, JSON, .xlsx/.xlsm, or in-memory mappings."""
 
     if isinstance(data, (str, Path)):
-        path = Path(data)
+        if not _allow_path:
+            raise MailMergeDataError(
+                "nested mail merge data must be rows (a list of mappings), not a file path"
+            )
+        resolver = current_workspace_resolver()
+        path = resolver.resolve(data, must_exist=True) if resolver is not None else Path(data)
         suffix = path.suffix.lower()
         if suffix == ".csv":
             with path.open("r", encoding="utf-8-sig", newline="") as stream:
@@ -117,7 +126,7 @@ def load_mail_merge_rows(data: str | Path | Sequence[Mapping[str, Any]] | Mappin
         if suffix == ".json":
             with path.open("r", encoding="utf-8") as stream:
                 payload = json.load(stream)
-            return load_mail_merge_rows(payload)
+            return load_mail_merge_rows(payload, _allow_path=False)
         if suffix in (".xlsx", ".xlsm"):
             return _load_xlsx_rows(path)
         raise ValueError(f"unsupported mail merge data file: {path}")
@@ -126,7 +135,7 @@ def load_mail_merge_rows(data: str | Path | Sequence[Mapping[str, Any]] | Mappin
         payload_rows = data.get("rows", data.get("data"))
         if payload_rows is None:
             raise ValueError("mail merge data mapping must contain rows or data")
-        return load_mail_merge_rows(payload_rows)
+        return load_mail_merge_rows(payload_rows, _allow_path=False)
 
     if not isinstance(data, Sequence) or isinstance(data, (bytes, bytearray)):
         raise MailMergeDataError("mail merge data must be rows (a list of mappings), a mapping or a file path")
