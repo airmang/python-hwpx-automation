@@ -20,7 +20,8 @@ from ..core.transactions import (
     save_dry_run,
 )
 from ..document_state import document_state_payload, revision_mismatch_response
-from ..office.compliance import DEFAULT_POLICY, detect_pii, mask_pii, mask_value
+from ..masking import mask_texts_as_one
+from ..office.compliance import DEFAULT_POLICY, mask_pii
 from .. import quality as quality_contract
 from ..quality_generation import (
     inspect_quality_fallback,
@@ -354,35 +355,8 @@ def _mask_pii_text(value: str, mask: bool = True) -> str:
 _RUN_LIST_KEYS = frozenset({"runs", "bodySpans"})
 
 
-def _mask_texts_as_one(texts: list[str]) -> list[str]:
-    """Mask *texts*, the runs of one paragraph in order, as the one string they make.
-
-    A value written over several runs (part of a phone number in bold) is a value in
-    the paragraph and no value in any one run, so masking run by run leaves it readable
-    in pieces. The masked value is written in the run it starts in and the runs it runs
-    over lose their part of it: joined, the result is the masked paragraph text.
-    """
-    joined = "".join(texts)
-    spans = detect_pii(joined, DEFAULT_POLICY)
-    if not spans:
-        return list(texts)
-    masked: list[str] = []
-    offset = 0
-    for text in texts:
-        start, end = offset, offset + len(text)
-        offset = end
-        pieces: list[str] = []
-        cursor = start
-        for span in spans:  # in order, none overlapping
-            if span["end"] <= start or span["start"] >= end:
-                continue
-            pieces.append(joined[cursor : max(cursor, span["start"])])
-            if span["start"] >= start:
-                pieces.append(mask_value(span["value"], span["type"], DEFAULT_POLICY))
-            cursor = min(end, span["end"])
-        pieces.append(joined[cursor:end])
-        masked.append("".join(pieces))
-    return masked
+#: The runs of one paragraph masked as the one string they make (moved to :mod:`hwpx_automation.masking`).
+_mask_texts_as_one = mask_texts_as_one
 
 
 def _is_run_list(value: Any) -> bool:

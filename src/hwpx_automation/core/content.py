@@ -9,6 +9,7 @@ from typing import Any
 
 from .. import forms
 from ..compat import patch_python_hwpx
+from ..masking import masked_cut
 from ..storage import (
     open_local_document,
     refuse_existing_hwp_overwrite,
@@ -398,7 +399,7 @@ def get_table_map_in_doc(
 def _preview(text: str, limit: int) -> tuple[str, bool]:
     if len(text) <= limit:
         return text, False
-    return text[:limit], True
+    return masked_cut(text, limit), True
 
 
 def _compact_cells(table: Any, limit: int) -> list[dict[str, Any]]:

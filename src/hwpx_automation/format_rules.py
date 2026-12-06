@@ -37,6 +37,8 @@ from typing import Any
 from hwpx.errors import HwpxValueError
 from hwpx.opc.package import HwpxPackage
 
+from .masking import masked_cut
+
 __all__ = [
     "SUPPORTED_RULES",
     "FormatReport",
@@ -366,7 +368,7 @@ def _run_text(run: Any) -> str:
 
 def _shorten(text: str, limit: int = 40) -> str:
     text = " ".join(text.split())
-    return text if len(text) <= limit else text[: limit - 1] + "…"
+    return text if len(text) <= limit else masked_cut(text, limit - 1) + "…"
 
 
 def _paragraph_text(paragraph: Any) -> str:

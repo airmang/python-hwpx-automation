@@ -102,10 +102,9 @@ def test_result_error_body_is_promoted_to_json_rpc_error_without_echo(
         )
 
     monkeypatch.setattr(server.mcp, "call_tool", embedded)
+    # An argument inside the workspace: one outside is refused at the dispatch before the tool runs.
     error = asyncio.run(
-        server._strict_call_tool_handler(
-            _request({"filename": "/workspace/private/secret.hwpx"})
-        )
+        server._strict_call_tool_handler(_request({"filename": "secret.hwpx"}))
     )
 
     assert isinstance(error, mcp_types.ErrorData)

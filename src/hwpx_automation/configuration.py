@@ -11,6 +11,14 @@ CANONICAL_ENV_PREFIX = "HWPX_AUTOMATION_"
 LEGACY_ENV_PREFIX = "HWPX_MCP_"
 
 
+def masking_for_call(arguments: object) -> bool:
+    """Whether a tool call is served masked: it asked (``mask=true``), or the server masks every call
+    (``HWPX_AUTOMATION_FORCE_MASK=1``). Read by the dispatch of both profiles."""
+
+    asked = isinstance(arguments, dict) and arguments.get("mask") is True
+    return asked or env_value("FORCE_MASK", "0") == "1"
+
+
 def canonical_env_name(suffix: str) -> str:
     return f"{CANONICAL_ENV_PREFIX}{suffix}"
 

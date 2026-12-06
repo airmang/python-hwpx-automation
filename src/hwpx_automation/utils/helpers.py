@@ -9,6 +9,7 @@ from collections.abc import Callable, Iterator, MutableMapping
 from typing import Any
 
 from ..configuration import env_int
+from ..masking import masked_cut
 from ..workspace import WorkspaceResolver
 
 
@@ -92,7 +93,7 @@ def truncate_response(text: str, max_chars: int = None) -> dict:
     if total <= max_chars:
         return {"text": text, "total_chars": total, "truncated": False}
     return {
-        "text": text[:max_chars],
+        "text": masked_cut(text, max_chars),
         "total_chars": total,
         "truncated": True,
     }

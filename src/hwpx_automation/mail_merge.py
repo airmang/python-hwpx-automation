@@ -329,6 +329,8 @@ def merge_template_rows(
         out_path = output_root / filename
         if out_path.suffix.lower() != ".hwpx":
             out_path = out_path.with_suffix(".hwpx")
+        if out_path.parent != output_root:  # every output lies in the folder asked for, nowhere else
+            raise ValueError(f"row {index}: the output name does not name a file in output_dir")
         planned.append((index, row, missing_keys, out_path))
     zip_target = Path(zip_path) if zip_path is not None else None
     if zip_target is not None and resolver is not None:
@@ -737,8 +739,10 @@ def _format_filename(pattern: str, *, row: Mapping[str, Any], index: int) -> str
     filename = _FILENAME_PLACEHOLDER_RE.sub(_replace, pattern)
     if "{" in filename or "}" in filename:
         raise ValueError("unmatched brace in filename_pattern")
-    name = Path(str(filename)).name.strip() or f"{index:03d}.hwpx"
-    return _SAFE_FILENAME_RE.sub("_", name)
+    name = _SAFE_FILENAME_RE.sub("_", Path(str(filename)).name.strip())
+    # Only dots or blanks names no file: "." is the folder itself and ".." its parent (``out/.`` with
+    # the suffix added became ``out.hwpx`` beside the folder). The row's number stands in.
+    return name if name.strip(". ") else f"{index:03d}.hwpx"
 
 
 class _FormatValues(dict[str, Any]):

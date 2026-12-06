@@ -19,6 +19,7 @@ from __future__ import annotations
 import hmac
 import ipaddress
 import json
+from collections.abc import Callable
 from typing import Annotated, Any, cast
 
 import mcp.types as mcp_types
@@ -63,6 +64,32 @@ MINIMAL_INSTRUCTIONS = (
 
 def _compact(payload: Any) -> str:
     return json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
+
+
+def _public_payload(structured: dict[str, Any], *, masked: bool) -> dict[str, Any]:
+    """A call's result as it leaves the server: masked whole when the call is masked; a refusal says what
+    went wrong with the client's file, never where the server keeps it (:func:`~hwpx_automation.errors.public_text`)."""
+
+    from .errors import public_text
+    from .handlers._shared import mask_read_result
+
+    if masked:
+        structured = mask_read_result(structured, True)
+    if structured.get("ok") is False:
+        structured = _public_failure(structured, public_text)
+    return structured
+
+
+def _public_failure(value: Any, clean: Callable[[str], str]) -> Any:
+    """*value* (a failed call's payload) with every text through *clean*."""
+
+    if isinstance(value, str):
+        return clean(value)
+    if isinstance(value, dict):
+        return {key: _public_failure(item, clean) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_public_failure(item, clean) for item in value]
+    return value
 
 
 def build_minimal_server(package_version: str) -> FastMCP:
@@ -110,10 +137,23 @@ def build_minimal_server(package_version: str) -> FastMCP:
         return compact.validate_document(path)
 
     async def call_tool(req: mcp_types.CallToolRequest) -> mcp_types.ServerResult:
+        from .configuration import masking_for_call
+        from .errors import public_text
+        from .masking import masking
+        from .tool_paths import check_path_arguments
+        from .workspace import WorkspacePathError, WorkspaceResolver
+
+        arguments = req.params.arguments or {}
+        masked = masking_for_call(arguments)
         try:
-            result = await server.call_tool(req.params.name, req.params.arguments or {})
+            # Every path the call names lies inside the workspace before the tool runs (tool_paths).
+            check_path_arguments(req.params.name, arguments, WorkspaceResolver.from_environment())
+            with masking(masked):
+                result = await server.call_tool(req.params.name, arguments)
         except Exception as exc:  # FastMCP wraps the tool's exception in ToolError
-            payload = {"ok": False, "error": {"code": "TOOL_FAILED", "message": str(exc)}}
+            # What went wrong with the client's file, never where the server keeps things.
+            code = getattr(exc, "code", None) if isinstance(exc, WorkspacePathError) else "TOOL_FAILED"
+            payload = {"ok": False, "error": {"code": code, "message": public_text(str(exc))}}
             return mcp_types.ServerResult(
                 mcp_types.CallToolResult(
                     content=[mcp_types.TextContent(type="text", text=_compact(payload))],
@@ -126,6 +166,7 @@ def build_minimal_server(package_version: str) -> FastMCP:
             structured = structured["result"]
         if not isinstance(structured, dict):  # pragma: no cover - every tool returns a dict
             structured = {"ok": True, "result": structured}
+        structured = _public_payload(structured, masked=masked)
         return mcp_types.ServerResult(
             mcp_types.CallToolResult(
                 content=[mcp_types.TextContent(type="text", text=_compact(structured))],

@@ -13,6 +13,22 @@
 
 ### Changed
 
+- 가림(`mask`)은 호출의 성질이고 디스패치가 지킨다(두 프로필 모두). 길이로 자르는 글은 모두 `masking.masked_cut`을
+  거쳐 가린 뒤 자르고, 결과 전체를 나가기 전에 한 번 더 가린다. `HWPX_AUTOMATION_FORCE_MASK=1`이면 서버가 모든 호출을
+  가린다(편집 결과의 되풀이 글 포함). 오류·거부·경고 문구는 `errors.public_text` 하나로 절대 경로와 개인 번호를 지운다.
+  전에는 번호 가운데에서 잘린 미리보기(`010-2468-13`)가 탐지기를 빠져나갔고, 최소 프로필의 오류가 서버 경로를 실었다.
+  새로 자르는 자리는 `tests/test_text_cut_ratchet.py`가 막는다.
+- 여러 런에 걸쳐 적힌 번호(일부만 굵게)도 가린다. 패키지 XML·개체 찾기·Markdown 변환처럼 패키지를 직접 읽는 도구는 가린
+  호출에서 문단마다 런을 이어 가린 사본(`masking.masked_package_bytes`)을 읽는다. 전에는 `package_get_text`,
+  `object_find_by_tag`, `document_to_markdown`, `document_extract_json`이 번호를 조각으로 돌려주었다.
+- 경로 인자는 디스패치가 도구보다 먼저 검사한다(두 프로필 모두). 어떤 인자가 경로인지는 `tool_paths`가 이름으로 정하고,
+  경로처럼 이름 붙은 인자가 분류되지 않으면 `tests/test_tool_paths.py`가 실패한다. 작업공간 밖 경로는 파일이 있든 없든
+  같은 `WORKSPACE_OUTSIDE_ROOT`로 거부한다(`WorkspaceResolver.resolve`가 존재보다 루트를 먼저 본다). 전에는 도구마다
+  인자 검사·무관한 코드(`verification_failed`, 이름 없는 실행 실패)가 먼저 나왔고, `render_preview`는 밖 경로에 결과를
+  돌려주었으며, 최소 프로필은 `TOOL_FAILED`로 답하고 `create_from_markdown`의 `markdown_path`를 보지 않았다.
+- 메일머지가 행 값으로 만든 파일 이름은 늘 `output_dir` 바로 안의 파일이다. 점·빈칸뿐인 이름(`.`, `..`)은 행 번호로
+  대신한다. 전에는 `.`이 폴더 자신이 되어 `out.hwpx`가 폴더 옆에 쓰였다.
+
 - 쓰기 도구가 저장한 바이트를 다시 검사하지 않는다. python-hwpx의 저장 관문이 그 바이트에 낸 열림 안전 판정
   (`MutationReport.editor_open_safety`, 바이트의 해시에 묶임)을 그대로 쓴다. 판정이 실패이거나, `.hwp` 저장이거나, 검사 함수가
   바뀌어 있으면 전처럼 다시 검사한다. `add_paragraph`가 131 KB 양식에서 1.0 s → 0.75 s(감사 EFF-08·EFF-15).

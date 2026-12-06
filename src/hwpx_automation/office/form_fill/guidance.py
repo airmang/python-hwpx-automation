@@ -25,6 +25,8 @@ from typing import Any
 from hwpx.document import HwpxDocument
 from hwpx.oxml.namespaces import tag_local_name
 
+from ...masking import masked_cut
+
 __all__ = [
     "Candidate",
     "CellLoc",
@@ -419,7 +421,7 @@ def _parse_legend(paragraphs: list[ScannedParagraph]) -> list[LegendBinding]:
 
 def _preview(text: str, limit: int = 80) -> str:
     flat = re.sub(r"\s+", " ", text).strip()
-    return flat[: limit - 1] + "…" if len(flat) > limit else flat
+    return masked_cut(flat, limit - 1) + "…" if len(flat) > limit else flat
 
 
 def _format_context(para: ScannedParagraph, chars: Mapping[str, Any]) -> str:
