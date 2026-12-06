@@ -12,8 +12,8 @@
   "canonical": {
     "status": "canonical",
     "pythonFiles": 13,
-    "loc": 4084,
-    "manifestSha256": "a7a930a9481b029f69700a2ffab2c0bbb11f202fb0023f50d21d3d4aab2f9392",
+    "loc": 4123,
+    "manifestSha256": "b896ef93dda1e471c8f46ed4b2b9d131865de18ea7b9a83211963c2931ab225d",
     "nomenclatureRefrozenFrom": {
       "loc": 2704,
       "manifestSha256": "9587ff0e479f7d221e5202a51ee3635293794a16272e1e89a68b9a3dfd1e7676",
@@ -81,9 +81,14 @@
       "reason": "Inherited child context cleanup must not unlock the parent shared open-file description or release its inherited thread mutex. Acquisition PID guards both cleanup paths; actual fork regressions cover child unwind and child reentry. Historical core source receipt unchanged."
     },
     "refrozenFrom": {
-      "loc": 3982,
-      "manifestSha256": "a8d3bcde420af80dcd60701ca840cc6f41cf86b6ac3172ee04ee961915624391",
-      "reason": "Round 3 reliability fixes (H-11, H-12, M-14, L-08, L-09)"
+      "loc": 4084,
+      "manifestSha256": "a7a930a9481b029f69700a2ffab2c0bbb11f202fb0023f50d21d3d4aab2f9392",
+      "reason": "렌더 워커 수명 소유(락·보존 정리·감시 예외)를 디스패치 정책 위에 다시 얹음"
+    },
+    "ownedLifetimesRefrozenFrom": {
+      "loc": 4037,
+      "manifestSha256": "564ea9908cf30de14b53ac213304739ef79849231d42ae7a6c5b8632956e083e",
+      "reason": "What the render worker owns is released by its owner on every way out: the macOS desktop lock is one per user whatever TMPDIR says (_user_temp_folder), the watchdog ends or quarantines a render on every exit from its wait including a failing cancellation check (CANCEL_CHECK_FAILED), and every Windows COM run, the open check included, records its own Hancom and ends it on a timeout (_run_com_script). Historical core source receipts unchanged."
     }
   },
   "packageFiles": [

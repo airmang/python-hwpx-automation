@@ -86,6 +86,11 @@
 .PARAMETER ProbeRepairMode
     When set (and starting fresh), records the queried SetMessageBoxMode value in a
     leading {"_meta":...} JSONL record for the receipt.
+
+.PARAMETER PidPath
+    Optional path to write the Hancom process this run created to, as JSON
+    {"pid": N, "started": "<UTC start time>"}, each time it creates one. The
+    caller ends that process, and only it, when the run outlives its timeout.
 #>
 param(
     [Parameter(Mandatory = $true)]
@@ -99,7 +104,9 @@ param(
 
     [int] $OpenTimeoutSec = 120,
 
-    [switch] $ProbeRepairMode
+    [switch] $ProbeRepairMode,
+
+    [string] $PidPath = ""
 )
 
 $ErrorActionPreference = "Stop"
@@ -122,6 +129,26 @@ function Copy-ToTrustedTemp {
     $target = Join-Path $dir $name
     Copy-Item -LiteralPath $InputPath -Destination $target -Force
     return @{ Directory = $dir; Path = $target }
+}
+
+function Write-OwnHancom {
+    # Record the one automation Hwp.exe that appeared while the COM object was
+    # created. Nothing is recorded when that is ambiguous.
+    param([int[]] $Before, [string] $Path)
+    $new = @(Get-Process -Name Hwp -ErrorAction SilentlyContinue | Where-Object { $Before -notcontains $_.Id })
+    $mine = @()
+    foreach ($process in $new) {
+        try {
+            $info = Get-CimInstance Win32_Process -Filter ("ProcessId=" + $process.Id) -ErrorAction Stop
+            if ([string]$info.CommandLine -match "-Automation") { $mine += $process }
+        } catch {}
+    }
+    if ($mine.Count -ne 1) { return }
+    $record = [ordered]@{
+        pid     = $mine[0].Id
+        started = $mine[0].StartTime.ToUniversalTime().ToString("o")
+    }
+    Set-Content -LiteralPath $Path -Value ($record | ConvertTo-Json -Compress) -Encoding UTF8
 }
 
 function Register-FilePathCheck {
@@ -148,7 +175,13 @@ function Register-FilePathCheck {
 }
 
 function New-HwpObject {
+    # Each Hancom this run creates is recorded at -PidPath (the latest replaces the one before,
+    # which Close-HwpObject quit): the caller ends that process, and only it, on a timeout.
+    $before = @(Get-Process -Name Hwp -ErrorAction SilentlyContinue | ForEach-Object { $_.Id })
     $hwp = New-Object -ComObject "HWPFrame.HwpObject"
+    if ($PidPath) {
+        try { Write-OwnHancom -Before $before -Path $PidPath } catch {}
+    }
     # Inputs are opened from a copy in %TEMP% (Copy-ToTrustedTemp), which Hancom
     # opens without its access-approval prompt. A registered file-path check
     # module is used as well when there is one.

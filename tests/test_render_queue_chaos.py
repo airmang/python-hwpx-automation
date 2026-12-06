@@ -131,13 +131,15 @@ def test_com_hang_retries_then_exhausts_as_honestly_unverified(tmp_path):
     assert retry.status == RenderStatus.QUEUED
     assert retry.retry_count == 1
 
-    second = _queue(tmp_path, max_attempts=2).claim("worker-2", now=NOW + timedelta(seconds=2))
+    # A retry waits (5 s after the first failure), even for another worker.
+    assert _queue(tmp_path, max_attempts=2).claim("worker-2", now=NOW + timedelta(seconds=2)) is None
+    second = _queue(tmp_path, max_attempts=2).claim("worker-2", now=NOW + timedelta(seconds=6))
     assert second and second.attempt == 2
     terminal = queue.fail(
         second,
         reason="COM_WATCHDOG_TIMEOUT",
         retryable=True,
-        now=NOW + timedelta(seconds=3),
+        now=NOW + timedelta(seconds=7),
     )
     assert terminal.status == RenderStatus.FAILED
     assert terminal.terminal_reason == "COM_WATCHDOG_TIMEOUT"
@@ -233,13 +235,14 @@ def test_restart_preserves_retry_and_terminal_receipt_without_orphan_requeue(tmp
     queue.fail(first, reason="TRANSIENT_COM", retryable=True, now=NOW + timedelta(seconds=1))
 
     restarted = _queue(tmp_path, max_attempts=3)
-    second = restarted.claim("worker-after-restart", now=NOW + timedelta(seconds=2))
+    assert restarted.claim("worker-after-restart", now=NOW + timedelta(seconds=2)) is None  # the delay survives
+    second = restarted.claim("worker-after-restart", now=NOW + timedelta(seconds=6))
     assert second and second.attempt == 2
     terminal = restarted.fail(
         second,
         reason="PERMANENT_RENDER_FAILURE",
         retryable=False,
-        now=NOW + timedelta(seconds=3),
+        now=NOW + timedelta(seconds=7),
     )
     assert terminal.status == RenderStatus.FAILED
 

@@ -241,8 +241,9 @@ class SerializedHancomWorker:
             if self._poisoned_sandbox is not None:
                 shutil.rmtree(self._poisoned_sandbox, ignore_errors=True)
                 self._poisoned_sandbox = None
-        if cancelled and cancelled():
-            return self._failure(job, "CLIENT_CANCELLED", retryable=False)
+        stop = self._stop_reason(cancelled)
+        if stop:
+            return self._failure(job, stop, retryable=stop != "CLIENT_CANCELLED")
         actual = sha256_file(job.input_path)
         if actual != job.input_content_hash:
             return self._failure(job, "INPUT_HASH_MISMATCH", retryable=False)
@@ -268,21 +269,28 @@ class SerializedHancomWorker:
             thread = threading.Thread(target=invoke, name=f"hancom-{job.job_id}", daemon=True)
             thread.start()
             deadline = time.monotonic() + self.timeout_seconds
-            was_cancelled = False
-            while thread.is_alive() and time.monotonic() < deadline:
-                if cancelled and cancelled():
-                    was_cancelled = True
-                    break
-                thread.join(min(0.1, max(0, deadline - time.monotonic())))
-            if thread.is_alive():
-                session.abort()
-                thread.join(self.abort_grace_seconds)
+            stop = None
+            try:
+                while thread.is_alive() and time.monotonic() < deadline:
+                    stop = self._stop_reason(cancelled)
+                    if stop:
+                        break
+                    thread.join(min(0.1, max(0, deadline - time.monotonic())))
+            finally:
+                # Every way out of the wait (cancelled, timed out, interrupted) ends a render that
+                # still runs: the session is aborted, and a thread that outlives the grace is kept
+                # as poison (with its sandbox) so no next render starts beside it.
                 if thread.is_alive():
-                    self._poisoned_thread = thread
-                    self._poisoned_sandbox = sandbox
-                else:
-                    self._restart_session()
-                return self._failure(job, "CLIENT_CANCELLED" if was_cancelled else "COM_WATCHDOG_TIMEOUT", retryable=not was_cancelled)
+                    stop = stop or "COM_WATCHDOG_TIMEOUT"
+                    session.abort()
+                    thread.join(self.abort_grace_seconds)
+                    if thread.is_alive():
+                        self._poisoned_thread = thread
+                        self._poisoned_sandbox = sandbox
+                    else:
+                        self._restart_session()
+            if stop:
+                return self._failure(job, stop, retryable=stop != "CLIENT_CANCELLED")
             if "error" in outcome or not outcome.get("pdf") or not pdf.is_file():
                 reason = outcome.get("reason")
                 if isinstance(reason, str):
@@ -293,8 +301,9 @@ class SerializedHancomWorker:
                 self._restart_session()
                 return self._failure(job, "HANCOM_RENDER_FAILED", retryable=True)
 
-            if cancelled and cancelled():
-                return self._failure(job, "CLIENT_CANCELLED", retryable=False)
+            stop = self._stop_reason(cancelled)
+            if stop:
+                return self._failure(job, stop, retryable=stop != "CLIENT_CANCELLED")
             staged_artifacts = sandbox / "result"
             staged_artifacts.mkdir()
             final_pdf = staged_artifacts / "document.pdf"
@@ -339,6 +348,21 @@ class SerializedHancomWorker:
         finally:
             if sandbox != self._poisoned_sandbox:
                 shutil.rmtree(sandbox, ignore_errors=True)
+
+    @staticmethod
+    def _stop_reason(cancelled: Callable[[], bool] | None) -> str | None:
+        """Why the render must stop now, if it must: the client cancelled, or that cannot be known.
+
+        A cancellation check that fails (the queue's database is locked, its lease cannot be read) stops
+        the render as a cancellation would; an exception out of the wait used to leave the render running
+        unsupervised beside the next one."""
+
+        if cancelled is None:
+            return None
+        try:
+            return "CLIENT_CANCELLED" if cancelled() else None
+        except Exception:  # noqa: BLE001 - an unknown cancellation state stops the render
+            return "CANCEL_CHECK_FAILED"
 
     @staticmethod
     def _rasterize(pdf: Path, destination: Path, dpi: int) -> list[Path]:
