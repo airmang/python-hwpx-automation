@@ -12,8 +12,8 @@
   "canonical": {
     "status": "canonical",
     "pythonFiles": 13,
-    "loc": 4037,
-    "manifestSha256": "564ea9908cf30de14b53ac213304739ef79849231d42ae7a6c5b8632956e083e",
+    "loc": 4052,
+    "manifestSha256": "799a524e0d79046b734bd87fdaf53db95b5ff1495d72effd04ca6eabc1011fc6",
     "nomenclatureRefrozenFrom": {
       "loc": 2704,
       "manifestSha256": "9587ff0e479f7d221e5202a51ee3635293794a16272e1e89a68b9a3dfd1e7676",
@@ -81,9 +81,9 @@
       "reason": "Inherited child context cleanup must not unlock the parent shared open-file description or release its inherited thread mutex. Acquisition PID guards both cleanup paths; actual fork regressions cover child unwind and child reentry. Historical core source receipt unchanged."
     },
     "refrozenFrom": {
-      "loc": 3982,
-      "manifestSha256": "a8d3bcde420af80dcd60701ca840cc6f41cf86b6ac3172ee04ee961915624391",
-      "reason": "Round 3 reliability fixes (H-11, H-12, M-14, L-08, L-09)"
+      "loc": 4037,
+      "manifestSha256": "564ea9908cf30de14b53ac213304739ef79849231d42ae7a6c5b8632956e083e",
+      "reason": "Validate the Windows render result for this job before issuing a success receipt."
     }
   },
   "packageFiles": [

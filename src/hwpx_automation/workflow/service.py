@@ -25,10 +25,11 @@ from .models import (
     WorkOrder,
     canonical_json,
     confined_workflow_path,
+    sanitize_ledger_payload,
 )
 from .policy import ActionRequest, PolicyViolation, WorkflowPolicyEngine
 from .rendering import NullRenderClientV2, RenderClientV2, RenderJobV2, RenderStatus
-from .store import WorkflowStore
+from .store import WorkflowConflict, WorkflowStore
 
 
 def default_workflow_store_path() -> Path:
@@ -112,20 +113,16 @@ class WorkflowService:
             # authenticated-by-ledger decision gate. Replays recover the same
             # terminal record instead of returning a synthetic no-ID receipt.
             if record.state == WorkflowState.INTAKE:
-                record = self.store.transition(
-                    record.workflow_id,
+                record = self._start_transition(
+                    record,
                     WorkflowState.RECON,
-                    expected_state=record.state,
-                    expected_version=record.state_version,
                     event_type="abstention.recognized",
                     payload={"noMutation": True},
                 )
             if record.state == WorkflowState.RECON:
-                record = self.store.transition(
-                    record.workflow_id,
+                record = self._start_transition(
+                    record,
                     WorkflowState.NEEDS_REVIEW,
-                    expected_state=record.state,
-                    expected_version=record.state_version,
                     event_type="decision_gate.abstained",
                     payload={"reasonCode": "UNSUPPORTED_INTENT", "noMutation": True},
                     stop_reason="UNSUPPORTED_INTENT",
@@ -135,16 +132,32 @@ class WorkflowService:
             try:
                 self.policy.validate_intake(record)
             except PolicyViolation as error:
-                record = self.store.transition(
-                    record.workflow_id,
-                    WorkflowState.FAILED,
-                    expected_state=record.state,
-                    expected_version=record.state_version,
-                    event_type="workflow.rejected",
-                    payload={"code": error.code},
-                    stop_reason=error.code,
+                record = self._start_transition(
+                    record, WorkflowState.FAILED, event_type="workflow.rejected",
+                    payload={"code": error.code}, stop_reason=error.code,
                 )
         return self.receipt(record)
+
+    def _start_transition(
+        self, record: WorkflowRecord, target: WorkflowState, *, event_type: str,
+        payload: dict[str, Any], stop_reason: str | None = None,
+    ) -> WorkflowRecord:
+        try:
+            return self.store.transition(
+                record.workflow_id, target, expected_state=record.state, expected_version=record.state_version,
+                event_type=event_type, payload=payload, stop_reason=stop_reason,
+            )
+        except WorkflowConflict:
+            # Version 1 holds event 0. Recover only if another start committed this exact next event.
+            events = self.store.events(record.workflow_id)
+            if len(events) <= record.state_version:
+                raise
+            event = events[record.state_version]
+            if (event.event_type, event.from_state, event.to_state, event.payload) != (
+                event_type, record.state, target, sanitize_ledger_payload(payload, key="event")
+            ):
+                raise
+            return self.store.get(record.workflow_id)
 
     def get(self, workflow_id: str) -> dict[str, Any]:
         return self.receipt(self.store.get(workflow_id))
