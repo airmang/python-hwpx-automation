@@ -852,7 +852,7 @@ class WindowsComOracle(RenderBackend):
                 shutil.copyfile(src, job_src)
             except OSError:
                 return False
-            job = {"src": job_src, "out": job_out, "format": "HWPX"}
+            job: dict[str, object] = {"src": job_src, "out": job_out, "format": "HWPX"}
             entries = self._run_jobs([job], tmp, run_timeout)
             entry = entries[0] if entries else None
             if not (isinstance(entry, dict) and entry.get("saved") and _complete_package(job_out)):
