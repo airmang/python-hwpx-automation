@@ -173,3 +173,32 @@ def test_minimal_profile_refuses_outside_paths_alike(tool: str, roots: tuple[Pat
             answers.append(json.dumps(result, ensure_ascii=False).replace(name, "<name>"))
         assert answers[0] == answers[1], (tool, argument)
     assert _listing(outside) == before
+
+
+# --------------------------------------------------------------------------- #
+# A file name made from data stays in its folder
+# --------------------------------------------------------------------------- #
+
+HOSTILE_NAMES = (".", "..", ". ", ".. ", "...", " . . ", "", "   ", "../escape", "a/../../b", "/abs/x",
+                 "C:\\x\\y", "\\\\server\\share\\f", "./.", "y/", "name.")
+
+
+def test_mail_merge_names_from_rows_stay_in_the_output_folder(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from hwpx import HwpxDocument
+
+    from hwpx_automation import mail_merge
+
+    workspace = tmp_path / "ws"
+    workspace.mkdir()
+    monkeypatch.setenv("HWPX_AUTOMATION_WORKSPACE_ROOTS", json.dumps([str(workspace)]))
+    template = workspace / "t.hwpx"
+    document = HwpxDocument.new()
+    document.add_paragraph("이름: {{name}}")
+    document.save(str(template))
+    output = workspace / "out"
+    rows = [{"name": name} for name in HOSTILE_NAMES]
+    report = mail_merge.merge_template_rows(template, rows, output_dir=output, filename_pattern="{name}")
+    assert report["createdCount"] == len(rows)  # the empty name is reported as missing, still written
+    written = sorted(path for path in workspace.rglob("*") if path.is_file() and path != template)
+    assert written and all(path.parent == output for path in written), [str(p.relative_to(workspace)) for p in written]
+    assert all(path.name.strip(". ") for path in written)

@@ -17,6 +17,8 @@
   같은 `WORKSPACE_OUTSIDE_ROOT`로 거부한다(`WorkspaceResolver.resolve`가 존재보다 루트를 먼저 본다). 전에는 도구마다
   인자 검사·무관한 코드(`verification_failed`, 이름 없는 실행 실패)가 먼저 나왔고, `render_preview`는 밖 경로에 결과를
   돌려주었으며, 최소 프로필은 `TOOL_FAILED`로 답하고 `create_from_markdown`의 `markdown_path`를 보지 않았다.
+- 메일머지가 행 값으로 만든 파일 이름은 늘 `output_dir` 바로 안의 파일이다. 점·빈칸뿐인 이름(`.`, `..`)은 행 번호로
+  대신한다. 전에는 `.`이 폴더 자신이 되어 `out.hwpx`가 폴더 옆에 쓰였다.
 
 - 쓰기 도구가 저장한 바이트를 다시 검사하지 않는다. python-hwpx의 저장 관문이 그 바이트에 낸 열림 안전 판정
   (`MutationReport.editor_open_safety`, 바이트의 해시에 묶임)을 그대로 쓴다. 판정이 실패이거나, `.hwp` 저장이거나, 검사 함수가
