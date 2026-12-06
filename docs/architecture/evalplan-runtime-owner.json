@@ -11,8 +11,8 @@
   },
   "canonical": {
     "pythonFiles": 2,
-    "loc": 3334,
-    "manifestSha256": "02610c985052c1c1f0a3abd9407afa91480fdc5965b113ad6c3c421ec507b0ed",
+    "loc": 3401,
+    "manifestSha256": "850479c31d154c9bf7fe81079e6f62015833dacb457f91a99fdf191a32f7eb9e",
     "nomenclatureRefrozenFrom": {
       "loc": 2833,
       "manifestSha256": "ba65da4b137cc6b9737b3a44f9a84fbdd04787454f47fa7d8ab3a86533f75e3a",
@@ -20,8 +20,8 @@
     },
     "refrozenFrom": {
       "loc": 3334,
-      "manifestSha256": "0dd6a4be9199e0183ea793580f20eb208b932984639193d833aebea94635f024",
-      "reason": "Round 3 reliability fixes (H-11, H-12, M-14, L-08, L-09)"
+      "manifestSha256": "02610c985052c1c1f0a3abd9407afa91480fdc5965b113ad6c3c421ec507b0ed",
+      "reason": "Round 4 reliability fix: bound ZIP reads in evalplan runtime"
     }
   },
   "packageFiles": [

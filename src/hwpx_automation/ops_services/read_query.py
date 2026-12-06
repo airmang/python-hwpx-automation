@@ -58,14 +58,15 @@ class ReadQueryService:
             return model.model_dump(by_alias=True)
 
         serialized: List[ParagraphResourceEntry] = []
-        with create_text_extractor(self._context._text_source(resolved)) as extractor:
-            for paragraph in extractor.iter_document_paragraphs():
-                serialized.append(
-                    ParagraphResourceEntry(
-                        paragraphIndex=paragraph.index,
-                        text=paragraph.text(preserve_breaks=True),
+        with self._context._open_text_source(resolved) as text_source:
+            with create_text_extractor(text_source) as extractor:
+                for paragraph in extractor.iter_document_paragraphs():
+                    serialized.append(
+                        ParagraphResourceEntry(
+                            paragraphIndex=paragraph.index,
+                            text=paragraph.text(preserve_breaks=True),
+                        )
                     )
-                )
         model = DocumentParagraphsResource(
             handleId=handle.handle_id, paragraphs=serialized
         )
@@ -200,28 +201,29 @@ class ReadQueryService:
         paragraphs: List[str] = []
         next_offset: Optional[int] = None
         start = max(0, offset)
-        with create_text_extractor(self._context._text_source(resolved)) as extractor:
-            paragraph_iter = extractor.iter_document_paragraphs()
-            sentinel = object()
+        with self._context._open_text_source(resolved) as text_source:
+            with create_text_extractor(text_source) as extractor:
+                paragraph_iter = extractor.iter_document_paragraphs()
+                sentinel = object()
 
-            skip_exhausted = False
-            for _ in range(start):
-                if next(paragraph_iter, sentinel) is sentinel:
-                    skip_exhausted = True
-                    break
-
-            if not skip_exhausted:
-                while len(paragraphs) < effective_limit:
-                    paragraph = next(paragraph_iter, sentinel)
-                    if paragraph is sentinel:
+                skip_exhausted = False
+                for _ in range(start):
+                    if next(paragraph_iter, sentinel) is sentinel:
+                        skip_exhausted = True
                         break
-                    paragraphs.append(
-                        cast(Any, paragraph).text(annotations=annotations, preserve_breaks=True)
-                    )
 
-                if len(paragraphs) == effective_limit:
-                    if next(paragraph_iter, sentinel) is not sentinel:
-                        next_offset = start + len(paragraphs)
+                if not skip_exhausted:
+                    while len(paragraphs) < effective_limit:
+                        paragraph = next(paragraph_iter, sentinel)
+                        if paragraph is sentinel:
+                            break
+                        paragraphs.append(
+                            cast(Any, paragraph).text(annotations=annotations, preserve_breaks=True)
+                        )
+
+                    if len(paragraphs) == effective_limit:
+                        if next(paragraph_iter, sentinel) is not sentinel:
+                            next_offset = start + len(paragraphs)
 
         return {"textChunk": "\n".join(paragraphs), "nextOffset": next_offset}
 
@@ -271,15 +273,16 @@ class ReadQueryService:
             )
 
         collected: Dict[int, str] = {}
-        with create_text_extractor(self._context._text_source(resolved)) as extractor:
-            for paragraph in extractor.iter_document_paragraphs():
-                para_index = paragraph.index
-                if para_index in unique_indexes and para_index not in collected:
-                    collected[para_index] = paragraph.text(
-                        annotations=annotations, preserve_breaks=True
-                    )
-                    if len(collected) == len(unique_indexes):
-                        break
+        with self._context._open_text_source(resolved) as text_source:
+            with create_text_extractor(text_source) as extractor:
+                for paragraph in extractor.iter_document_paragraphs():
+                    para_index = paragraph.index
+                    if para_index in unique_indexes and para_index not in collected:
+                        collected[para_index] = paragraph.text(
+                            annotations=annotations, preserve_breaks=True
+                        )
+                        if len(collected) == len(unique_indexes):
+                            break
 
         missing = [index for index in normalized_indexes if index not in collected]
         if missing:
@@ -312,11 +315,12 @@ class ReadQueryService:
                 endnote="inline",
                 control="placeholder",
             )
-        with create_text_extractor(self._context._text_source(resolved)) as extractor:
-            content = extractor.extract_text(
-                annotations=annotations,
-                include_nested=True,
-            )
+        with self._context._open_text_source(resolved) as text_source:
+            with create_text_extractor(text_source) as extractor:
+                content = extractor.extract_text(
+                    annotations=annotations,
+                    include_nested=True,
+                )
         return {"content": content}
 
     def analyze_template_structure(
@@ -331,9 +335,10 @@ class ReadQueryService:
             paragraphs, _, source = self._context._read_only_hwp_paragraphs(path)
         else:
             paragraphs = []
-            with create_text_extractor(self._context._text_source(resolved)) as extractor:
-                for paragraph in extractor.iter_document_paragraphs():
-                    paragraphs.append(paragraph.text(preserve_breaks=True))
+            with self._context._open_text_source(resolved) as text_source:
+                with create_text_extractor(text_source) as extractor:
+                    for paragraph in extractor.iter_document_paragraphs():
+                        paragraphs.append(paragraph.text(preserve_breaks=True))
             source = "hwpx.text_extractor"
 
         paragraph_count = len(paragraphs)
@@ -517,42 +522,43 @@ class ReadQueryService:
                         start = found + len(query)
             return {"matches": matches}
 
-        with create_text_extractor(self._context._text_source(resolved)) as extractor:
-            for paragraph in extractor.iter_document_paragraphs():
-                text = paragraph.text()
-                if is_regex:
-                    for match in pattern.finditer(text):  # type: ignore[union-attr]
-                        matches.append(
-                            {
-                                "paragraphIndex": paragraph.index,
-                                "start": match.start(),
-                                "end": match.end(),
-                                "context": build_context(
-                                    text, match.start(), match.end()
-                                ),
-                            }
-                        )
-                        if len(matches) >= max_results:
-                            return {"matches": matches}
-                else:
-                    start = 0
-                    while True:
-                        found = text.find(query, start)
-                        if found == -1:
-                            break
-                        matches.append(
-                            {
-                                "paragraphIndex": paragraph.index,
-                                "start": found,
-                                "end": found + len(query),
-                                "context": build_context(
-                                    text, found, found + len(query)
-                                ),
-                            }
-                        )
-                        if len(matches) >= max_results:
-                            return {"matches": matches}
-                        start = found + len(query)
+        with self._context._open_text_source(resolved) as text_source:
+            with create_text_extractor(text_source) as extractor:
+                for paragraph in extractor.iter_document_paragraphs():
+                    text = paragraph.text()
+                    if is_regex:
+                        for match in pattern.finditer(text):  # type: ignore[union-attr]
+                            matches.append(
+                                {
+                                    "paragraphIndex": paragraph.index,
+                                    "start": match.start(),
+                                    "end": match.end(),
+                                    "context": build_context(
+                                        text, match.start(), match.end()
+                                    ),
+                                }
+                            )
+                            if len(matches) >= max_results:
+                                return {"matches": matches}
+                    else:
+                        start = 0
+                        while True:
+                            found = text.find(query, start)
+                            if found == -1:
+                                break
+                            matches.append(
+                                {
+                                    "paragraphIndex": paragraph.index,
+                                    "start": found,
+                                    "end": found + len(query),
+                                    "context": build_context(
+                                        text, found, found + len(query)
+                                    ),
+                                }
+                            )
+                            if len(matches) >= max_results:
+                                return {"matches": matches}
+                            start = found + len(query)
         return {"matches": matches}
 
     def object_find_by_tag(
@@ -563,18 +569,19 @@ class ReadQueryService:
         max_results: int = 200,
     ) -> Dict[str, Any]:
         resolved = self._context._resolve_path(path)
-        finder = create_object_finder(self._context._text_source(resolved))
         objects = []
-        for found in finder.iter(tag=tag_name, limit=max_results):
-            element = found.element
-            objects.append(
-                {
-                    "type": element.tag,
-                    "text": element.text or "",
-                    "attrs": dict(element.attrib),
-                    "path": found.path,
-                }
-            )
+        with self._context._open_text_source(resolved) as source:
+            finder = create_object_finder(source)
+            for found in finder.iter(tag=tag_name, limit=max_results):
+                element = found.element
+                objects.append(
+                    {
+                        "type": element.tag,
+                        "text": element.text or "",
+                        "attrs": dict(element.attrib),
+                        "path": found.path,
+                    }
+                )
         return {"objects": objects}
 
     def object_find_by_attr(
@@ -587,20 +594,21 @@ class ReadQueryService:
         max_results: int = 200,
     ) -> Dict[str, Any]:
         resolved = self._context._resolve_path(path)
-        finder = create_object_finder(self._context._text_source(resolved))
         tag_filter = None if element_type in {None, "", "*"} else element_type
         attr_matcher: Any = value if value is not None else (lambda _: True)
         objects = []
-        for found in finder.iter(
-            tag=tag_filter, attrs={attr: attr_matcher}, limit=max_results
-        ):
-            element = found.element
-            objects.append(
-                {
-                    "type": element.tag,
-                    "text": element.text or "",
-                    "attrs": dict(element.attrib),
-                    "path": found.path,
-                }
-            )
+        with self._context._open_text_source(resolved) as source:
+            finder = create_object_finder(source)
+            for found in finder.iter(
+                tag=tag_filter, attrs={attr: attr_matcher}, limit=max_results
+            ):
+                element = found.element
+                objects.append(
+                    {
+                        "type": element.tag,
+                        "text": element.text or "",
+                        "attrs": dict(element.attrib),
+                        "path": found.path,
+                    }
+                )
         return {"objects": objects}

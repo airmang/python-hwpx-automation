@@ -42,6 +42,12 @@ CORE_PACKAGE="${HWPX_PYTHON_HWPX_PACKAGE:-${DEFAULT_CORE_PACKAGE}}"
 STACK_AUTO_UPDATE="${HWPX_STACK_AUTO_UPDATE:-1}"
 STACK_UPDATE_INTERVAL_HOURS="${HWPX_STACK_UPDATE_INTERVAL_HOURS:-24}"
 case "${STACK_UPDATE_INTERVAL_HOURS}" in ''|*[!0-9]*) STACK_UPDATE_INTERVAL_HOURS=24 ;; esac
+STACK_UPDATE_INTERVAL_HOURS="${STACK_UPDATE_INTERVAL_HOURS#"${STACK_UPDATE_INTERVAL_HOURS%%[!0]*}"}"
+STACK_UPDATE_INTERVAL_HOURS="${STACK_UPDATE_INTERVAL_HOURS:-0}"
+if [ "${#STACK_UPDATE_INTERVAL_HOURS}" -gt 6 ]; then
+  STACK_UPDATE_INTERVAL_HOURS=24
+fi
+STACK_UPDATE_INTERVAL_HOURS="$((10#${STACK_UPDATE_INTERVAL_HOURS}))"
 STACK_IDENTITY_URL="${HWPX_STACK_IDENTITY_URL:-https://raw.githubusercontent.com/airmang/hwpx-plugins/main/packaging/product-identity.json}"
 
 # Expected versions derive from the package requests, never from separate
@@ -463,7 +469,7 @@ _refresh_due() {
   if [ ! -f "${STAMP_FILE}" ]; then
     return 0
   fi
-  [ -n "$(find "${STAMP_FILE}" -mmin +"$((STACK_UPDATE_INTERVAL_HOURS * 60))" 2>/dev/null)" ]
+  [ -n "$(find "${STAMP_FILE}" -mmin +"$((10#${STACK_UPDATE_INTERVAL_HOURS} * 60))" 2>/dev/null)" ]
 }
 
 # Spawns one detached refresh job. The subshell redirects every fd first so

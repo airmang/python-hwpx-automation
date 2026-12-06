@@ -8,8 +8,10 @@ import hashlib
 import hmac
 import ipaddress
 import json
+import secrets
 import socket
 import ssl
+import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -24,10 +26,19 @@ from .rendering import RenderJobV2, RenderReceiptV2
 
 
 def request_signature(
-    secret: bytes, method: str, path: str, timestamp: str, body: bytes
+    secret: bytes,
+    method: str,
+    path: str,
+    timestamp: str,
+    body: bytes,
+    *,
+    nonce: str = "",
 ) -> str:
     digest = hashlib.sha256(body).hexdigest()
-    message = f"{method.upper()}\n{path}\n{timestamp}\n{digest}".encode()
+    if nonce:
+        message = f"{method.upper()}\n{path}\n{timestamp}\n{nonce}\n{digest}".encode()
+    else:
+        message = f"{method.upper()}\n{path}\n{timestamp}\n{digest}".encode()
     return "sha256=" + hmac.new(secret, message, hashlib.sha256).hexdigest()
 
 
@@ -45,6 +56,7 @@ class RemoteRenderClientV2:
         allow_insecure_loopback: bool = False,
         allow_private_network: bool = False,
         max_response_bytes: int = 128 * 1024 * 1024,
+        max_upload_bytes: int = 128 * 1024 * 1024,
     ) -> None:
         parsed = urlparse(base_url)
         if transport_auth not in {"mtls", "signed_https"}:
@@ -84,7 +96,10 @@ class RemoteRenderClientV2:
         self.timeout = timeout
         if max_response_bytes <= 0:
             raise ValueError("max_response_bytes must be positive")
+        if max_upload_bytes <= 0:
+            raise ValueError("max_upload_bytes must be positive")
         self.max_response_bytes = max_response_bytes
+        self.max_upload_bytes = max_upload_bytes
         self._network_policy = NetworkPolicy(
             allow_private_network=allow_private_network or allow_insecure_loopback,
             allow_http=insecure_loopback,
@@ -105,6 +120,7 @@ class RemoteRenderClientV2:
             else b""
         )
         timestamp = str(int(time.time()))
+        nonce = secrets.token_hex(16)
         request = Request(
             self.base_url + path,
             data=body if method != "GET" else None,
@@ -112,8 +128,9 @@ class RemoteRenderClientV2:
             headers={
                 "Content-Type": "application/json",
                 "X-HWPX-Timestamp": timestamp,
+                "X-HWPX-Nonce": nonce,
                 "X-HWPX-Signature": request_signature(
-                    self.secret, method, path, timestamp, body
+                    self.secret, method, path, timestamp, body, nonce=nonce
                 ),
             },
         )
@@ -140,15 +157,25 @@ class RemoteRenderClientV2:
         return self._request("GET", "/v1/health")
 
     def submit(self, job: RenderJobV2, source_path: Path) -> RenderReceiptV2:
+        if source_path.stat().st_size > self.max_upload_bytes:
+            raise RenderQueueError(
+                "REMOTE_REQUEST_TOO_LARGE",
+                f"remote render upload exceeded {self.max_upload_bytes} bytes",
+            )
+        with source_path.open("rb") as handle:
+            raw = handle.read(self.max_upload_bytes + 1)
+        if len(raw) > self.max_upload_bytes:
+            raise RenderQueueError(
+                "REMOTE_REQUEST_TOO_LARGE",
+                f"remote render upload exceeded {self.max_upload_bytes} bytes",
+            )
         response = self._request(
             "POST",
             "/v1/jobs",
             {
                 "job": job.model_dump(mode="json"),
                 "filename": source_path.name,
-                "contentBase64": base64.b64encode(source_path.read_bytes()).decode(
-                    "ascii"
-                ),
+                "contentBase64": base64.b64encode(raw).decode("ascii"),
             },
         )
         return RenderReceiptV2.model_validate(response["receipt"])
@@ -176,10 +203,21 @@ class RemoteRenderClientV2:
 
 
 def make_queue_handler(
-    queue: DurableRenderQueue, *, secret: bytes, max_clock_skew_seconds: int = 300
+    queue: DurableRenderQueue,
+    *,
+    secret: bytes,
+    max_clock_skew_seconds: int = 300,
+    request_timeout: float = 30.0,
 ):
+    if request_timeout <= 0:
+        raise ValueError("request_timeout must be positive")
+    replay_lock = threading.Lock()
+    seen_post_signatures: dict[str, float] = {}
+    max_replay_entries = 10_000
+
     class QueueHandler(BaseHTTPRequestHandler):
         server_version = "HWPXRenderQueue/1"
+        timeout = request_timeout
 
         def log_message(self, format: str, *args: object) -> None:
             return None  # never log paths, query strings, headers, or document metadata
@@ -205,17 +243,42 @@ def make_queue_handler(
         def _authenticate(self, body: bytes) -> None:
             timestamp = self.headers.get("X-HWPX-Timestamp", "")
             signature = self.headers.get("X-HWPX-Signature", "")
+            nonce = self.headers.get("X-HWPX-Nonce", "")
+            now = time.time()
             try:
-                fresh = abs(time.time() - int(timestamp)) <= max_clock_skew_seconds
+                ts_int = int(timestamp)
+                fresh = abs(now - ts_int) <= max_clock_skew_seconds
             except ValueError:
+                ts_int = 0
                 fresh = False
             expected = request_signature(
-                secret, self.command, self.path, timestamp, body
+                secret, self.command, self.path, timestamp, body, nonce=nonce
             )
             if not fresh or not hmac.compare_digest(expected, signature):
                 raise RenderQueueError(
                     "REMOTE_AUTH_REJECTED", "remote request authentication rejected"
                 )
+            if self.command == "POST":
+                replay_key = f"{timestamp}:{nonce}:{signature}"
+                with replay_lock:
+                    if seen_post_signatures.get(replay_key, 0.0) > now:
+                        raise RenderQueueError(
+                            "REMOTE_AUTH_REPLAY",
+                            "replayed remote POST request rejected",
+                        )
+                    if len(seen_post_signatures) >= max_replay_entries:
+                        expired = [
+                            key
+                            for key, exp in seen_post_signatures.items()
+                            if exp <= now
+                        ]
+                        for key in expired:
+                            seen_post_signatures.pop(key, None)
+                        while len(seen_post_signatures) >= max_replay_entries:
+                            seen_post_signatures.pop(next(iter(seen_post_signatures)))
+                    seen_post_signatures[replay_key] = (
+                        max(now, float(ts_int)) + max_clock_skew_seconds
+                    )
 
         def _json(self, status: int, value: dict[str, Any]) -> None:
             data = json.dumps(value, ensure_ascii=False).encode()
@@ -304,9 +367,12 @@ def make_queue_handler(
                 json.JSONDecodeError,
             ) as exc:
                 code = getattr(exc, "code", "BAD_REQUEST")
-                self._json(
-                    401 if code == "REMOTE_AUTH_REJECTED" else 400, {"errorCode": code}
+                status = (
+                    401
+                    if code in {"REMOTE_AUTH_REJECTED", "REMOTE_AUTH_REPLAY"}
+                    else 400
                 )
+                self._json(status, {"errorCode": code})
 
     return QueueHandler
 

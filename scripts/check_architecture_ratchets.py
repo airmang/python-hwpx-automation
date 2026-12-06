@@ -55,7 +55,8 @@ EXPECTED_SERVICE_LINES = {
     # Writers that never reach the save gate (core's edit-plan executor and repair) refuse an
     # .hwp already at their output and keep another document already there as .bak:
     # _refuse_existing_hwp_output, _external_output (259 -> 288).
-    "context.py": 288,
+    # _open_text_source closes temporary .hwp ZipFile (288 -> 299).
+    "context.py": 299,
     # Receipt-truthfulness repair: the publish decision now compares the
     # produced bytes against the source instead of trusting a field on the
     # domain payload. A payload describing only the structural step suppressed
@@ -85,13 +86,13 @@ EXPECTED_SERVICE_LINES = {
     # repair_hwpx refuses an .hwp already at its output, with overwrite too (164 -> 166).
     # #241: core's repair writes into a private temporary folder and the publish module puts
     # the result at the output (a document already there stays as .bak) (166 -> 178).
-    "package_validation.py": 205,  # repair_hwpx publishes through the workspace resolver with an if_exists policy; caller limits are clamped
-    "planning.py": 201,
+    "package_validation.py": 206,  # repair_hwpx publishes through the workspace resolver with an if_exists policy; caller limits are clamped; _open_text_source closes temporary .hwp ZipFile
+    "planning.py": 202,  # _open_text_source closes temporary .hwp ZipFile
     # S-108: canonical Chrome-path guidance names the 6.x fallback explicitly.
     # 8.0: the layout preview moved into this package (hwpx_automation.preview),
     # so the branches for a core without it went away (585 -> 549).
     "preview_export.py": 560,  # 087: page count is an estimate; preview artifacts publish through the workspace guard; screenshots are staged then published
-    "read_query.py": 606,
+    "read_query.py": 614,  # _open_text_source closes temporary .hwp ZipFile across read/find callers
     # Receipt-truthfulness repair: the written verification report copied the
     # domain payload's preservation claim verbatim, so an incoherent payload
     # printed a byteIdentical receipt onto a rewritten document. The seam now
