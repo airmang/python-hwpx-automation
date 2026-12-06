@@ -2847,8 +2847,6 @@ def finalize_evalplan(data: bytes, content: EvalPlanContent) -> tuple[bytes, dic
     ordinal sharing a paragraph with a red instruction is removed as a unit. Returns
     ``(clean_bytes, report)``."""
     import html
-    import io
-    import zipfile
 
     from hwpx.body_patch import (
         apply_body_ops,
@@ -2856,6 +2854,7 @@ def finalize_evalplan(data: bytes, content: EvalPlanContent) -> tuple[bytes, dic
         recolor_runs_by_color,
         strip_runs_by_color,
     )
+    from hwpx.opc.security import ArchiveReader
     from hwpx.table_patch import fill_cells, strip_trailing_table_captions
 
     from ..form_fill.classification import _tables
@@ -2874,9 +2873,9 @@ def finalize_evalplan(data: bytes, content: EvalPlanContent) -> tuple[bytes, dic
     }
 
     def _sec_hdr(d: bytes) -> tuple[str, str]:
-        with zipfile.ZipFile(io.BytesIO(d)) as z:
+        with ArchiveReader(d) as z:
             sec = z.read("Contents/section0.xml").decode("utf-8")
-            hdr_name = next(n for n in z.namelist() if n.endswith("header.xml"))
+            hdr_name = next(n for n in z.names() if n.endswith("header.xml"))
             return sec, z.read(hdr_name).decode("utf-8")
 
     def _red_ids(hdr: str) -> set[str]:
@@ -3048,9 +3047,8 @@ def _plain(xml: str) -> str:
 
 def _placeholder_paragraphs(data: bytes) -> list[str]:
     """Text of every innermost paragraph still holding a ``(**)`` placeholder."""
-    import io
-    import zipfile
-    with zipfile.ZipFile(io.BytesIO(data)) as z:
+    from hwpx.opc.security import ArchiveReader
+    with ArchiveReader(data) as z:
         sec = z.read("Contents/section0.xml").decode("utf-8")
     left: list[str] = []
     for a, b, _depth in _paragraph_spans_any_depth(sec):
@@ -3078,15 +3076,14 @@ def _clean_placeholder_lines(data: bytes, phrase: str) -> tuple[bytes, list[int]
     ``delete_paragraph`` pass (removing them here would shift its indices). Returns
     ``(data, top_level_indices, {"filled": bool, "deleted": int})``."""
     import html
-    import io
-    import zipfile
 
+    from hwpx.opc.security import ArchiveReader
     from hwpx.patch import rewrite_package_parts
 
     info: dict[str, Any] = {"filled": False, "deleted": 0}
-    with zipfile.ZipFile(io.BytesIO(data)) as z:
+    with ArchiveReader(data) as z:
         sec = z.read("Contents/section0.xml").decode("utf-8")
-        hdr_name = next(n for n in z.namelist() if n.endswith("header.xml"))
+        hdr_name = next(n for n in z.names() if n.endswith("header.xml"))
         hdr = z.read(hdr_name).decode("utf-8")
     colors = _charpr_colors(hdr)
     spans = _paragraph_spans_any_depth(sec)
@@ -3202,16 +3199,17 @@ def _fill_slot_paragraph(block: str, escaped: str) -> str | None:
 def _changed_part_names(before: bytes, after: bytes) -> list[str]:
     """Names of the ZIP members whose bytes differ between two packages."""
 
-    import io
     import zipfile
 
+    from hwpx.opc.security import ArchiveReader
+
     def _members(payload: bytes) -> dict[str, bytes]:
-        with zipfile.ZipFile(io.BytesIO(payload)) as archive:
-            return {name: archive.read(name) for name in archive.namelist()}
+        with ArchiveReader(payload) as archive:
+            return archive.read_all()
 
     try:
         old, new = _members(before), _members(after)
-    except (zipfile.BadZipFile, OSError):  # pragma: no cover - defensive
+    except (zipfile.BadZipFile, OSError, ValueError):  # pragma: no cover - defensive (HwpxSecurityError too)
         return []
     names = sorted(set(old) | set(new))
     return [name for name in names if old.get(name) != new.get(name)]

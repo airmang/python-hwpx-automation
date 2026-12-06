@@ -38,6 +38,8 @@ CANONICAL_RENDER_RESOURCES = frozenset(
     }
 )
 ALLOWED_RENDERING_CORE_IMPORTS = (
+    # Outside ZIPs are read through core's ArchiveReader: one budget, no copy of its loop here.
+    "hwpx.opc.security",
     "hwpx.quality",
     "hwpx.quality.rendering",
     "hwpx.visual.block_splits",
@@ -187,6 +189,8 @@ CANONICAL_EVALPLAN_ROOT = "src/hwpx_automation/office/evalplan"
 CANONICAL_EVALPLAN_FILE_COUNT = 2
 ALLOWED_EVALPLAN_CORE_IMPORTS = (
     "hwpx.body_patch",
+    # Outside ZIPs are read through core's ArchiveReader: one budget, no copy of its loop here.
+    "hwpx.opc.security",
     "hwpx.patch",
     "hwpx.table_patch",
 )

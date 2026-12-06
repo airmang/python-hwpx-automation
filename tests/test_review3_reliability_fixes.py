@@ -11,7 +11,6 @@ import shutil
 import sqlite3
 import sys
 import threading
-import zipfile
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -499,15 +498,16 @@ def test_l09_evalplan_runtime_sec_hdr_closes_zipfile(
         document.add_paragraph("hello")
         data = document.to_bytes()
 
-    real_zipfile = zipfile.ZipFile
+    from hwpx.opc.security import ArchiveReader
+
+    real_exit = ArchiveReader.__exit__
     exit_calls = 0
 
-    class TrackingZipFile(real_zipfile):
-        def __exit__(self, *args: object) -> None:
-            nonlocal exit_calls
-            exit_calls += 1
-            super().__exit__(*args)
+    def tracking_exit(self: ArchiveReader, *args: object) -> None:
+        nonlocal exit_calls
+        exit_calls += 1
+        real_exit(self, *args)
 
-    monkeypatch.setattr(zipfile, "ZipFile", TrackingZipFile)
+    monkeypatch.setattr(ArchiveReader, "__exit__", tracking_exit)
     evalplan_runtime.finalize_evalplan(data, evalplan_runtime.EvalPlanContent())
-    assert exit_calls >= 1, "_sec_hdr must open ZipFile with a context manager"
+    assert exit_calls >= 1, "_sec_hdr must read through ArchiveReader in a with block"

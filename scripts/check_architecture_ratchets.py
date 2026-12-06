@@ -55,7 +55,7 @@ EXPECTED_SERVICE_LINES = {
     # Writers that never reach the save gate (core's edit-plan executor and repair) refuse an
     # .hwp already at their output and keep another document already there as .bak:
     # _refuse_existing_hwp_output, _external_output (259 -> 288).
-    "context.py": 288,
+    "context.py": 287,
     # Receipt-truthfulness repair: the publish decision now compares the
     # produced bytes against the source instead of trusting a field on the
     # domain payload. A payload describing only the structural step suppressed

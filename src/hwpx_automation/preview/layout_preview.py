@@ -23,11 +23,11 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 from xml.etree import ElementTree as ET
-from zipfile import BadZipFile, ZipFile
+from zipfile import BadZipFile
 
 from hwpx import HwpxDocument, experimental
 from hwpx.errors import HwpxError
-from hwpx.opc.security import guard_zip_file, parse_xml_stdlib, read_member
+from hwpx.opc.security import ArchiveReader, parse_xml_stdlib
 from hwpx.oxml.section_format import PAGE_PORTRAIT
 from hwpx.oxml.table_sizes import cell_margins_of
 from hwpx.tools.exporter import ListLabels
@@ -328,15 +328,9 @@ def _safe_int(value: str | None, default: int = 0) -> int:
 
 def _read_package_parts(source: str | Path | bytes) -> tuple[dict[str, bytes], list[str]]:
     warnings: list[str] = []
-    archive: io.BytesIO | Path
     try:
-        if isinstance(source, bytes):
-            archive = io.BytesIO(source)
-        else:
-            archive = Path(source)
-        with ZipFile(archive) as zf:
-            guard_zip_file(zf)
-            return {name: read_member(zf, name) for name in zf.namelist()}, warnings
+        with ArchiveReader(source if isinstance(source, bytes) else Path(source)) as archive:
+            return archive.read_all(), warnings
     except (BadZipFile, FileNotFoundError, OSError) as exc:
         raise ValueError(f"unable to read HWPX package: {exc}") from exc
 
