@@ -60,9 +60,10 @@ def test_visual_value_never_promotes_unverified() -> None:
 # --------------------------------------------------------------------------- #
 def test_patch_projection_real_ranges_and_measured_preservation() -> None:
     source = FORM_002.read_bytes()
+    # Paragraph 0 only holds a table: core refuses to write text into it (python-hwpx#903).
     result = paragraph_patch(
         source,
-        [{"section_path": "Contents/section0.xml", "paragraph_index": 0, "text": "테스트"}],
+        [{"section_path": "Contents/section0.xml", "paragraph_index": 1, "text": "테스트"}],
     )
     assert result.applied and not result.skipped
 
