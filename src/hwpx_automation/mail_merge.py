@@ -22,11 +22,16 @@ from typing import Any
 from zipfile import ZIP_DEFLATED, ZipFile
 
 from hwpx import HwpxDocument, validate_editor_open_safety
+from hwpx.opc.security import guard_zip_file
 
 from .upstream import open_seeded_input, stamp_save_dates
 from .workspace import current_workspace_resolver, publish_document_bytes
 
 MAIL_MERGE_REPORT_VERSION = "mail-merge-v1"
+_MAX_DATA_FILE_BYTES = 50 * 1024 * 1024
+_MAX_MAIL_MERGE_ROWS = 5_000
+_MAX_BATCH_OUTPUT_BYTES = 256 * 1024 * 1024
+_MAX_OUTPUT_FILENAME_STEM_CHARS = 180
 
 # A key starts with a letter of any script (or "_"), so ``{{성명}}`` is a placeholder like ``{{name}}``.
 _KEY = r"[^\W\d][\w.-]*"
@@ -119,10 +124,21 @@ def load_mail_merge_rows(
             )
         resolver = current_workspace_resolver()
         path = resolver.resolve(data, must_exist=True) if resolver is not None else Path(data)
+        if path.stat().st_size > _MAX_DATA_FILE_BYTES:
+            raise ValueError(
+                f"mail merge data file exceeds maximum size of {_MAX_DATA_FILE_BYTES} bytes"
+            )
         suffix = path.suffix.lower()
         if suffix == ".csv":
             with path.open("r", encoding="utf-8-sig", newline="") as stream:
-                return [dict(row) for row in csv.DictReader(stream)]
+                csv_rows: list[dict[str, Any]] = []
+                for csv_row in csv.DictReader(stream):
+                    csv_rows.append(dict(csv_row))
+                    if len(csv_rows) > _MAX_MAIL_MERGE_ROWS:
+                        raise ValueError(
+                            f"mail merge data exceeds maximum row limit of {_MAX_MAIL_MERGE_ROWS}"
+                        )
+                return csv_rows
         if suffix == ".json":
             with path.open("r", encoding="utf-8") as stream:
                 payload = json.load(stream)
@@ -139,7 +155,11 @@ def load_mail_merge_rows(
 
     if not isinstance(data, Sequence) or isinstance(data, (bytes, bytearray)):
         raise MailMergeDataError("mail merge data must be rows (a list of mappings), a mapping or a file path")
-    rows: list[dict[str, Any]] = []
+    if len(data) > _MAX_MAIL_MERGE_ROWS:
+        raise ValueError(
+            f"mail merge data exceeds maximum row limit of {_MAX_MAIL_MERGE_ROWS}"
+        )
+    rows = []
     for index, row in enumerate(data):
         if not isinstance(row, Mapping):
             raise MailMergeDataError(f"mail merge row {index} must be a mapping")
@@ -164,6 +184,9 @@ def _load_xlsx_rows(path: Path) -> list[dict[str, Any]]:
             'install it with: pip install "python-hwpx-automation[xlsx]"'
         ) from exc
 
+    with ZipFile(path, "r") as archive:
+        guard_zip_file(archive)
+
     workbook = load_workbook(path, read_only=True, data_only=True)
     try:
         sheet = workbook.active
@@ -183,6 +206,10 @@ def _load_xlsx_rows(path: Path) -> list[dict[str, Any]]:
                     continue
                 record[key] = "" if cell is None else str(cell)
             rows.append(record)
+            if len(rows) > _MAX_MAIL_MERGE_ROWS:
+                raise ValueError(
+                    f"mail merge data exceeds maximum row limit of {_MAX_MAIL_MERGE_ROWS}"
+                )
     finally:
         workbook.close()
     return rows
@@ -195,7 +222,9 @@ def inspect_mail_merge_placeholders(source: str | Path | HwpxDocument) -> dict[s
     if isinstance(source, HwpxDocument):
         document = source
     else:
-        document = HwpxDocument.open(source)
+        resolver = current_workspace_resolver()
+        resolved_source = resolver.resolve(source, must_exist=True) if resolver is not None else source
+        document = HwpxDocument.open(resolved_source)
         close_doc = True
     try:
         text = _template_text(document)
@@ -298,12 +327,12 @@ def merge_template_rows(
     ``<name>.bak`` and replaced.
     """
 
-    template_path = Path(template)
+    resolver = current_workspace_resolver()
+    template_path = resolver.resolve(template, must_exist=True) if resolver is not None else Path(template)
     rows = load_mail_merge_rows(data)
     if not rows:
         raise ValueError("mail merge requires at least one data row")
 
-    resolver = current_workspace_resolver()
     output_root = Path(output_dir) if output_dir is not None else template_path.with_suffix("").parent / "mail_merge_out"
     if resolver is not None:
         output_root = resolver.resolve(output_root, must_exist=False)
@@ -322,6 +351,7 @@ def merge_template_rows(
             measure_doc.close()
 
     # Every output name of the run is worked out before anything is written.
+    resolved_output_root = output_root.resolve(strict=False)
     planned: list[tuple[int, dict[str, Any], list[str], Path]] = []
     for index, row in enumerate(rows, start=1):
         missing_keys = [key for key in required_keys if _is_missing(row.get(key))]
@@ -329,6 +359,8 @@ def merge_template_rows(
         out_path = output_root / filename
         if out_path.suffix.lower() != ".hwpx":
             out_path = out_path.with_suffix(".hwpx")
+        if out_path.resolve(strict=False).parent != resolved_output_root:
+            raise ValueError(f"mail merge output path escapes output directory: {filename!r}")
         planned.append((index, row, missing_keys, out_path))
     zip_target = Path(zip_path) if zip_path is not None else None
     if zip_target is not None and resolver is not None:
@@ -341,6 +373,7 @@ def merge_template_rows(
 
     row_reports: list[dict[str, Any]] = []
     generated: list[tuple[int, Path, bytes]] = []
+    total_output_bytes = 0
     for index, row, missing_keys, out_path in planned:
         if strict and missing_keys:
             row_reports.append(
@@ -422,6 +455,11 @@ def merge_template_rows(
                 "ok": row_ok,
             }
         )
+        total_output_bytes += len(payload)
+        if total_output_bytes > _MAX_BATCH_OUTPUT_BYTES:
+            raise ValueError(
+                f"mail merge generated output exceeds maximum batch size of {_MAX_BATCH_OUTPUT_BYTES} bytes"
+            )
         generated.append((index, out_path, payload))
 
     # Then they are published, one by one, through the publish module (a document already at a
@@ -662,9 +700,9 @@ def _replace_token(document: HwpxDocument, token: str, value: str) -> int:
     """
 
     count = document.text.replace(token, value, everywhere=True)
-    sections = {id(section) for section in document.sections}
+    parts = {id(part) for part in (*document.sections, *document.parts.master_pages)}
     for place in document.text.iter_paragraphs():
-        if id(place.paragraph.section) not in sections:  # as before: sections, not master pages
+        if place.where == "memo" or id(place.paragraph.section) not in parts:
             continue
         for ruby in place.paragraph.rubies:
             if token in ruby.text:
@@ -738,7 +776,15 @@ def _format_filename(pattern: str, *, row: Mapping[str, Any], index: int) -> str
     if "{" in filename or "}" in filename:
         raise ValueError("unmatched brace in filename_pattern")
     name = Path(str(filename)).name.strip() or f"{index:03d}.hwpx"
-    return _SAFE_FILENAME_RE.sub("_", name)
+    safe = _SAFE_FILENAME_RE.sub("_", name).strip()
+    if not safe or safe in {".", ".."} or safe.strip(". ") == "":
+        return f"{index:03d}.hwpx"
+    if len(safe) > _MAX_OUTPUT_FILENAME_STEM_CHARS:
+        if safe.lower().endswith(".hwpx"):
+            safe = safe[: _MAX_OUTPUT_FILENAME_STEM_CHARS - 5] + ".hwpx"
+        else:
+            safe = safe[:_MAX_OUTPUT_FILENAME_STEM_CHARS]
+    return safe
 
 
 class _FormatValues(dict[str, Any]):

@@ -5,7 +5,7 @@ import re
 import threading
 import time
 from collections import OrderedDict
-from collections.abc import Callable, Iterator, MutableMapping
+from collections.abc import Callable, Iterator, MutableMapping, Sequence
 from typing import Any
 
 from ..configuration import env_int
@@ -111,35 +111,180 @@ def _sre_parser() -> Any:
     return parser
 
 
-def _regex_tree_has_nested_quantifier(parsed: Any, *, inside_repeat: bool = False) -> bool:
-    sre_parser = _sre_parser()
+def _branch_leading_ranges(branch: Any, sre_parser: Any) -> tuple[tuple[int, int], ...] | None:
+    """Extract deterministic leading character-ordinal ranges of *branch*, or ``None`` if nullable/complex."""
+
+    if not branch:
+        return None
+    op, av = branch[0]
+    if op == sre_parser.LITERAL:
+        code = int(av)
+        return ((code, code),)
+    if op == sre_parser.IN:
+        if av and av[0][0] == sre_parser.NEGATE:
+            return None
+        ranges: list[tuple[int, int]] = []
+        for item_op, item_av in av:
+            if item_op == sre_parser.LITERAL:
+                code = int(item_av)
+                ranges.append((code, code))
+            elif item_op == sre_parser.RANGE:
+                ranges.append((int(item_av[0]), int(item_av[1])))
+            else:
+                return None
+        return tuple(sorted(ranges)) if ranges else None
+    if op == sre_parser.SUBPATTERN:
+        return _branch_leading_ranges(av[3], sre_parser)
+    return None
+
+
+def _branches_overlap(branches: Sequence[Any], sre_parser: Any) -> bool:
+    """Return True if any branch inside an alternation can match empty or share a start char."""
+
+    seen: list[tuple[int, int]] = []
+    for branch in branches:
+        ranges = _branch_leading_ranges(branch, sre_parser)
+        if not ranges:
+            return True
+        for lo, hi in ranges:
+            for prev_lo, prev_hi in seen:
+                if lo <= prev_hi and prev_lo <= hi:
+                    return True
+        seen.extend(ranges)
+    return False
+
+
+def _sequence_contains_any_wildcard(subpattern: Any, sre_parser: Any) -> bool:
+    for op, av in subpattern:
+        if op == sre_parser.ANY:
+            return True
+        if op == sre_parser.SUBPATTERN and _sequence_contains_any_wildcard(av[3], sre_parser):
+            return True
+    return False
+
+
+def _find_unsafe_regex_reason(
+    parsed: Any,
+    sre_parser: Any,
+    *,
+    inside_repeat: bool = False,
+    repeat_groups: set[int] | None = None,
+) -> str | None:
+    """Return an error tag ('nested' or 'backtracking') if *parsed* contains ReDoS hazards."""
+
     repeat_ops = {sre_parser.MAX_REPEAT, sre_parser.MIN_REPEAT}
     possessive = getattr(sre_parser, "POSSESSIVE_REPEAT", None)
     if possessive is not None:
         repeat_ops.add(possessive)
+
+    active_repeat_groups = repeat_groups if repeat_groups is not None else set()
+    consecutive_unbounded = 0
+    total_unbounded = 0
+    any_unbounded = 0
 
     for op, av in parsed:
         if op in repeat_ops:
             min_count, max_count, subpattern = av
             multi_repeat = max_count == sre_parser.MAXREPEAT or max_count > 1
             if inside_repeat and (multi_repeat or min_count == 0):
-                return True
-            if _regex_tree_has_nested_quantifier(
+                return "nested"
+            if max_count == sre_parser.MAXREPEAT:
+                consecutive_unbounded += 1
+                total_unbounded += 1
+                if _sequence_contains_any_wildcard(subpattern, sre_parser):
+                    any_unbounded += 1
+                if consecutive_unbounded >= 3 or any_unbounded >= 3 or total_unbounded > 6:
+                    return "backtracking"
+            elif min_count != 0:
+                consecutive_unbounded = 0
+            nested_reason = _find_unsafe_regex_reason(
                 subpattern,
+                sre_parser,
                 inside_repeat=inside_repeat or multi_repeat,
-            ):
-                return True
+                repeat_groups=active_repeat_groups,
+            )
+            if nested_reason is not None:
+                return nested_reason
         elif op == sre_parser.SUBPATTERN:
-            if _regex_tree_has_nested_quantifier(av[3], inside_repeat=inside_repeat):
-                return True
+            consecutive_unbounded = 0
+            group_id = av[0]
+            sub = av[3]
+            if group_id is not None and _sequence_has_multi_repeat(sub, sre_parser):
+                active_repeat_groups.add(int(group_id))
+            nested_reason = _find_unsafe_regex_reason(
+                sub,
+                sre_parser,
+                inside_repeat=inside_repeat,
+                repeat_groups=active_repeat_groups,
+            )
+            if nested_reason is not None:
+                return nested_reason
         elif op == sre_parser.BRANCH:
-            for branch in av[1]:
-                if _regex_tree_has_nested_quantifier(branch, inside_repeat=inside_repeat):
-                    return True
+            consecutive_unbounded = 0
+            branches = av[1]
+            if inside_repeat and len(branches) > 1 and _branches_overlap(branches, sre_parser):
+                return "backtracking"
+            for branch in branches:
+                nested_reason = _find_unsafe_regex_reason(
+                    branch,
+                    sre_parser,
+                    inside_repeat=inside_repeat,
+                    repeat_groups=active_repeat_groups,
+                )
+                if nested_reason is not None:
+                    return nested_reason
         elif op in (sre_parser.ASSERT, sre_parser.ASSERT_NOT):
-            if _regex_tree_has_nested_quantifier(av[1], inside_repeat=inside_repeat):
+            consecutive_unbounded = 0
+            nested_reason = _find_unsafe_regex_reason(
+                av[1],
+                sre_parser,
+                inside_repeat=inside_repeat,
+                repeat_groups=active_repeat_groups,
+            )
+            if nested_reason is not None:
+                return nested_reason
+        elif op == sre_parser.GROUPREF:
+            consecutive_unbounded = 0
+            if inside_repeat or int(av) in active_repeat_groups:
+                return "backtracking"
+        elif op == sre_parser.GROUPREF_EXISTS:
+            consecutive_unbounded = 0
+            if inside_repeat or int(av[0]) in active_repeat_groups:
+                return "backtracking"
+            for sub in (av[1], av[2]):
+                if sub:
+                    nested_reason = _find_unsafe_regex_reason(
+                        sub,
+                        sre_parser,
+                        inside_repeat=inside_repeat,
+                        repeat_groups=active_repeat_groups,
+                    )
+                    if nested_reason is not None:
+                        return nested_reason
+        else:
+            consecutive_unbounded = 0
+    return None
+
+
+def _sequence_has_multi_repeat(subpattern: Any, sre_parser: Any) -> bool:
+    repeat_ops = {sre_parser.MAX_REPEAT, sre_parser.MIN_REPEAT}
+    possessive = getattr(sre_parser, "POSSESSIVE_REPEAT", None)
+    if possessive is not None:
+        repeat_ops.add(possessive)
+    for op, av in subpattern:
+        if op in repeat_ops:
+            _min_c, max_c, inner = av
+            if max_c == sre_parser.MAXREPEAT or max_c > 1 or _sequence_has_multi_repeat(inner, sre_parser):
                 return True
+        elif op == sre_parser.SUBPATTERN and _sequence_has_multi_repeat(av[3], sre_parser):
+            return True
+        elif op == sre_parser.BRANCH and any(_sequence_has_multi_repeat(b, sre_parser) for b in av[1]):
+            return True
     return False
+
+
+def _regex_tree_has_nested_quantifier(parsed: Any, *, inside_repeat: bool = False) -> bool:
+    return _find_unsafe_regex_reason(parsed, _sre_parser(), inside_repeat=inside_repeat) is not None
 
 
 def compile_safe_regex(
@@ -147,7 +292,7 @@ def compile_safe_regex(
     *,
     max_length: int = _MAX_SAFE_REGEX_LENGTH,
 ) -> re.Pattern[str]:
-    """Compile a caller-supplied regex after enforcing length and nested-quantifier limits."""
+    """Compile a caller-supplied regex after enforcing length and ReDoS limits."""
 
     if not isinstance(pattern, str):
         raise ValueError("regex pattern must be a string")
@@ -155,7 +300,11 @@ def compile_safe_regex(
         raise ValueError(
             f"regex pattern exceeds maximum length of {max_length} characters"
         )
-    parsed = _sre_parser().parse(pattern)
-    if _regex_tree_has_nested_quantifier(parsed):
+    sre_parser = _sre_parser()
+    parsed = sre_parser.parse(pattern)
+    reason = _find_unsafe_regex_reason(parsed, sre_parser)
+    if reason == "nested":
         raise ValueError("regex pattern contains unsafe nested quantifiers")
+    if reason is not None:
+        raise ValueError("regex pattern contains unsafe backtracking constructs")
     return re.compile(pattern)

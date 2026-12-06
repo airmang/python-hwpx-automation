@@ -893,12 +893,13 @@ def get_document_map(
         if item.get("type") not in {"heading", "paragraph"}:
             continue
         text = str(item.get("text") or "")
+        display_text = _mask_pii_text(text, mask)
         paragraph_index = item.get("paragraph_index")
         paragraph_anchors.append(
             {
                 "kind": item.get("type"),
                 "paragraphIndex": paragraph_index,
-                "textPreview": text[:preview_limit],
+                "textPreview": display_text[:preview_limit],
                 "anchor": {
                     "kind": "body_paragraph",
                     "paragraphIndex": paragraph_index,
@@ -1365,6 +1366,34 @@ def _paragraph_xml_text_slots(paragraph_elem: Any) -> list[tuple[Any, str]]:
     return slots
 
 
+def _mask_xml_split_runs_fallback(xml_text: str) -> str:
+    """Regex fallback when XML parsing fails, masking split ``<hp:t>`` nodes per ``<hp:p>``."""
+
+    p_block_re = re.compile(r"<(?:[A-Za-z_][\w.-]*:)?p\b.*?</(?:[A-Za-z_][\w.-]*:)?p>", re.DOTALL)
+    t_node_re = re.compile(
+        r"(<(?:[A-Za-z_][\w.-]*:)?t(?:\s(?:[^>\"']|\"[^\"]*\"|'[^']*')*)?(?<!/)>)(.*?)(</(?:[A-Za-z_][\w.-]*:)?t>)",
+        re.DOTALL,
+    )
+
+    def _mask_p(p_match: re.Match[str]) -> str:
+        block = p_match.group(0)
+        t_matches = list(t_node_re.finditer(block))
+        if not t_matches:
+            return block
+        texts = [m.group(2) for m in t_matches]
+        masked_texts = _mask_texts_as_one(texts)
+        parts: list[str] = []
+        cursor = 0
+        for m, masked in zip(t_matches, masked_texts):
+            parts.append(block[cursor : m.start(2)])
+            parts.append(masked)
+            cursor = m.end(2)
+        parts.append(block[cursor:])
+        return "".join(parts)
+
+    return p_block_re.sub(_mask_p, xml_text)
+
+
 def _mask_xml_split_runs(xml_text: str) -> str:
     """Mask PII split across sibling ``<hp:run>/<hp:t>`` nodes within each ``<hp:p>``."""
 
@@ -1376,7 +1405,7 @@ def _mask_xml_split_runs(xml_text: str) -> str:
         parser = etree.XMLParser(resolve_entities=False, no_network=True)
         root = etree.fromstring(xml_text.encode("utf-8"), parser=parser)
     except Exception:
-        return xml_text
+        return _mask_xml_split_runs_fallback(xml_text)
 
     for elem in root.iter():
         if _xml_local_name(elem.tag) != "p":

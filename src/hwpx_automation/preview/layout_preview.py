@@ -27,7 +27,7 @@ from zipfile import BadZipFile, ZipFile
 
 from hwpx import HwpxDocument, experimental
 from hwpx.errors import HwpxError
-from hwpx.opc.security import guard_zip_file, parse_xml_stdlib, read_member
+from hwpx.opc.security import guard_zip_file, parse_xml_stdlib, read_zip_members
 from hwpx.oxml.section_format import PAGE_PORTRAIT
 from hwpx.oxml.table_sizes import cell_margins_of
 from hwpx.tools.exporter import ListLabels
@@ -336,7 +336,7 @@ def _read_package_parts(source: str | Path | bytes) -> tuple[dict[str, bytes], l
             archive = Path(source)
         with ZipFile(archive) as zf:
             guard_zip_file(zf)
-            return {name: read_member(zf, name) for name in zf.namelist()}, warnings
+            return read_zip_members(zf), warnings
     except (BadZipFile, FileNotFoundError, OSError) as exc:
         raise ValueError(f"unable to read HWPX package: {exc}") from exc
 

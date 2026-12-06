@@ -22,6 +22,13 @@ from io import BytesIO
 from pathlib import Path
 from typing import Annotated, Any, Callable, Literal, TypeAlias
 
+from hwpx.opc.security import (
+    MAX_ZIP_MEMBER_BYTES,
+    MAX_ZIP_TOTAL_UNCOMPRESSED_BYTES,
+    HwpxSecurityError,
+    guard_zip_file,
+    read_member,
+)
 from hwpx_automation.office.agent import (
     MIXED_FORM_COMPILED_PLAN_SCHEMA,
     MIXED_FORM_PLAN_SCHEMA,
@@ -984,6 +991,8 @@ def _member_diff(
             zipfile.ZipFile(BytesIO(before)) as old_zip,
             zipfile.ZipFile(BytesIO(after)) as new_zip,
         ):
+            guard_zip_file(old_zip)
+            guard_zip_file(new_zip)
             old_infos: dict[str, list[zipfile.ZipInfo]] = {}
             new_infos: dict[str, list[zipfile.ZipInfo]] = {}
             for info in old_zip.infolist():
@@ -995,13 +1004,28 @@ def _member_diff(
             old_names = set(old_counts)
             new_names = set(new_counts)
             shared = sorted(old_names & new_names)
-            changed = [
-                name
-                for name in shared
-                if old_counts[name] == 1
-                and new_counts[name] == 1
-                and old_zip.read(old_infos[name][0]) != new_zip.read(new_infos[name][0])
-            ]
+            old_payloads: dict[str, bytes] = {}
+            new_payloads: dict[str, bytes] = {}
+            old_total = 0
+            new_total = 0
+            changed: list[str] = []
+            for name in shared:
+                if old_counts[name] != 1 or new_counts[name] != 1:
+                    continue
+                old_rem = MAX_ZIP_TOTAL_UNCOMPRESSED_BYTES - old_total
+                new_rem = MAX_ZIP_TOTAL_UNCOMPRESSED_BYTES - new_total
+                old_data = read_member(old_zip, old_infos[name][0], limit=min(MAX_ZIP_MEMBER_BYTES, old_rem))
+                old_total += len(old_data)
+                if old_total > MAX_ZIP_TOTAL_UNCOMPRESSED_BYTES:
+                    raise HwpxSecurityError("ZIP archive exceeds total uncompressed size limit")
+                new_data = read_member(new_zip, new_infos[name][0], limit=min(MAX_ZIP_MEMBER_BYTES, new_rem))
+                new_total += len(new_data)
+                if new_total > MAX_ZIP_TOTAL_UNCOMPRESSED_BYTES:
+                    raise HwpxSecurityError("ZIP archive exceeds total uncompressed size limit")
+                old_payloads[name] = old_data
+                new_payloads[name] = new_data
+                if old_data != new_data:
+                    changed.append(name)
             added = sorted(new_names - old_names)
             removed = sorted(old_names - new_names)
             duplicate_before = sorted(
@@ -1026,9 +1050,7 @@ def _member_diff(
                 name
                 for name in changed
                 if name.endswith(".hpf")
-                and same_but_save_dates(
-                    old_zip.read(old_infos[name][0]), new_zip.read(new_infos[name][0])
-                )
+                and same_but_save_dates(old_payloads[name], new_payloads[name])
             }
             unexpected = (
                 sorted(set(changed) - allowed_changed_members - dated_only)
@@ -1067,7 +1089,7 @@ def _member_diff(
                 "beforeMemberCount": sum(old_counts.values()),
                 "afterMemberCount": sum(new_counts.values()),
             }
-    except (OSError, zipfile.BadZipFile) as exc:
+    except (OSError, zipfile.BadZipFile, HwpxSecurityError) as exc:
         return {
             "ok": False,
             "status": "unavailable",
