@@ -109,10 +109,14 @@ class WorkflowStore:
 
     @contextmanager
     def _connect(self) -> Iterator[sqlite3.Connection]:
+        """Yield an autocommit SQLite connection for read-only queries and maintenance.
+
+        Because ``isolation_level=None`` puts sqlite3 into autocommit mode, state-mutating
+        paths must use :meth:`_transaction` (which issues ``BEGIN IMMEDIATE``).
+        """
         connection = self._open_connection()
         try:
-            with connection:
-                yield connection
+            yield connection
         finally:
             connection.close()
 

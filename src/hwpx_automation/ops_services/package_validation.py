@@ -176,24 +176,25 @@ class PackageValidationService:
         resolved = self._context._resolve_path(path)
         patterns = [compile_safe_regex(pat) for pat in (forbid_patterns or [])]
         warnings: List[Dict[str, Any]] = []
-        with create_text_extractor(self._context._text_source(resolved)) as extractor:
-            for paragraph in extractor.iter_document_paragraphs():
-                text = paragraph.text()
-                if max_line_len is not None and len(text) > max_line_len:
-                    warnings.append(
-                        {
-                            "paragraphIndex": paragraph.index,
-                            "message": f"Paragraph exceeds {max_line_len} characters",
-                        }
-                    )
-                for pattern in patterns:
-                    if pattern.search(text):
+        with self._context._open_text_source(resolved) as source:
+            with create_text_extractor(source) as extractor:
+                for paragraph in extractor.iter_document_paragraphs():
+                    text = paragraph.text()
+                    if max_line_len is not None and len(text) > max_line_len:
                         warnings.append(
                             {
                                 "paragraphIndex": paragraph.index,
-                                "message": f"Pattern '{pattern.pattern}' found",
+                                "message": f"Paragraph exceeds {max_line_len} characters",
                             }
                         )
+                    for pattern in patterns:
+                        if pattern.search(text):
+                            warnings.append(
+                                {
+                                    "paragraphIndex": paragraph.index,
+                                    "message": f"Pattern '{pattern.pattern}' found",
+                                }
+                            )
         return {"warnings": warnings}
 
     def package_get_xml(self, path: str, part_name: str) -> Dict[str, Any]:

@@ -188,6 +188,17 @@ class DocumentContext:
                 raise
             raise hwp_error from exc
 
+    @contextmanager
+    def _open_text_source(self, resolved: Path) -> Iterator[Path | ZipFile]:
+        """Yield ``_text_source(resolved)`` and close any temporary ``.hwp`` ``ZipFile``."""
+
+        source = self._text_source(resolved)
+        try:
+            yield source
+        finally:
+            if isinstance(source, ZipFile):
+                source.close()
+
     def _hwp_error(self, exc: BaseException) -> Optional[RuntimeError]:
         """The operation error for an ``.hwp`` refusal, or None for any other failure."""
 

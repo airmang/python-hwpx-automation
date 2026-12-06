@@ -18,7 +18,9 @@ from __future__ import annotations
 
 import dataclasses
 import inspect
+import io
 import re
+import zipfile
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -2829,6 +2831,81 @@ def _md_row_cells(
     return out
 
 
+_MAX_ZIP_ENTRIES = 4096
+_MAX_ZIP_MEMBER_BYTES = 64 * 1024 * 1024
+_MAX_ZIP_TOTAL_UNCOMPRESSED_BYTES = 256 * 1024 * 1024
+_ZIP_READ_CHUNK_BYTES = 1024 * 1024
+
+
+def _guard_evalplan_zip(archive: zipfile.ZipFile) -> None:
+    """Validate ZIP member count, paths, compression, and declared sizes."""
+
+    infos = archive.infolist()
+    if len(infos) > _MAX_ZIP_ENTRIES:
+        raise ValueError(
+            f"ZIP archive has too many entries ({len(infos)} > {_MAX_ZIP_ENTRIES})"
+        )
+    declared_total = 0
+    for info in infos:
+        name = info.filename
+        if name.startswith(("/", "\\")) or "\\" in name or ".." in name.split("/"):
+            raise ValueError(f"Unsafe ZIP member path: {name!r}")
+        if info.flag_bits & 0x1:
+            raise ValueError(f"Encrypted ZIP member is not supported: {name!r}")
+        if info.compress_type not in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED):
+            raise ValueError(f"Unsupported ZIP compression for {name!r}: {info.compress_type}")
+        if info.file_size < 0 or info.file_size > _MAX_ZIP_MEMBER_BYTES:
+            raise ValueError(
+                f"ZIP member {name!r} exceeds per-member limit ({info.file_size} > {_MAX_ZIP_MEMBER_BYTES})"
+            )
+        declared_total += info.file_size
+        if declared_total > _MAX_ZIP_TOTAL_UNCOMPRESSED_BYTES:
+            raise ValueError(
+                f"ZIP archive declared size exceeds limit ({declared_total} > {_MAX_ZIP_TOTAL_UNCOMPRESSED_BYTES})"
+            )
+
+
+def _read_zip_member_bounded(
+    archive: zipfile.ZipFile,
+    name: str,
+    *,
+    max_bytes: int = _MAX_ZIP_MEMBER_BYTES,
+) -> bytes:
+    """Stream-read *name* from *archive* while enforcing an actual uncompressed byte cap."""
+
+    buf = io.BytesIO()
+    total = 0
+    with archive.open(name, "r") as stream:
+        while True:
+            remaining = max_bytes - total
+            chunk = stream.read(min(_ZIP_READ_CHUNK_BYTES, remaining + 1))
+            if not chunk:
+                break
+            total += len(chunk)
+            if total > max_bytes:
+                raise ValueError(
+                    f"ZIP member {name!r} exceeds actual size limit ({max_bytes} bytes)"
+                )
+            buf.write(chunk)
+    return buf.getvalue()
+
+
+def _read_zip_all_bounded(payload: bytes) -> dict[str, bytes]:
+    """Read all members from ZIP *payload* within per-member and total uncompressed caps."""
+
+    with zipfile.ZipFile(io.BytesIO(payload)) as archive:
+        _guard_evalplan_zip(archive)
+        members: dict[str, bytes] = {}
+        total = 0
+        for info in archive.infolist():
+            remaining = _MAX_ZIP_TOTAL_UNCOMPRESSED_BYTES - total
+            member_limit = min(_MAX_ZIP_MEMBER_BYTES, remaining)
+            data = _read_zip_member_bounded(archive, info.filename, max_bytes=member_limit)
+            total += len(data)
+            members[info.filename] = data
+        return members
+
+
 def finalize_evalplan(data: bytes, content: EvalPlanContent) -> tuple[bytes, dict[str, Any]]:
     """Deterministic post-fill cleanup: turn a *filled* donor 평가계획 form into a
     submittable 채움본 without a bespoke driver script.
@@ -2847,8 +2924,6 @@ def finalize_evalplan(data: bytes, content: EvalPlanContent) -> tuple[bytes, dic
     ordinal sharing a paragraph with a red instruction is removed as a unit. Returns
     ``(clean_bytes, report)``."""
     import html
-    import io
-    import zipfile
 
     from hwpx.body_patch import (
         apply_body_ops,
@@ -2875,9 +2950,10 @@ def finalize_evalplan(data: bytes, content: EvalPlanContent) -> tuple[bytes, dic
 
     def _sec_hdr(d: bytes) -> tuple[str, str]:
         with zipfile.ZipFile(io.BytesIO(d)) as z:
-            sec = z.read("Contents/section0.xml").decode("utf-8")
+            _guard_evalplan_zip(z)
+            sec = _read_zip_member_bounded(z, "Contents/section0.xml").decode("utf-8")
             hdr_name = next(n for n in z.namelist() if n.endswith("header.xml"))
-            return sec, z.read(hdr_name).decode("utf-8")
+            return sec, _read_zip_member_bounded(z, hdr_name).decode("utf-8")
 
     def _red_ids(hdr: str) -> set[str]:
         out: set[str] = set()
@@ -3048,10 +3124,9 @@ def _plain(xml: str) -> str:
 
 def _placeholder_paragraphs(data: bytes) -> list[str]:
     """Text of every innermost paragraph still holding a ``(**)`` placeholder."""
-    import io
-    import zipfile
     with zipfile.ZipFile(io.BytesIO(data)) as z:
-        sec = z.read("Contents/section0.xml").decode("utf-8")
+        _guard_evalplan_zip(z)
+        sec = _read_zip_member_bounded(z, "Contents/section0.xml").decode("utf-8")
     left: list[str] = []
     for a, b, _depth in _paragraph_spans_any_depth(sec):
         block = sec[a:b]
@@ -3078,16 +3153,15 @@ def _clean_placeholder_lines(data: bytes, phrase: str) -> tuple[bytes, list[int]
     ``delete_paragraph`` pass (removing them here would shift its indices). Returns
     ``(data, top_level_indices, {"filled": bool, "deleted": int})``."""
     import html
-    import io
-    import zipfile
 
     from hwpx.patch import rewrite_package_parts
 
     info: dict[str, Any] = {"filled": False, "deleted": 0}
     with zipfile.ZipFile(io.BytesIO(data)) as z:
-        sec = z.read("Contents/section0.xml").decode("utf-8")
+        _guard_evalplan_zip(z)
+        sec = _read_zip_member_bounded(z, "Contents/section0.xml").decode("utf-8")
         hdr_name = next(n for n in z.namelist() if n.endswith("header.xml"))
-        hdr = z.read(hdr_name).decode("utf-8")
+        hdr = _read_zip_member_bounded(z, hdr_name).decode("utf-8")
     colors = _charpr_colors(hdr)
     spans = _paragraph_spans_any_depth(sec)
     top_level = [(a, b) for a, b, d in spans if d == 1]
@@ -3202,15 +3276,8 @@ def _fill_slot_paragraph(block: str, escaped: str) -> str | None:
 def _changed_part_names(before: bytes, after: bytes) -> list[str]:
     """Names of the ZIP members whose bytes differ between two packages."""
 
-    import io
-    import zipfile
-
-    def _members(payload: bytes) -> dict[str, bytes]:
-        with zipfile.ZipFile(io.BytesIO(payload)) as archive:
-            return {name: archive.read(name) for name in archive.namelist()}
-
     try:
-        old, new = _members(before), _members(after)
+        old, new = _read_zip_all_bounded(before), _read_zip_all_bounded(after)
     except (zipfile.BadZipFile, OSError):  # pragma: no cover - defensive
         return []
     names = sorted(set(old) | set(new))
