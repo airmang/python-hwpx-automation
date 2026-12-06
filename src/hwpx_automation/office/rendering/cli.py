@@ -117,6 +117,14 @@ def build_parser(prog: str | None = None) -> argparse.ArgumentParser:
         metavar="SECONDS",
         help="upper bound for every Hancom subprocess of this render",
     )
+    render.add_argument(
+        "--markpen",
+        choices=("on", "off"),
+        help=(
+            "Windows: draw highlighter (on) or not (off) whatever the Hancom print "
+            "setting says; without it the PDF follows that setting. macOS draws none"
+        ),
+    )
     render.add_argument("--json", action="store_true", help="print one JSON result line")
     return parser
 
@@ -142,13 +150,17 @@ def _resolve_backend(args: argparse.Namespace) -> tuple[Any, str | None]:
     options: dict[str, Any] = {}
     if args.timeout is not None:
         options = {"timeout": args.timeout, "budget_seconds": args.timeout}
+    # Only Windows takes markpen; the option is passed only when it was given.
+    windows_options = {} if args.markpen is None else {"markpen": args.markpen == "on"}
     if args.backend == "auto":
-        backend = oracle.resolve_oracle(**options)
+        backend = oracle.resolve_oracle(**options, **windows_options)
         name = _backend_name(backend, oracle)
     else:
         options.setdefault("budget_seconds", oracle.env_budget_seconds())
-        factory = oracle.MacHancomOracle if args.backend == "mac" else oracle.WindowsComOracle
-        backend, name = factory(**options), args.backend
+        if args.backend == "mac":
+            backend, name = oracle.MacHancomOracle(**options), args.backend
+        else:
+            backend, name = oracle.WindowsComOracle(**options, **windows_options), args.backend
     if name is None or not backend.available():
         where = (
             "no Hancom reachable"

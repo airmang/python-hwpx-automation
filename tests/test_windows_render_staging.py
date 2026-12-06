@@ -19,6 +19,7 @@ import errno
 import json
 import os
 import re
+import shutil
 import subprocess
 import tempfile
 from pathlib import Path
@@ -49,7 +50,9 @@ def test_the_file_path_check_module_is_registered_with_its_module_type(script: P
     assert set(module_types) == {"FilePathCheckDLL"}
 
 
-def _fake_powershell(seen: list[dict[str, Any]], *, saved: bool = True) -> Any:
+def _fake_powershell(
+    seen: list[dict[str, Any]], *, saved: bool = True, pdf: bytes = _PDF
+) -> Any:
     """Play ``_render_hwpx.ps1``: read the job list, write each PDF, write the result."""
 
     def run(cmd: list[str], **_kwargs: Any) -> subprocess.CompletedProcess[bytes]:
@@ -58,7 +61,7 @@ def _fake_powershell(seen: list[dict[str, Any]], *, saved: bool = True) -> Any:
         for job in jobs:
             seen.append(dict(job, staged_bytes=Path(job["src"]).read_bytes()))
             if saved:
-                Path(job["pdf"]).write_bytes(_PDF)
+                Path(job["pdf"]).write_bytes(pdf)
             entries.append(
                 {"src": job["src"], "pdf": job["pdf"], "opened": True, "saved": saved,
                  "error": None, "registered": False}
@@ -179,3 +182,96 @@ def test_an_unwritable_output_folder_is_a_failed_render(
     source = _source(tmp_path)
 
     assert WindowsComOracle().render_pdf(str(source), str(tmp_path / "no" / "such" / "o.pdf")) is None
+
+
+@pytest.mark.usefixtures("windows")
+def test_markpen_asks_the_backend_to_print_with_the_highlighter_option_set(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """SaveAs PDF draws highlighter only when the user's Hancom print setting has it
+    on; with ``markpen`` each job tells the backend to print with it set."""
+
+    source = _source(tmp_path / "docs")
+    for markpen, expected in ((None, None), (True, 1), (False, 0)):
+        seen: list[dict[str, Any]] = []
+        monkeypatch.setattr(subprocess, "run", _fake_powershell(seen))
+        out = tmp_path / f"out-{markpen}.pdf"
+        assert WindowsComOracle(markpen=markpen).render_many([(str(source), str(out))]) == {
+            str(source): str(out)
+        }
+        [job] = seen
+        assert job.get("markpen") == expected
+
+
+def test_the_backend_prints_a_markpen_job_to_the_hancom_pdf_printer() -> None:
+    script = (RENDERING / "_render_hwpx.ps1").read_text(encoding="utf-8")
+    assert '$null -ne $job.markpen' in script
+    assert '$print.PrinterName = "Hancom PDF"' in script
+    assert "Name='Hancom PDF'" in script  # never falls through to a paper printer
+    assert '$print.PrintMarkPen = $MarkPen' in script
+    assert 'Wait-CompletePdf -Path $Path' in script  # printing returns before the file is written
+
+
+# A PDF the printer stopped writing midway: header and the start of an object, no end.
+_UNFINISHED_PDF = b"%PDF-1.7\n1 0 obj\n<<"
+
+
+@pytest.mark.usefixtures("windows")
+@pytest.mark.parametrize("markpen", [None, True], ids=["saveas", "print"])
+def test_an_unfinished_pdf_never_replaces_an_existing_output(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, markpen: bool | None
+) -> None:
+    """Even when the backend reports the job saved, a PDF without its ``%%EOF``
+    end marker is not moved over a good earlier render (review of #303)."""
+
+    monkeypatch.setattr(subprocess, "run", _fake_powershell([], pdf=_UNFINISHED_PDF))
+    source = _source(tmp_path / "docs")
+    out = tmp_path / "out.pdf"
+    out.write_bytes(_PDF)
+
+    assert WindowsComOracle(markpen=markpen).render_many([(str(source), str(out))]) == {
+        str(source): None
+    }
+    assert out.read_bytes() == _PDF
+
+
+def _powershell() -> str | None:
+    return shutil.which("pwsh") or shutil.which("powershell")
+
+
+def _ps_function(script: str, name: str) -> str:
+    match = re.search(rf"^function {name} \{{\n.*?^\}}\n", script, re.DOTALL | re.MULTILINE)
+    assert match, name
+    return match.group(0)
+
+
+@pytest.mark.skipif(_powershell() is None, reason="needs PowerShell")
+@pytest.mark.parametrize(
+    ("payload", "expected"),
+    [(_UNFINISHED_PDF, "False"), (b"not a pdf\n%%EOF\n", "False"), (_PDF, "True"),
+     (_PDF + b"\r\n", "True")],
+    ids=["unfinished", "no-header", "complete", "trailing-newline"],
+)
+def test_the_backend_waits_for_the_pdf_end_marker(
+    tmp_path: Path, payload: bytes, expected: str
+) -> None:
+    """``Wait-CompletePdf`` judges a file that stopped growing by its PDF header and
+    ``%%EOF``, not by its length alone; an unfinished file times out as not saved."""
+
+    script = (RENDERING / "_render_hwpx.ps1").read_text(encoding="utf-8")
+    pdf = tmp_path / "printed.pdf"
+    pdf.write_bytes(payload)
+    probe = tmp_path / "probe.ps1"
+    probe.write_text(
+        _ps_function(script, "Test-CompletePdf")
+        + _ps_function(script, "Wait-CompletePdf")
+        + "Write-Output (Wait-CompletePdf -Path $args[0] -Seconds 2)\n",
+        encoding="utf-8-sig",
+    )
+    done = subprocess.run(
+        [_powershell(), "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
+         "-File", str(probe), str(pdf)],
+        capture_output=True, text=True, timeout=60, check=False,
+    )
+    assert done.returncode == 0, done.stderr
+    assert done.stdout.strip() == expected
