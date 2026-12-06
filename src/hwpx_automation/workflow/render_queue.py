@@ -15,7 +15,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Iterator
+from typing import Any, Iterator, Mapping
 
 from .render_security import (
     HWPX_MEDIA_TYPE,
@@ -186,6 +186,17 @@ class ContentAddressedStore:
                 pass
         return target
 
+    def read(self, content_hash: str) -> bytes:
+        """The bytes at *content_hash*; ``ARTIFACT_EXPIRED`` once retention released them."""
+
+        try:
+            return self.path_for(content_hash).read_bytes()
+        except FileNotFoundError:
+            raise RenderQueueError("ARTIFACT_EXPIRED", "render artifact passed its retention and was deleted") from None
+
+    def remove(self, content_hash: str) -> None:
+        self.path_for(content_hash).unlink(missing_ok=True)
+
 
 class DurableRenderQueue:
     """SQLite WAL/FULL queue with leases, idempotency, and terminal receipts."""
@@ -199,6 +210,8 @@ class DurableRenderQueue:
         secret: bytes,
         policy: RenderSecurityPolicy,
         max_attempts: int = 3,
+        retry_base_seconds: float = 5.0,
+        retry_max_seconds: float = 300.0,
     ) -> None:
         if not secret:
             raise ValueError("queue authentication secret must not be empty")
@@ -210,6 +223,11 @@ class DurableRenderQueue:
         self.secret = secret
         self.policy = policy
         self.max_attempts = max_attempts
+        # A retryable failure (a busy desktop, a crashed render) is tried again after
+        # base, 2*base, 4*base ... seconds (at most max): retried at once, every attempt of
+        # a job met the same busy desktop within milliseconds and the job failed.
+        self.retry_base_seconds = retry_base_seconds
+        self.retry_max_seconds = retry_max_seconds
         self.content = ContentAddressedStore(self.root / "content")
         self._init_db()
 
@@ -236,9 +254,12 @@ class DurableRenderQueue:
                     state TEXT NOT NULL, attempt INTEGER NOT NULL DEFAULT 0,
                     worker_id TEXT, lease_expires_at TEXT, cancel_requested INTEGER NOT NULL DEFAULT 0,
                     receipt_json TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
-                    terminal_at TEXT
+                    terminal_at TEXT, available_at TEXT
                 )"""
             )
+            columns = {row[1] for row in con.execute("PRAGMA table_info(render_jobs)")}
+            if "available_at" not in columns:
+                con.execute("ALTER TABLE render_jobs ADD COLUMN available_at TEXT")
             con.execute(
                 """CREATE TABLE IF NOT EXISTS worker_heartbeat (
                     singleton INTEGER PRIMARY KEY CHECK(singleton=1), observed_at TEXT NOT NULL,
@@ -337,7 +358,11 @@ class DurableRenderQueue:
         with self._connect() as con:
             con.execute("BEGIN IMMEDIATE")
             self._recover_expired(con, now)
-            row = con.execute("SELECT * FROM render_jobs WHERE state='queued' ORDER BY created_at,job_id LIMIT 1").fetchone()
+            row = con.execute(
+                "SELECT * FROM render_jobs WHERE state='queued' AND (available_at IS NULL OR available_at <= ?) "
+                "ORDER BY created_at,job_id LIMIT 1",
+                (_iso(now),),
+            ).fetchone()
             if not row:
                 con.commit()
                 return None
@@ -381,16 +406,30 @@ class DurableRenderQueue:
             con.commit()
             return not bool(row["cancel_requested"])
 
-    def complete(self, lease: RenderLease, receipt: RenderReceiptV2, *, now: datetime | None = None) -> RenderReceiptV2:
+    def complete(
+        self,
+        lease: RenderLease,
+        receipt: RenderReceiptV2,
+        *,
+        now: datetime | None = None,
+        artifact_files: Mapping[str, Path] | None = None,
+    ) -> RenderReceiptV2:
+        """Record success; *artifact_files* (content hash -> file) are stored in the same transaction."""
+
         now = now or utcnow()
         if receipt.status != RenderStatus.SUCCEEDED or not receipt.binds(lease.job):
             raise RenderQueueError("RECEIPT_BINDING_INVALID", "success receipt is not bound to leased job")
+        named = {item.content_hash for item in receipt.artifacts}
+        if artifact_files and not set(artifact_files) <= named:
+            raise RenderQueueError("RECEIPT_BINDING_INVALID", "an artifact file is not named by the receipt")
         with self._connect() as con:
             con.execute("BEGIN IMMEDIATE")
             row = self._owned_running(con, lease)
             if row["cancel_requested"]:
                 con.rollback()
                 raise RenderQueueError("CANCEL_REQUESTED", "worker must stop and acknowledge cancellation")
+            for content_hash, path in (artifact_files or {}).items():
+                self.content.put(Path(path).read_bytes(), content_hash)
             con.execute(
                 "UPDATE render_jobs SET state='succeeded',receipt_json=?,terminal_at=?,worker_id=NULL,lease_expires_at=NULL,updated_at=? WHERE job_id=?",
                 (receipt.model_dump_json(), _iso(now), _iso(now), lease.job.job_id),
@@ -410,9 +449,11 @@ class DurableRenderQueue:
                     input_content_hash=lease.job.source_content_hash, status=RenderStatus.QUEUED,
                     queued_at=lease.job.submitted_at, retry_count=lease.attempt,
                 )
+                delay = min(self.retry_max_seconds, self.retry_base_seconds * 2 ** (lease.attempt - 1))
                 con.execute(
-                    "UPDATE render_jobs SET state='queued',receipt_json=?,worker_id=NULL,lease_expires_at=NULL,updated_at=? WHERE job_id=?",
-                    (queued.model_dump_json(), _iso(now), lease.job.job_id),
+                    "UPDATE render_jobs SET state='queued',receipt_json=?,worker_id=NULL,lease_expires_at=NULL,"
+                    "available_at=?,updated_at=? WHERE job_id=?",
+                    (queued.model_dump_json(), _iso(now + timedelta(seconds=delay)), _iso(now), lease.job.job_id),
                 )
                 con.commit()
                 return queued
@@ -509,32 +550,44 @@ class DurableRenderQueue:
         }
 
     def purge(self, *, now: datetime | None = None) -> int:
+        """Release what retention ends: inputs at ``inputDeleteBy``, outputs at ``outputDeleteBy``, rows after both.
+
+        A job owns its source blob and every artifact blob its receipt names. Blobs are content-addressed, so
+        one is deleted only when no job that still keeps it names it. Returns the number of rows removed.
+        """
+
         now = now or utcnow()
-        cutoff = now - timedelta(seconds=max(self.policy.input_retention_seconds, self.policy.output_retention_seconds))
+        input_cutoff = _iso(now - timedelta(seconds=self.policy.input_retention_seconds))
+        output_cutoff = _iso(now - timedelta(seconds=self.policy.output_retention_seconds))
+        row_cutoff = min(input_cutoff, output_cutoff)
+        inputs_kept: set[str] = set()
+        inputs_released: set[str] = set()
+        outputs_kept: set[str] = set()
+        outputs_released: set[str] = set()
+        # One transaction: a submit or completion that stores the same bytes again waits for it,
+        # so a blob is never deleted under a job that has just named it.
         with self._connect() as con:
             con.execute("BEGIN IMMEDIATE")
-            rows = con.execute(
-                "SELECT source_path FROM render_jobs WHERE terminal_at IS NOT NULL AND terminal_at <= ?",
-                (_iso(cutoff),),
-            ).fetchall()
+            for row in con.execute("SELECT terminal_at,source_path,receipt_json FROM render_jobs").fetchall():
+                terminal = row["terminal_at"]
+                (inputs_released if terminal is not None and terminal <= input_cutoff else inputs_kept).add(row["source_path"])
+                hashes = {item.content_hash for item in self._receipt_artifacts(row["receipt_json"])}
+                (outputs_released if terminal is not None and terminal <= output_cutoff else outputs_kept).update(hashes)
+            for source in inputs_released - inputs_kept:
+                Path(source).unlink(missing_ok=True)
+            for content_hash in outputs_released - outputs_kept:
+                self.content.remove(content_hash)
             removed = con.execute(
-                "DELETE FROM render_jobs WHERE terminal_at IS NOT NULL AND terminal_at <= ?",
-                (_iso(cutoff),),
+                "DELETE FROM render_jobs WHERE terminal_at IS NOT NULL AND terminal_at <= ?", (row_cutoff,)
             ).rowcount
             con.commit()
-        unique_paths = {Path(row["source_path"]) for row in rows}
-        if unique_paths:
-            with self._connect() as con:
-                con.execute("BEGIN IMMEDIATE")
-                for path in unique_paths:
-                    referenced = con.execute(
-                        "SELECT 1 FROM render_jobs WHERE source_path=? LIMIT 1",
-                        (str(path),),
-                    ).fetchone()
-                    if not referenced:
-                        path.unlink(missing_ok=True)
-                con.commit()
         return int(removed)
+
+    @staticmethod
+    def _receipt_artifacts(receipt_json: str | None) -> tuple[Any, ...]:
+        if not receipt_json:
+            return ()
+        return RenderReceiptV2.model_validate_json(receipt_json).artifacts
 
     def _owned_running(self, con: sqlite3.Connection, lease: RenderLease) -> sqlite3.Row:
         row = con.execute("SELECT * FROM render_jobs WHERE job_id=?", (lease.job.job_id,)).fetchone()

@@ -279,7 +279,7 @@ def make_queue_handler(
                         "ARTIFACT_NOT_IN_RECEIPT",
                         "artifact is not bound to job receipt",
                     )
-                data = queue.content.path_for(content_hash).read_bytes()
+                data = queue.content.read(content_hash)
                 self.send_response(200)
                 self.send_header("Content-Type", "application/octet-stream")
                 self.send_header("Content-Length", str(len(data)))
@@ -304,9 +304,8 @@ def make_queue_handler(
                 json.JSONDecodeError,
             ) as exc:
                 code = getattr(exc, "code", "BAD_REQUEST")
-                self._json(
-                    401 if code == "REMOTE_AUTH_REJECTED" else 400, {"errorCode": code}
-                )
+                status = {"REMOTE_AUTH_REJECTED": 401, "ARTIFACT_EXPIRED": 410}.get(code, 400)
+                self._json(status, {"errorCode": code})
 
     return QueueHandler
 

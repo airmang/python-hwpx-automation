@@ -389,7 +389,10 @@ def _windows_user() -> str:
 def _gui_lock_path() -> Path:
     """The per-user lock serializing the shared Hancom desktop across processes.
 
-    macOS: ``$TMPDIR/hwpx-hancom-gui-<uid>.lock``. Windows:
+    macOS: ``hwpx-hancom-gui-<uid>.lock`` in the user's own temporary folder as the
+    system names it (``confstr(_CS_DARWIN_USER_TEMP_DIR)``), never as ``$TMPDIR``
+    says: a process started with another ``TMPDIR`` (a sandboxed host, a launch
+    agent, a test) must still meet the others on the same file. Windows:
     ``%LOCALAPPDATA%\\hwpx-automation\\hwpx-hancom-gui-<user>.lock`` (the user
     temporary folder when ``LOCALAPPDATA`` is not an existing folder), so a
     process with its own ``TEMP`` still meets the others on the same file.
@@ -402,7 +405,42 @@ def _gui_lock_path() -> Path:
         else:
             folder = Path(tempfile.gettempdir())
         return folder / f"hwpx-hancom-gui-{_windows_user()}.lock"
-    return Path(tempfile.gettempdir()) / f"hwpx-hancom-gui-{os.getuid()}.lock"
+    return _user_temp_folder() / f"hwpx-hancom-gui-{os.getuid()}.lock"
+
+
+#: ``_CS_DARWIN_USER_TEMP_DIR`` from <unistd.h>; Python does not name it.
+_CS_DARWIN_USER_TEMP_DIR = 65537
+
+
+def _user_temp_folder() -> Path:
+    """This user's temporary folder as the system names it, whatever ``TMPDIR`` says."""
+
+    if sys.platform == "darwin":
+        try:
+            folder = os.confstr(_CS_DARWIN_USER_TEMP_DIR)
+        except (OSError, ValueError):
+            folder = None
+        if folder and os.path.isdir(folder):
+            return Path(folder)
+    return Path(tempfile.gettempdir())
+
+
+def _run_com_script(cmd: list[str], *, pid_path: str, timeout: float, powershell: str) -> bool:
+    """Run one Hancom COM PowerShell script that records its own Hancom at *pid_path*.
+
+    Every Windows COM run goes through here. True when the script finished. On a timeout the
+    script is gone but its Hancom (a COM server, not a child of the script) still runs, often with
+    a dialog open: that one process, and only it, is ended. False when it timed out or could not
+    start."""
+
+    try:
+        subprocess.run([*cmd, "-PidPath", pid_path], capture_output=True, timeout=timeout, check=False)
+    except subprocess.TimeoutExpired:
+        _end_own_hancom(pid_path, powershell=powershell)
+        return False
+    except OSError:
+        return False
+    return True
 
 
 class HancomBusy(TimeoutError):
@@ -753,19 +791,9 @@ class WindowsComOracle(RenderBackend):
             cmd = [
                 self._powershell, "-NoProfile", "-NonInteractive",
                 "-ExecutionPolicy", "Bypass", "-File", str(ps1),
-                "-Jobs", jobs_path, "-ResultPath", res_path, "-PidPath", pid_path,
+                "-Jobs", jobs_path, "-ResultPath", res_path,
             ]
-            try:
-                subprocess.run(
-                    cmd, capture_output=True, timeout=left,
-                    check=False,
-                )
-            except subprocess.TimeoutExpired:
-                # Hancom is a COM server, not a child of the script: ending
-                # the script leaves it running, often with a dialog open.
-                self._end_own_hancom(pid_path)
-                return None
-            except OSError:
+            if not _run_com_script(cmd, pid_path=pid_path, timeout=left, powershell=self._powershell):
                 return None
 
         if not os.path.exists(res_path):
@@ -783,17 +811,6 @@ class WindowsComOracle(RenderBackend):
         if not isinstance(entries, list):
             return None
         return list(entries)
-
-    def _end_own_hancom(self, pid_path: str) -> None:
-        """End the Hancom a timed-out backend run started, if it still runs.
-
-        The backend records its own automation process (PID and UTC start
-        time) right after creating the COM object. The process is ended only
-        while both still match, so a reused PID or a Hancom the user opened is
-        never touched; without a record nothing is ended.
-        """
-
-        _end_own_hancom(pid_path, powershell=self._powershell)
 
     @staticmethod
     def _stage_jobs(
@@ -953,12 +970,10 @@ class WindowsComOracle(RenderBackend):
                     "-OutJsonl", jsonl_path, "-OutJson", res_path,
                     "-Path", *abs_paths,
                 ]
-                try:
-                    subprocess.run(
-                        cmd, capture_output=True,
-                        timeout=left, check=False,
-                    )
-                except (subprocess.TimeoutExpired, OSError):
+                finished = _run_com_script(
+                    cmd, pid_path=os.path.join(tmp, "hancom.json"), timeout=left, powershell=self._powershell
+                )
+                if not finished:
                     # Subprocess never finished: prefer the crash-safe checkpoint
                     # (records written per-file) before degrading the rest.
                     return self._merge_checkpoint(abs_paths, requested, jsonl_path)

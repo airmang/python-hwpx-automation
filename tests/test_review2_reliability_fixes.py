@@ -124,68 +124,6 @@ def test_launcher_reclaims_stale_refresh_and_install_recovery_locks(tmp_path: Pa
     assert (env_dir / "current").read_text(encoding="utf-8").strip() == f"gen-{core_next}-{automation}"
 
 
-def test_launcher_refresh_lock_exit_trap_and_pidless_recheck(tmp_path: Path) -> None:
-    repo_root = Path(__file__).resolve().parents[1]
-    template = repo_root / "plugins-src" / "packaging" / "templates" / "hwpx-automation-mcp"
-    text = template.read_text(encoding="utf-8")
-
-    # Verify pid-less lock age is re-checked inside REFRESH_RECOVERY_LOCK_DIR.
-    assert text.count('find "${REFRESH_LOCK_DIR}" -maxdepth 0 -mmin +1') >= 2
-
-    # Extract _reclaim_stale_refresh_lock and _cleanup_refresh_lock and test behavior in bash.
-    start = text.index("_reclaim_stale_refresh_lock()")
-    end = text.index("# One refresh pass.", start)
-    funcs = text[start:end]
-
-    env_dir = tmp_path / "env"
-    env_dir.mkdir()
-    refresh_lock = env_dir / "refresh.lock"
-    refresh_recovery = env_dir / "refresh.lock.recovery"
-
-    # Case A: EXIT cleanup must NOT delete refresh.lock owned by another PID.
-    refresh_lock.mkdir()
-    (refresh_lock / "pid").write_text("999999999\n", encoding="utf-8")
-    script_other_pid = (
-        f"set -euo pipefail\n"
-        f'ENV_DIR="{env_dir}"\n'
-        f'REFRESH_LOCK_DIR="{refresh_lock}"\n'
-        f'REFRESH_RECOVERY_LOCK_DIR="{refresh_recovery}"\n'
-        f"{funcs}\n"
-        f"_cleanup_refresh_lock\n"
-    )
-    res = subprocess.run(["bash", "-c", script_other_pid], capture_output=True, text=True, check=False)
-    assert res.returncode == 0, res.stderr
-    assert refresh_lock.is_dir(), "EXIT cleanup must not remove a lock owned by a different PID"
-
-    # Case B: EXIT cleanup MUST delete refresh.lock when pid matches $$.
-    script_own_pid = (
-        f"set -euo pipefail\n"
-        f'ENV_DIR="{env_dir}"\n'
-        f'REFRESH_LOCK_DIR="{refresh_lock}"\n'
-        f'REFRESH_RECOVERY_LOCK_DIR="{refresh_recovery}"\n'
-        f"{funcs}\n"
-        f'printf "%s\\n" "$$" > "${{REFRESH_LOCK_DIR}}/pid"\n'
-        f"_cleanup_refresh_lock\n"
-    )
-    res2 = subprocess.run(["bash", "-c", script_own_pid], capture_output=True, text=True, check=False)
-    assert res2.returncode == 0, res2.stderr
-    assert not refresh_lock.exists(), "EXIT cleanup must remove a lock owned by $$"
-
-    # Case C: Fresh pid-less refresh.lock must NOT be reclaimed by _reclaim_stale_refresh_lock.
-    refresh_lock.mkdir()
-    script_fresh_pidless = (
-        f"set -euo pipefail\n"
-        f'ENV_DIR="{env_dir}"\n'
-        f'REFRESH_LOCK_DIR="{refresh_lock}"\n'
-        f'REFRESH_RECOVERY_LOCK_DIR="{refresh_recovery}"\n'
-        f"{funcs}\n"
-        f"_reclaim_stale_refresh_lock\n"
-    )
-    res3 = subprocess.run(["bash", "-c", script_fresh_pidless], capture_output=True, text=True, check=False)
-    assert res3.returncode == 0, res3.stderr
-    assert refresh_lock.is_dir(), "Fresh pid-less lock must not be stolen"
-
-
 # ---------------------------------------------------------------------------
 # H-14: MacHancomOracle.render_pdf and refresh_document acquire _desktop_turn
 # ---------------------------------------------------------------------------

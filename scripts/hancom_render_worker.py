@@ -20,6 +20,7 @@ import argparse
 import hashlib
 from functools import partial
 import os
+import shutil
 import sys
 import time
 from datetime import datetime, timezone
@@ -58,40 +59,65 @@ def run_queue_once(queue, worker: SerializedHancomWorker, worker_id: str) -> boo
         lease.job.job_id, lease.source_path, lease.job.source_content_hash, lease.job.dpi,
     ), cancelled=cancelled)
     completed = datetime.now(timezone.utc)
-    if lease_lost:
-        return True
-    if not result.render_checked:
-        queue.fail(lease, reason=result.terminal_reason, retryable=result.retryable, now=completed)
-        return True
-    artifacts = []
-    for item in result.artifacts:
-        path = worker.artifacts / item.relative_path
-        queue.content.put(path.read_bytes(), item.content_hash)
-        artifacts.append(RenderArtifactV2(
-            kind=RenderArtifactKind(item.kind), content_hash=item.content_hash,
-            size_bytes=item.size_bytes, page_number=item.page_number,
-        ))
-    receipt = RenderReceiptV2(
-        job_id=lease.job.job_id, workflow_id=lease.job.workflow_id,
-        input_content_hash=lease.job.source_content_hash, status=RenderStatus.SUCCEEDED,
-        backend=result.backend or "unknown-worker", hancom_build=result.hancom_build,
-        worker_version=result.worker_version, queued_at=lease.job.submitted_at,
-        started_at=started, completed_at=completed, artifacts=tuple(artifacts),
-        page_count=result.page_count, retry_count=lease.attempt - 1,
-        terminal_reason="SUCCEEDED", render_checked=True,
-    )
+    files = {item.content_hash: worker.artifacts / item.relative_path for item in result.artifacts}
     try:
-        if not queue.keepalive(lease):
-            queue.fail(lease, reason="CLIENT_CANCELLED", retryable=False)
-        else:
-            queue.complete(lease, receipt, now=completed)
-    except RenderQueueError as exc:
-        if exc.code == "LEASE_NOT_OWNED":
+        if lease_lost:
             return True
-        if exc.code != "CANCEL_REQUESTED":
-            raise
-        queue.fail(lease, reason="CLIENT_CANCELLED", retryable=False)
-    return True
+        if not result.render_checked:
+            queue.fail(lease, reason=result.terminal_reason, retryable=result.retryable, now=completed)
+            return True
+        artifacts = [
+            RenderArtifactV2(
+                kind=RenderArtifactKind(item.kind), content_hash=item.content_hash,
+                size_bytes=item.size_bytes, page_number=item.page_number,
+            )
+            for item in result.artifacts
+        ]
+        receipt = RenderReceiptV2(
+            job_id=lease.job.job_id, workflow_id=lease.job.workflow_id,
+            input_content_hash=lease.job.source_content_hash, status=RenderStatus.SUCCEEDED,
+            backend=result.backend or "unknown-worker", hancom_build=result.hancom_build,
+            worker_version=result.worker_version, queued_at=lease.job.submitted_at,
+            started_at=started, completed_at=completed, artifacts=tuple(artifacts),
+            page_count=result.page_count, retry_count=lease.attempt - 1,
+            terminal_reason="SUCCEEDED", render_checked=True,
+        )
+        try:
+            if not queue.keepalive(lease):
+                queue.fail(lease, reason="CLIENT_CANCELLED", retryable=False)
+            else:
+                # The queue stores the artifacts with the receipt and owns them from then on
+                # (its retention releases them).
+                queue.complete(lease, receipt, now=completed, artifact_files=files)
+        except RenderQueueError as exc:
+            if exc.code == "LEASE_NOT_OWNED":
+                return True
+            if exc.code != "CANCEL_REQUESTED":
+                raise
+            queue.fail(lease, reason="CLIENT_CANCELLED", retryable=False)
+        return True
+    finally:
+        # The worker's copy of the artifacts is released on every way out.
+        for bundle in {path.parent for path in files.values()}:
+            shutil.rmtree(bundle, ignore_errors=True)
+            try:
+                bundle.parent.rmdir()  # the job's folder, once its last bundle is gone
+            except OSError:
+                pass
+
+
+#: How often a daemon releases what retention ended (inputs, outputs, rows).
+PURGE_INTERVAL_SECONDS = 300.0
+
+
+def purge_if_due(queue, last: float | None, *, now: float | None = None) -> float | None:
+    """Run the queue's retention purge when *PURGE_INTERVAL_SECONDS* passed since *last*; return the new last."""
+
+    now = time.monotonic() if now is None else now
+    if last is not None and now - last < PURGE_INTERVAL_SECONDS:
+        return last
+    queue.purge()
+    return now
 
 
 def main() -> int:
@@ -135,8 +161,10 @@ def main() -> int:
             timeout_seconds=args.timeout,
         )
         processed = 0
+        purged: float | None = None
         try:
             while args.max_jobs is None or processed < args.max_jobs:
+                purged = purge_if_due(queue, purged)
                 if args.fake:
                     available = False
                     degraded_reason = "FAKE_RENDERER"

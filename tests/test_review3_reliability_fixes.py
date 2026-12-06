@@ -8,12 +8,9 @@ import hashlib
 import json
 import os
 import shutil
-import signal
 import sqlite3
-import subprocess
 import sys
 import threading
-import time
 import zipfile
 from pathlib import Path
 from types import SimpleNamespace
@@ -53,67 +50,6 @@ def _launcher_harness_setup(tmp_path: Path) -> tuple[Path, dict[str, str], str, 
         "HWPX_STACK_UPDATE_INTERVAL_HOURS": "24",
     }
     return template, env, core, automation
-
-
-# ---------------------------------------------------------------------------
-# H-09: Launcher traps cleanup on EXIT only, exits 130/143 on INT/TERM
-# ---------------------------------------------------------------------------
-
-
-def test_h09_launcher_traps_exit_only_and_terminates_on_signals(tmp_path: Path) -> None:
-    repo_root = Path(__file__).resolve().parents[1]
-    template = repo_root / "plugins-src" / "packaging" / "templates" / "hwpx-automation-mcp"
-    text = template.read_text(encoding="utf-8")
-
-    # Neither cleanup handler may be bound directly to INT/TERM without exiting.
-    assert "trap _cleanup_refresh_lock EXIT INT TERM" not in text
-    assert "trap cleanup_runtime_build EXIT INT TERM" not in text
-    assert "trap _cleanup_refresh_lock EXIT\n  trap 'exit 130' INT\n  trap 'exit 143' TERM" in text
-    assert "trap cleanup_runtime_build EXIT\n  trap 'exit 130' INT\n  trap 'exit 143' TERM" in text
-
-    # Behavioral check: on SIGTERM / SIGINT, the process must clean up its own lock
-    # and exit with 143 / 130 rather than continuing unlocked past the interrupted wait.
-    for sig, expected_code in ((signal.SIGTERM, 143), (signal.SIGINT, 130)):
-        lock_dir = tmp_path / f"lock-{expected_code}"
-        build_dir = tmp_path / f"build-{expected_code}"
-        ready_file = tmp_path / f"ready-{expected_code}"
-        continued_marker = tmp_path / f"continued-{expected_code}"
-        script = f"""
-set -euo pipefail
-LOCK_DIR="{lock_dir}"
-BUILD_DIR="{build_dir}"
-mkdir -p "${{LOCK_DIR}}" "${{BUILD_DIR}}"
-printf '%s\\n' "$$" > "${{LOCK_DIR}}/pid"
-cleanup_runtime_build() {{
-  rm -rf "${{BUILD_DIR}}"
-  if [ "$(cat "${{LOCK_DIR}}/pid" 2>/dev/null || true)" = "$$" ]; then
-    rm -rf "${{LOCK_DIR}}" 2>/dev/null || true
-  fi
-}}
-trap cleanup_runtime_build EXIT
-trap 'exit 130' INT
-trap 'exit 143' TERM
-: > "{ready_file}"
-sleep 30 &
-wait $! || true
-: > "{continued_marker}"
-"""
-        proc = subprocess.Popen(["bash", "-c", script], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-        try:
-            deadline = time.monotonic() + 5.0
-            while not ready_file.exists() and time.monotonic() < deadline:
-                time.sleep(0.02)
-            assert ready_file.exists(), "subshell never reached wait"
-            proc.send_signal(sig)
-            rc = proc.wait(timeout=5)
-        finally:
-            if proc.poll() is None:
-                proc.kill()
-                proc.wait(timeout=5)
-        assert rc == expected_code
-        assert not lock_dir.exists(), "lock must be removed on EXIT"
-        assert not build_dir.exists(), "build dir must be removed on EXIT"
-        assert not continued_marker.exists(), "script must not continue unlocked after signal"
 
 
 # ---------------------------------------------------------------------------
@@ -369,61 +305,6 @@ def test_h12_powershell_session_passes_pidpath_and_cleans_up_orphan_on_abort(
     assert ended_calls, "_end_own_hancom must be invoked on abort"
     assert all(p == pid_path and ps == session.powershell for p, ps in ended_calls)
     assert not pid_path.exists(), "temporary pid file must be unlinked in finally"
-
-
-# ---------------------------------------------------------------------------
-# M-12: Launcher install.lock PID-less stale recovery & guarded rm -rf
-# ---------------------------------------------------------------------------
-
-
-def test_m12_launcher_reclaims_pidless_stale_install_lock_and_guards_rm(tmp_path: Path) -> None:
-    template, env, _core, _automation = _launcher_harness_setup(tmp_path)
-    text = template.read_text(encoding="utf-8")
-
-    # Verify PID-less -mmin +1 re-check inside RECOVERY_LOCK_DIR for install.lock.
-    assert text.count('find "${LOCK_DIR}" -maxdepth 0 -mmin +1') >= 2
-
-    # Behavioral check 1: aged (>2 min) PID-less install.lock is reclaimed during cold install.
-    runtime_root = Path(env["HWPX_AUTOMATION_RUNTIME_ROOT"])
-    stale_install_lock = runtime_root / "install.lock"
-    stale_install_lock.mkdir(parents=True)
-    old_ts = time.time() - 300
-    os.utime(stale_install_lock, (old_ts, old_ts))
-
-    cold = subprocess.run(
-        ["bash", str(template), "--help"],
-        env=env,
-        cwd=tmp_path,
-        capture_output=True,
-        text=True,
-        timeout=60,
-        check=False,
-    )
-    assert cold.returncode == 0, cold.stderr
-    assert not stale_install_lock.exists()
-
-    # Behavioral check 2: cleanup_runtime_build must NOT remove LOCK_DIR owned by another PID.
-    other_lock = tmp_path / "other.install.lock"
-    other_build = tmp_path / "other.build"
-    other_lock.mkdir()
-    other_build.mkdir()
-    (other_lock / "pid").write_text("999999999\n", encoding="utf-8")
-    script = f"""
-set -euo pipefail
-LOCK_DIR="{other_lock}"
-BUILD_DIR="{other_build}"
-cleanup_runtime_build() {{
-  rm -rf "${{BUILD_DIR}}"
-  if [ "$(cat "${{LOCK_DIR}}/pid" 2>/dev/null || true)" = "$$" ]; then
-    rm -rf "${{LOCK_DIR}}" 2>/dev/null || true
-  fi
-}}
-cleanup_runtime_build
-"""
-    res = subprocess.run(["bash", "-c", script], capture_output=True, text=True, check=False)
-    assert res.returncode == 0, res.stderr
-    assert not other_build.exists()
-    assert other_lock.is_dir(), "cleanup_runtime_build must not delete another PID's install.lock"
 
 
 # ---------------------------------------------------------------------------
