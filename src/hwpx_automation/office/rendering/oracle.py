@@ -206,6 +206,24 @@ def _complete_package(path: str) -> bool:
         return False
 
 
+def _complete_pdf(path: str) -> bool:
+    """True when ``path`` starts with the PDF header and ends with ``%%EOF``.
+
+    A PDF the printer stopped writing midway has no end marker; it must not
+    replace an existing output.
+    """
+
+    try:
+        with open(path, "rb") as handle:
+            head = handle.read(5)
+            size = handle.seek(0, os.SEEK_END)
+            handle.seek(max(0, size - 1024))
+            tail = handle.read()
+    except OSError:
+        return False
+    return head == b"%PDF-" and tail.rstrip().endswith(b"%%EOF")
+
+
 def _unchanged(path: str, before: os.stat_result) -> bool:
     """True when ``path`` still has the size and modification time in ``before``."""
 
@@ -609,6 +627,12 @@ class WindowsComOracle(RenderBackend):
     :meth:`available` returns ``False`` and the engine degrades to structural
     checks instead of crashing. A fake oracle with ``available() -> False`` is
     the supported way to exercise the degrade path in tests.
+
+    ``markpen`` decides whether highlighter (``hp:markpen``) is drawn. ``None``
+    keeps ``SaveAs(..., "PDF")``, which draws it only when the user's Hancom print
+    setting has the highlighter option on, so the PDF depends on that PC.
+    ``True``/``False`` print to the "Hancom PDF" printer with that option set,
+    the same on every PC (observed on Hangul 2024 13.0.0.653).
     """
 
     def __init__(
@@ -618,10 +642,12 @@ class WindowsComOracle(RenderBackend):
         timeout: float = 300.0,
         dpi: int = 150,
         budget_seconds: float | None = None,
+        markpen: bool | None = None,
     ) -> None:
         self._powershell = windows_powershell(powershell)
         self.timeout = timeout
         self.dpi = dpi
+        self.markpen = markpen
         # Single externally-propagated deadline: every subprocess timeout in
         # one public call is clamped so the whole call fits this budget.
         self.budget_seconds = budget_seconds
@@ -662,8 +688,9 @@ class WindowsComOracle(RenderBackend):
         Hancom asks the user to approve each automated open or save of a file
         outside the user's temporary folder, and nobody answers that prompt
         here. So every source is copied into a private temporary folder, its
-        PDF is written next to the copy, and only a finished PDF is moved to
-        ``out_pdf``. A failed render leaves an existing ``out_pdf`` as it was.
+        PDF is written next to the copy, and only a finished PDF (PDF header,
+        ``%%EOF`` at the end) is moved to ``out_pdf``. A failed or unfinished
+        render leaves an existing ``out_pdf`` as it was.
         """
 
         result: dict[str, str | None] = {src: None for src, _ in pairs}
@@ -679,12 +706,17 @@ class WindowsComOracle(RenderBackend):
             staged = self._stage_jobs(pairs, tmp)
             if not staged:
                 return result
-            jobs = [{"src": job_src, "pdf": job_pdf} for _src, job_src, job_pdf, _out in staged]
+            jobs: list[dict[str, object]] = [
+                {"src": job_src, "pdf": job_pdf} for _src, job_src, job_pdf, _out in staged
+            ]
+            if self.markpen is not None:
+                for job in jobs:
+                    job["markpen"] = int(self.markpen)
             entries = self._run_jobs(jobs, tmp, run_timeout)
             if entries is None:
                 return result
             for (src, _job_src, job_pdf, out_pdf), entry in zip(staged, entries):
-                if not (isinstance(entry, dict) and entry.get("saved") and os.path.exists(job_pdf)):
+                if not (isinstance(entry, dict) and entry.get("saved") and _complete_pdf(job_pdf)):
                     continue
                 try:
                     _promote_file(job_pdf, out_pdf)
@@ -696,7 +728,7 @@ class WindowsComOracle(RenderBackend):
             shutil.rmtree(tmp, ignore_errors=True)
 
     def _run_jobs(
-        self, jobs: list[dict[str, str]], tmp: str, run_timeout: float
+        self, jobs: list[dict[str, object]], tmp: str, run_timeout: float
     ) -> list[object] | None:
         """Run the COM backend over ``jobs`` in one Hancom session.
 
@@ -839,7 +871,7 @@ class WindowsComOracle(RenderBackend):
                 shutil.copyfile(src, job_src)
             except OSError:
                 return False
-            job = {"src": job_src, "out": job_out, "format": "HWPX"}
+            job: dict[str, object] = {"src": job_src, "out": job_out, "format": "HWPX"}
             entries = self._run_jobs([job], tmp, run_timeout)
             entry = entries[0] if entries else None
             if not (isinstance(entry, dict) and entry.get("saved") and _complete_package(job_out)):
@@ -1329,6 +1361,7 @@ def resolve_oracle(
     dpi: int = 150,
     osascript: str = "osascript",
     budget_seconds: float | None = None,
+    markpen: bool | None = None,
 ) -> RenderBackend:
     """Return the best reachable render backend (Windows COM → Mac GUI → Null).
 
@@ -1336,7 +1369,8 @@ def resolve_oracle(
     :class:`NullOracle` is the degrade sentinel when no Hancom is reachable.
     ``HWPX_ORACLE_STRUCTURAL_ONLY`` short-circuits to :class:`NullOracle`, and
     ``budget_seconds`` propagates one external deadline into every backend
-    subprocess timeout.
+    subprocess timeout. ``markpen`` reaches only the Windows backend (see
+    :class:`WindowsComOracle`); Hancom on macOS draws no highlighter in its PDF.
     """
 
     if structural_only():
@@ -1345,6 +1379,7 @@ def resolve_oracle(
         budget_seconds = env_budget_seconds()
     windows = WindowsComOracle(
         powershell=powershell, timeout=timeout, dpi=dpi, budget_seconds=budget_seconds,
+        markpen=markpen,
     )
     if windows.available():
         return windows

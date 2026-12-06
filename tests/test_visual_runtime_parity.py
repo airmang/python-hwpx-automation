@@ -147,6 +147,12 @@ def test_frozen_visual_modules_shape_matches_frozen_core() -> None:
     # after the core freeze; RenderOracle is the same class.
     for name in ("RenderOracle", "WindowsComOracle"):
         frozen_oracle[name]["methods"]["refresh_document"] = "(self, hwpx_path: 'str') -> 'bool'"
+    # resolve_oracle gained ``markpen`` (Windows highlighter drawing, explicit
+    # instead of following the user's Hancom print setting) after the freeze.
+    frozen_oracle["resolve_oracle"]["signature"] = frozen_oracle["resolve_oracle"]["signature"].replace(
+        "budget_seconds: 'float | None' = None)",
+        "budget_seconds: 'float | None' = None, markpen: 'bool | None' = None)",
+    )
     assert oracle_fingerprint == frozen_oracle
 
     assert fingerprint(mcp_page_qa) == FROZEN["hwpx.visual.page_qa"]

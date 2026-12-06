@@ -718,3 +718,32 @@ def test_an_interrupted_mac_render_closes_its_document_and_staging(
         oracle.MacHancomOracle(timeout=5).render_pdf(str(source), str(out_dir / "out.pdf"))
     assert len(closed) == 1 and closed[0].startswith("hwpx-render-")
     assert list(out_dir.iterdir()) == []  # the staging folder is gone
+
+
+def test_markpen_reaches_only_the_windows_backend_and_only_when_given(
+    tmp_path: Path, source: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(oracle, "WindowsComOracle", _FakeWindows)
+    _run([str(source), str(tmp_path / "o.pdf"), "--backend", "windows", "--markpen", "on"])
+    assert _FakeWindows.init_kwargs["markpen"] is True
+    _run([str(source), str(tmp_path / "o.pdf"), "--backend", "windows", "--markpen", "off"])
+    assert _FakeWindows.init_kwargs["markpen"] is False
+    _run([str(source), str(tmp_path / "o.pdf"), "--backend", "windows"])
+    assert "markpen" not in _FakeWindows.init_kwargs
+
+    seen: dict[str, Any] = {}
+
+    def _resolve(**kwargs: Any) -> oracle.RenderBackend:
+        seen.clear()
+        seen.update(kwargs)
+        return _FakeMac(**{k: v for k, v in kwargs.items() if k != "markpen"})
+
+    monkeypatch.setattr(oracle, "resolve_oracle", _resolve)
+    _run([str(source), str(tmp_path / "o.pdf"), "--markpen", "on"])
+    assert seen["markpen"] is True
+    _run([str(source), str(tmp_path / "o.pdf")])
+    assert "markpen" not in seen
+
+    monkeypatch.setattr(oracle, "MacHancomOracle", _FakeMac)
+    code, _, _ = _run([str(source), str(tmp_path / "o.pdf"), "--backend", "mac", "--markpen", "on"])
+    assert code == 0 and "markpen" not in _FakeMac.init_kwargs

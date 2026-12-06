@@ -35,6 +35,7 @@ uv run --isolated --with "python-hwpx-automation[oracle]==8.0.2" \
 | `--dpi N` | PNG 해상도. 기본값 110 |
 | `--backend auto\|mac\|windows` | `auto`(기본값)는 Windows COM, macOS 순으로 찾아 처음 닿는 한컴을 씁니다. `mac`·`windows`는 해당 백엔드만 쓰고, 닿지 않으면 다른 백엔드로 넘어가지 않고 실패합니다 |
 | `--timeout SECONDS` | 이 렌더에서 실행하는 한컴 하위 프로세스 전체의 시간 상한 |
+| `--markpen on\|off` | automation 8.1.1부터(위 예제의 8.0.2에는 없습니다). Windows만. 형광펜(`hp:markpen`)을 PDF에 그릴지(`on`) 말지(`off`) 정합니다. 주지 않으면 그 PC의 한/글 인쇄 설정([파일-인쇄] → [확장] 탭 → [선택 사항]의 [형광펜])을 따릅니다. 주면 "Hancom PDF" 프린터로 인쇄해 PDF를 만들고, 형광펜 말고 다른 인쇄 설정은 그 PC의 것을 씁니다. macOS 한컴은 형광펜을 PDF에 그리지 않으므로 무시합니다 |
 | `--json` | 결과를 JSON 한 줄로 출력합니다 |
 
 ## JSON 결과
