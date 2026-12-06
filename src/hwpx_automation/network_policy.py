@@ -14,6 +14,7 @@ from urllib.request import (
     HTTPRedirectHandler,
     HTTPSHandler,
     OpenerDirector,
+    ProxyHandler,
     Request,
     build_opener,
 )
@@ -23,6 +24,8 @@ from .configuration import canonical_env_name, env_value, legacy_env_name
 
 ALLOW_PRIVATE_NETWORK_ENV = canonical_env_name("ALLOW_PRIVATE_NETWORK")
 LEGACY_ALLOW_PRIVATE_NETWORK_ENV = legacy_env_name("ALLOW_PRIVATE_NETWORK")
+_NAT64_WELL_KNOWN = ipaddress.ip_network("64:ff9b::/96")
+_NAT64_LOCAL = ipaddress.ip_network("64:ff9b:1::/48")
 
 
 class NetworkPolicyError(ValueError):
@@ -78,6 +81,19 @@ class NetworkPolicy:
         return addresses
 
     def _address_allowed(self, address: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
+        if isinstance(address, ipaddress.IPv6Address):
+            if address.ipv4_mapped is not None:
+                return self._address_allowed(address.ipv4_mapped)
+            if address.sixtofour is not None:
+                return self._address_allowed(address.sixtofour)
+            if address.teredo is not None:
+                server, client = address.teredo
+                return self._address_allowed(server) and self._address_allowed(client)
+            if address in _NAT64_WELL_KNOWN:
+                embedded = ipaddress.IPv4Address(int(address) & 0xFFFFFFFF)
+                return self._address_allowed(embedded)
+            if address in _NAT64_LOCAL:
+                return self.allow_private_network
         if address.is_global:
             return True
         if not self.allow_private_network:
@@ -282,6 +298,7 @@ def build_policy_opener(
     context: ssl.SSLContext | None = None,
 ) -> OpenerDirector:
     handlers: list[object] = [
+        ProxyHandler({}),
         PolicyRedirectHandler(policy),
         PolicyHTTPHandler(policy),
         PolicyHTTPSHandler(policy, context=context),
