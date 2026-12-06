@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import base64
+import functools
 import inspect
 import json
 from pathlib import Path
@@ -35,6 +36,19 @@ NUMBER_PLACE = {**{NUMBERS[key]: PLACES[key] for key in MARKERS}, INFO_NUMBER: "
 MASKED = CONTRACT["maskedByDefault"]
 RAW = CONTRACT["rawByContract"]
 CLASSES = ("maskedByDefault", "rawByContract", "rawNoMask", "noDocumentText", "noDocumentInput")
+
+
+@functools.lru_cache(maxsize=None)
+def _core_maps_table_captions() -> bool:
+    """Whether the installed core puts a table's caption in its table map (python-hwpx#896, core 7.2).
+
+    The contract lists `caption` for the two map tools; with an older core their maps carry no caption."""
+
+    from hwpx import HwpxDocument
+
+    doc = HwpxDocument.new()
+    doc.add_table(1, 1).set_caption("c")
+    return "caption" in doc.tables.map()["tables"][0]
 
 
 def _number_document(directory: Path) -> Path:
@@ -164,6 +178,8 @@ def test_raw_numbers_come_back_only_where_the_contract_says(tool: str, tmp_path:
     masked = func(**arguments, mask=True)
 
     expected = (MASKED.get(tool) or RAW[tool])["rawPlaces"]
+    if tool in ("get_document_map", "get_table_map") and not _core_maps_table_captions():
+        expected = [place for place in expected if place != "caption"]
     assert _raw_places(default) == expected, tool
     assert _raw_places(masked) == [], tool
 
