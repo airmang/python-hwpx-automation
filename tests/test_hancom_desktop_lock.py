@@ -403,6 +403,9 @@ class _FakePopen:
         assert self.lock is not None
         type(self).probes.append(_other_process(self.lock))
         jobs = json.loads(Path(command[command.index("-Jobs") + 1]).read_text(encoding="utf-8"))
+        Path(command[command.index("-ResultPath") + 1]).write_text(
+            json.dumps({**jobs[0], "opened": True, "saved": True}), encoding="utf-8-sig"
+        )
         Path(jobs[0]["pdf"]).write_bytes(_PDF)
 
     def wait(self, timeout: float | None = None) -> int:

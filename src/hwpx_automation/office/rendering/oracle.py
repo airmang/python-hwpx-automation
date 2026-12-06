@@ -602,6 +602,22 @@ class RenderBackend:
         )
 
 
+def _read_job_results(res_path: str | Path) -> list[object] | None:
+    try:
+        # PowerShell Set-Content -Encoding UTF8 prepends a BOM; utf-8-sig
+        # strips it (and reads BOM-less output fine too).
+        with open(res_path, encoding="utf-8-sig") as handle:
+            entries = json.load(handle)
+    except (json.JSONDecodeError, ValueError, OSError):
+        # PowerShell/COM failure left no parseable result -> all unrendered.
+        return None
+    if isinstance(entries, dict):  # single job -> ConvertTo-Json emits an object
+        return [entries]
+    if not isinstance(entries, list):
+        return None
+    return list(entries)
+
+
 class WindowsComOracle(RenderBackend):
     """Adapter that renders ``.hwpx`` → PDF through Hancom (한글) COM.
 
@@ -736,21 +752,7 @@ class WindowsComOracle(RenderBackend):
             except OSError:
                 return None
 
-        if not os.path.exists(res_path):
-            return None
-        try:
-            # PowerShell Set-Content -Encoding UTF8 prepends a BOM; utf-8-sig
-            # strips it (and reads BOM-less output fine too).
-            with open(res_path, encoding="utf-8-sig") as handle:
-                entries = json.load(handle)
-        except (json.JSONDecodeError, ValueError, OSError):
-            # PowerShell/COM failure left no parseable result -> all unrendered.
-            return None
-        if isinstance(entries, dict):  # single job -> ConvertTo-Json emits an object
-            return [entries]
-        if not isinstance(entries, list):
-            return None
-        return list(entries)
+        return _read_job_results(res_path)
 
     def _end_own_hancom(self, pid_path: str) -> None:
         """End the Hancom a timed-out backend run started, if it still runs.

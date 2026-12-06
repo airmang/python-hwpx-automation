@@ -100,7 +100,9 @@ class PowerShellHancomSession:
         work = target.parent
         jobs = work / "jobs.json"
         result = work / "result.json"
-        jobs.write_text(json.dumps([{"src": str(source.resolve()), "pdf": str(target.resolve())}]), encoding="utf-8")
+        job = {"src": str(source.resolve()), "pdf": str(target.resolve())}
+        jobs.write_text(json.dumps([job]), encoding="utf-8")
+        result.unlink(missing_ok=True)
         pid_fd, pid_name = tempfile.mkstemp(prefix="hancom-pid-", suffix=".json", dir=work)
         os.close(pid_fd)
         pid_path = Path(pid_name)
@@ -115,7 +117,11 @@ class PowerShellHancomSession:
                     "-File", str(ps1), "-Jobs", str(jobs), "-ResultPath", str(result),
                     "-PidPath", str(pid_path),
                 ]
-                from .oracle import _end_own_hancom, hancom_desktop_lock
+                from .oracle import (
+                    _end_own_hancom,
+                    _read_job_results,
+                    hancom_desktop_lock,
+                )
 
                 # A COM client can attach to the automation Hancom another one
                 # started, and the backend ends with Quit(): hold the per-user
@@ -139,6 +145,13 @@ class PowerShellHancomSession:
                             if self._pid_path == pid_path:
                                 self._pid_path = None
             if self._cancelled.is_set() or return_code != 0 or not target.is_file():
+                return None
+            entries = _read_job_results(result)
+            if not entries or len(entries) != 1 or not isinstance(entries[0], dict):
+                return None
+            entry = entries[0]
+            if (entry.get("opened") is not True or entry.get("saved") is not True
+                    or entry.get("src") != job["src"] or entry.get("pdf") != job["pdf"]):
                 return None
             return target
         finally:
