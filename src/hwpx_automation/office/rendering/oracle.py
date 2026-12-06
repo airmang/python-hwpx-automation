@@ -206,6 +206,24 @@ def _complete_package(path: str) -> bool:
         return False
 
 
+def _complete_pdf(path: str) -> bool:
+    """True when ``path`` starts with the PDF header and ends with ``%%EOF``.
+
+    A PDF the printer stopped writing midway has no end marker; it must not
+    replace an existing output.
+    """
+
+    try:
+        with open(path, "rb") as handle:
+            head = handle.read(5)
+            size = handle.seek(0, os.SEEK_END)
+            handle.seek(max(0, size - 1024))
+            tail = handle.read()
+    except OSError:
+        return False
+    return head == b"%PDF-" and tail.rstrip().endswith(b"%%EOF")
+
+
 def _unchanged(path: str, before: os.stat_result) -> bool:
     """True when ``path`` still has the size and modification time in ``before``."""
 
@@ -670,8 +688,9 @@ class WindowsComOracle(RenderBackend):
         Hancom asks the user to approve each automated open or save of a file
         outside the user's temporary folder, and nobody answers that prompt
         here. So every source is copied into a private temporary folder, its
-        PDF is written next to the copy, and only a finished PDF is moved to
-        ``out_pdf``. A failed render leaves an existing ``out_pdf`` as it was.
+        PDF is written next to the copy, and only a finished PDF (PDF header,
+        ``%%EOF`` at the end) is moved to ``out_pdf``. A failed or unfinished
+        render leaves an existing ``out_pdf`` as it was.
         """
 
         result: dict[str, str | None] = {src: None for src, _ in pairs}
@@ -697,7 +716,7 @@ class WindowsComOracle(RenderBackend):
             if entries is None:
                 return result
             for (src, _job_src, job_pdf, out_pdf), entry in zip(staged, entries):
-                if not (isinstance(entry, dict) and entry.get("saved") and os.path.exists(job_pdf)):
+                if not (isinstance(entry, dict) and entry.get("saved") and _complete_pdf(job_pdf)):
                     continue
                 try:
                     _promote_file(job_pdf, out_pdf)

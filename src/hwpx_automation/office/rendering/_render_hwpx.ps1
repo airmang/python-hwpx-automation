@@ -74,9 +74,29 @@ function Write-OwnHancom {
     Set-Content -LiteralPath $Path -Value ($record | ConvertTo-Json -Compress) -Encoding UTF8
 }
 
+function Test-CompletePdf {
+    # True when the open stream starts with the PDF header and ends with %%EOF.
+    # A file the printer stopped writing midway has no end marker.
+    param([System.IO.Stream] $Stream)
+    $head = New-Object byte[] 5
+    if ($Stream.Read($head, 0, 5) -ne 5) { return $false }
+    if ([System.Text.Encoding]::ASCII.GetString($head) -ne "%PDF-") { return $false }
+    $count = [int][Math]::Min(1024, $Stream.Length)
+    $null = $Stream.Seek(-$count, [System.IO.SeekOrigin]::End)
+    $tail = New-Object byte[] $count
+    $read = 0
+    while ($read -lt $count) {
+        $n = $Stream.Read($tail, $read, $count - $read)
+        if ($n -le 0) { return $false }
+        $read += $n
+    }
+    return [System.Text.Encoding]::ASCII.GetString($tail).TrimEnd().EndsWith("%%EOF")
+}
+
 function Wait-CompletePdf {
-    # True once Path exists, is not empty, keeps its length for half a second
-    # and can be opened alone (the PDF printer has closed it).
+    # True once Path exists, keeps its length for half a second, can be opened
+    # alone (the PDF printer has closed it) and is a complete PDF. A file that
+    # stops growing without its end marker is waited on until Seconds pass.
     param([string] $Path, [int] $Seconds)
     $deadline = (Get-Date).AddSeconds($Seconds)
     $last = -1
@@ -87,8 +107,11 @@ function Wait-CompletePdf {
         if ($length -le 0 -or $length -ne $last) { $last = $length; continue }
         try {
             $stream = [System.IO.File]::Open($Path, "Open", "Read", "None")
-            $stream.Close()
-            return $true
+            try {
+                if (Test-CompletePdf -Stream $stream) { return $true }
+            } finally {
+                $stream.Close()
+            }
         } catch {}
     }
     return $false
