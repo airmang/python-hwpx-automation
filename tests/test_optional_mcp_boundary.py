@@ -51,10 +51,11 @@ def test_public_module_manifest_freezes_the_complete_shipped_source_surface() ->
     # 185 -> 208: python-hwpx 7.0 moved Markdown, ingest, forms, mail merge,
     # preview and format rules here (8.0). 209: save_dates (the save's dates, 24차).
     # 210: Chrome capture for preview pages whose approximate flow exceeds the paper.
-    assert manifest["basePublicModuleCount"] == len(base_modules) == 210
+    # 211: masking (whether a call is served masked; the one way a text is cut for output).
+    assert manifest["basePublicModuleCount"] == len(base_modules) == 211
     assert manifest["mcpAdapterModuleCount"] == len(adapter_modules) == 6
     assert manifest["frameworkAdapterModuleCount"] == len(framework_modules) == 2
-    assert manifest["moduleCount"] == len(all_modules) == 218
+    assert manifest["moduleCount"] == len(all_modules) == 219
     assert manifest["basePublicModuleSha256"] == _digest(base_modules)
     assert manifest["mcpAdapterModuleSha256"] == _digest(adapter_modules)
     assert manifest["frameworkAdapterModuleSha256"] == _digest(framework_modules)
@@ -99,7 +100,7 @@ modules = manifest["basePublicModules"]
 digest = hashlib.sha256(
     ("\n".join(sorted(modules)) + "\n").encode()
 ).hexdigest()
-assert len(modules) == manifest["basePublicModuleCount"] == 210
+assert len(modules) == manifest["basePublicModuleCount"] == 211
 assert digest == manifest["basePublicModuleSha256"]
 for module in modules:
     importlib.import_module(module)

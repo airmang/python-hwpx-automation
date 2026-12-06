@@ -33,6 +33,7 @@ from ..core.search import find_in_doc, search_scope
 from ..ingest import DocumentIngestError, DocumentIngestor
 from ..ingest.hwpx_converter import left_out_report
 from ..network_policy import NetworkPolicy, NetworkPolicyError, open_url
+from ..masking import masked_cut
 from ..runtime_services import RUNTIME_SERVICES
 from ..upstream import (
     HP_NS,
@@ -898,7 +899,7 @@ def get_document_map(
             {
                 "kind": item.get("type"),
                 "paragraphIndex": paragraph_index,
-                "textPreview": text[:preview_limit],
+                "textPreview": masked_cut(text, preview_limit),
                 "anchor": {
                     "kind": "body_paragraph",
                     "paragraphIndex": paragraph_index,
@@ -1224,7 +1225,7 @@ def get_paragraphs_text(
         next_size = used + len(text)
         if next_size > max_chars:
             remaining = max(0, max_chars - used)
-            picked.append({"index": index, "text": text[:remaining]})
+            picked.append({"index": index, "text": masked_cut(text, remaining)})
             truncated = True
             break
         picked.append({"index": index, "text": text})

@@ -30,7 +30,7 @@ from pathlib import Path
 from typing import Any, Iterator, Mapping
 
 from .configuration import canonical_env_name, env_value
-from .errors import scrub_paths
+from .errors import public_text
 try:
     import tomllib
 except ModuleNotFoundError:  # Python 3.10 runtime compatibility
@@ -473,7 +473,7 @@ def mutation_receipt_payload(receipt: Any) -> dict[str, Any] | None:
     data.pop("quality", None)
     # Read from the receipt itself: python-hwpx keeps them off its frozen v1 dictionary.
     data["unverified"] = [str(name) for name in getattr(receipt, "unverified", ()) or ()]
-    data["notices"] = [scrub_paths(str(line)) for line in getattr(receipt, "notices", ()) or ()]
+    data["notices"] = [public_text(str(line)) for line in getattr(receipt, "notices", ()) or ()]
     return data
 
 
@@ -561,7 +561,7 @@ def tool_warning_lines(records: list[warnings.WarningMessage]) -> list[str]:
         )
         if not from_ours:
             continue
-        line = f"{category.__name__}: {scrub_paths(str(record.message))}"
+        line = f"{category.__name__}: {public_text(str(record.message))}"
         if line not in lines:
             lines.append(line)
         if len(lines) >= _MAX_TOOL_WARNINGS:

@@ -316,9 +316,18 @@ def scrub_paths(text: str) -> str:
     return _ABSOLUTE_PATH.sub("<path>", text)
 
 
+def public_text(text: str) -> str:
+    """*text* as an error, a refusal or a warning may say it to the client: no absolute path (``<path>``)
+    and no personal number (masked). The one cleanup every message of either profile goes through."""
+
+    from .office.compliance.pii import scrub_exception_message
+
+    return scrub_exception_message(scrub_paths(text))
+
+
 def _scrubbed(value: Any, depth: int = 0) -> Any:
     if isinstance(value, str):
-        return scrub_paths(value)[:_MAX_TEXT]
+        return public_text(value)[:_MAX_TEXT]
     if depth > 6:
         return None
     if isinstance(value, dict):
@@ -327,7 +336,7 @@ def _scrubbed(value: Any, depth: int = 0) -> Any:
         return [_scrubbed(item, depth + 1) for item in list(value)[:50]]
     if isinstance(value, (int, float, bool)) or value is None:
         return value
-    return scrub_paths(str(value))[:_MAX_TEXT]
+    return public_text(str(value))[:_MAX_TEXT]
 
 
 def _failed_step_error(payload: Dict[str, Any]) -> Optional[Dict[str, Any]]:

@@ -17,7 +17,7 @@ from hwpx_automation.office.agent.model import RECOVERABILITY
 
 from . import __version__
 from . import quality as quality_contract
-from .configuration import env_value
+from .configuration import env_value, masking_for_call
 from .errors import (
     CORE_SAVE_REFUSALS,
     HwpDocumentError,
@@ -30,6 +30,7 @@ from .errors import (
 from .fastmcp_adapter import configure_runtime
 from .hwpx_ops import HwpxOperationError
 from .network_policy import NetworkPolicyError
+from .masking import masking
 from .runtime_services import RUNTIME_SERVICES
 from .tool_bindings import TOOL_BINDINGS
 from .tool_contract import (
@@ -424,8 +425,14 @@ def _with_tool_warnings(response: Any, lines: list[str]) -> Any:
 async def _strict_call_tool_handler(req: mcp_types.CallToolRequest):
     """The one gate every MCP tool call passes: python-hwpx's warnings ride on the result."""
 
-    with quality_contract.capture_tool_warnings() as caught:
-        response = await _call_tool_strictly(req)
+    # Whether the call is served masked is the dispatch's to keep: every text the handler cuts short is
+    # masked before the cut (masked_cut), and the whole result is masked once more on the way out.
+    masked = masking_for_call(req.params.arguments)
+    with masking(masked):
+        with quality_contract.capture_tool_warnings() as caught:
+            response = await _call_tool_strictly(req)
+    if masked:
+        response = _masked_response(response)
     return _with_tool_warnings(response, quality_contract.tool_warning_lines(caught))
 
 
@@ -496,6 +503,43 @@ async def _call_tool_in_scope(req: mcp_types.CallToolRequest):
             isError=False,
         )
     )
+
+
+def _masked_response(response: Any) -> Any:
+    """*response* with a successful result masked whole (:func:`_masked_output`); errors are already public."""
+
+    root = getattr(response, "root", None)
+    if not isinstance(root, mcp_types.CallToolResult) or root.isError:
+        return response
+    structured, content = _masked_output(root.structuredContent, list(root.content))
+    return mcp_types.ServerResult(root.model_copy(update={"structuredContent": structured, "content": content}))
+
+
+def _masked_output(structured: Any, content: list[Any]) -> tuple[Any, list[Any]]:
+    """The whole result of a call that asked for masking, through the read tools' one masking step
+    (:func:`~hwpx_automation.handlers._shared.mask_read_result`): the structured content and each text
+    block, so a value a handler did not mask itself is masked here. Masking twice changes nothing."""
+
+    from .handlers._shared import mask_read_result
+    from .office.compliance.pii import DEFAULT_POLICY, mask_pii
+
+    masked_structured = mask_read_result(structured, True) if structured is not None else None
+    blocks: list[Any] = []
+    for block in content:
+        if isinstance(block, mcp_types.TextContent):
+            try:
+                parsed = json.loads(block.text)
+            except ValueError:
+                parsed = None
+            if parsed is not None and parsed == structured:
+                text = json.dumps(masked_structured, ensure_ascii=False, indent=2)
+            elif isinstance(parsed, (dict, list)):
+                text = json.dumps(mask_read_result(parsed, True), ensure_ascii=False, indent=2)
+            else:
+                text = mask_pii(block.text, DEFAULT_POLICY)
+            block = block.model_copy(update={"text": text})
+        blocks.append(block)
+    return masked_structured, blocks
 
 
 def _advanced_enabled() -> bool:
