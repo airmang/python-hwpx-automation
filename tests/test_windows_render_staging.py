@@ -179,3 +179,31 @@ def test_an_unwritable_output_folder_is_a_failed_render(
     source = _source(tmp_path)
 
     assert WindowsComOracle().render_pdf(str(source), str(tmp_path / "no" / "such" / "o.pdf")) is None
+
+
+@pytest.mark.usefixtures("windows")
+def test_markpen_asks_the_backend_to_print_with_the_highlighter_option_set(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """SaveAs PDF draws highlighter only when the user's Hancom print setting has it
+    on; with ``markpen`` each job tells the backend to print with it set."""
+
+    source = _source(tmp_path / "docs")
+    for markpen, expected in ((None, None), (True, 1), (False, 0)):
+        seen: list[dict[str, Any]] = []
+        monkeypatch.setattr(subprocess, "run", _fake_powershell(seen))
+        out = tmp_path / f"out-{markpen}.pdf"
+        assert WindowsComOracle(markpen=markpen).render_many([(str(source), str(out))]) == {
+            str(source): str(out)
+        }
+        [job] = seen
+        assert job.get("markpen") == expected
+
+
+def test_the_backend_prints_a_markpen_job_to_the_hancom_pdf_printer() -> None:
+    script = (RENDERING / "_render_hwpx.ps1").read_text(encoding="utf-8")
+    assert '$null -ne $job.markpen' in script
+    assert '$print.PrinterName = "Hancom PDF"' in script
+    assert "Name='Hancom PDF'" in script  # never falls through to a paper printer
+    assert '$print.PrintMarkPen = $MarkPen' in script
+    assert 'Wait-CompletePdf -Path $Path' in script  # printing returns before the file is written

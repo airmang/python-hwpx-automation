@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+### Added
+
+- Windows 렌더가 형광펜을 그릴지 정할 수 있다: `WindowsComOracle(markpen=True|False)`·`resolve_oracle(markpen=...)`·
+  `render-pdf --markpen on|off`. 지금까지의 PDF 저장(`SaveAs`)은 그 PC의 한/글 인쇄 설정에서 [형광펜]이 켜져 있을 때만 형광펜을
+  그려, 같은 문서도 PC마다 PDF가 달랐다(Windows 한/글 2024 13.0.0.653에서 관찰). `markpen`을 주면 "Hancom PDF" 프린터로
+  형광펜 인쇄를 정해 인쇄한다. 주지 않으면 전과 같다. 형광펜을 끄고 인쇄한 PDF는 `SaveAs` PDF와 글자 자리까지 같다.
+
 ### Changed
 
 - 쓰기 도구가 저장한 바이트를 다시 검사하지 않는다. python-hwpx의 저장 관문이 그 바이트에 낸 열림 안전 판정

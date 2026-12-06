@@ -609,6 +609,12 @@ class WindowsComOracle(RenderBackend):
     :meth:`available` returns ``False`` and the engine degrades to structural
     checks instead of crashing. A fake oracle with ``available() -> False`` is
     the supported way to exercise the degrade path in tests.
+
+    ``markpen`` decides whether highlighter (``hp:markpen``) is drawn. ``None``
+    keeps ``SaveAs(..., "PDF")``, which draws it only when the user's Hancom print
+    setting has the highlighter option on, so the PDF depends on that PC.
+    ``True``/``False`` print to the "Hancom PDF" printer with that option set,
+    the same on every PC (observed on Hangul 2024 13.0.0.653).
     """
 
     def __init__(
@@ -618,10 +624,12 @@ class WindowsComOracle(RenderBackend):
         timeout: float = 300.0,
         dpi: int = 150,
         budget_seconds: float | None = None,
+        markpen: bool | None = None,
     ) -> None:
         self._powershell = windows_powershell(powershell)
         self.timeout = timeout
         self.dpi = dpi
+        self.markpen = markpen
         # Single externally-propagated deadline: every subprocess timeout in
         # one public call is clamped so the whole call fits this budget.
         self.budget_seconds = budget_seconds
@@ -679,7 +687,12 @@ class WindowsComOracle(RenderBackend):
             staged = self._stage_jobs(pairs, tmp)
             if not staged:
                 return result
-            jobs = [{"src": job_src, "pdf": job_pdf} for _src, job_src, job_pdf, _out in staged]
+            jobs: list[dict[str, object]] = [
+                {"src": job_src, "pdf": job_pdf} for _src, job_src, job_pdf, _out in staged
+            ]
+            if self.markpen is not None:
+                for job in jobs:
+                    job["markpen"] = int(self.markpen)
             entries = self._run_jobs(jobs, tmp, run_timeout)
             if entries is None:
                 return result
@@ -696,7 +709,7 @@ class WindowsComOracle(RenderBackend):
             shutil.rmtree(tmp, ignore_errors=True)
 
     def _run_jobs(
-        self, jobs: list[dict[str, str]], tmp: str, run_timeout: float
+        self, jobs: list[dict[str, object]], tmp: str, run_timeout: float
     ) -> list[object] | None:
         """Run the COM backend over ``jobs`` in one Hancom session.
 
@@ -1329,6 +1342,7 @@ def resolve_oracle(
     dpi: int = 150,
     osascript: str = "osascript",
     budget_seconds: float | None = None,
+    markpen: bool | None = None,
 ) -> RenderBackend:
     """Return the best reachable render backend (Windows COM → Mac GUI → Null).
 
@@ -1336,7 +1350,8 @@ def resolve_oracle(
     :class:`NullOracle` is the degrade sentinel when no Hancom is reachable.
     ``HWPX_ORACLE_STRUCTURAL_ONLY`` short-circuits to :class:`NullOracle`, and
     ``budget_seconds`` propagates one external deadline into every backend
-    subprocess timeout.
+    subprocess timeout. ``markpen`` reaches only the Windows backend (see
+    :class:`WindowsComOracle`); Hancom on macOS draws no highlighter in its PDF.
     """
 
     if structural_only():
@@ -1345,6 +1360,7 @@ def resolve_oracle(
         budget_seconds = env_budget_seconds()
     windows = WindowsComOracle(
         powershell=powershell, timeout=timeout, dpi=dpi, budget_seconds=budget_seconds,
+        markpen=markpen,
     )
     if windows.available():
         return windows

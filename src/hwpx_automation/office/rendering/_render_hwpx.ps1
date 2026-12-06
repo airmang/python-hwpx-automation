@@ -11,6 +11,14 @@
     "format" other than "PDF" (WindowsComOracle.refresh_document saves
     "HWPX"); such a document is laid out before it is saved.
 
+    A PDF job may carry "markpen": 1 or 0. SaveAs(path, "PDF", "") draws
+    highlighter (hp:markpen) only when the user's Hancom print setting
+    ([Print] > [Extended] > [Options] > [Highlighter], PrintMarkPen) is on,
+    so its output depends on that PC. A job with "markpen" prints instead,
+    to the "Hancom PDF" printer, with PrintMarkPen set as asked; the result
+    then says "route": "print". Printing returns before the PDF is written,
+    so the job waits until the file is complete (Hangul 2024 13.0.0.653).
+
     Hancom Office 2022 (v12) exposes Open with a fixed (filename, format, arg)
     signature -- the 1-arg form fails to bind, so pass ("", "") for auto-detect.
     SaveAs(path, "PDF", "") works as-is.
@@ -66,6 +74,46 @@ function Write-OwnHancom {
     Set-Content -LiteralPath $Path -Value ($record | ConvertTo-Json -Compress) -Encoding UTF8
 }
 
+function Wait-CompletePdf {
+    # True once Path exists, is not empty, keeps its length for half a second
+    # and can be opened alone (the PDF printer has closed it).
+    param([string] $Path, [int] $Seconds)
+    $deadline = (Get-Date).AddSeconds($Seconds)
+    $last = -1
+    while ((Get-Date) -lt $deadline) {
+        Start-Sleep -Milliseconds 500
+        if (-not (Test-Path -LiteralPath $Path)) { continue }
+        $length = (Get-Item -LiteralPath $Path).Length
+        if ($length -le 0 -or $length -ne $last) { $last = $length; continue }
+        try {
+            $stream = [System.IO.File]::Open($Path, "Open", "Read", "None")
+            $stream.Close()
+            return $true
+        } catch {}
+    }
+    return $false
+}
+
+function Export-PrintedPdf {
+    # Print the open document to the "Hancom PDF" printer with PrintMarkPen set
+    # explicitly, then wait for the file. Other print options stay the user's.
+    param($Hwp, [string] $Path, [int] $MarkPen)
+    # Never fall through to another printer (a paper printer may be the default).
+    $printer = @(Get-CimInstance Win32_Printer -Filter "Name='Hancom PDF'" -ErrorAction SilentlyContinue)
+    if ($printer.Count -ne 1) { throw "the Hancom PDF printer is not installed" }
+    if (Test-Path -LiteralPath $Path) { Remove-Item -LiteralPath $Path -Force }
+    $print = $Hwp.HParameterSet.HPrint
+    $null = $Hwp.HAction.GetDefault("Print", $print.HSet)
+    $print.PrinterName = "Hancom PDF"
+    $print.PrintToFile = 0
+    $print.filename = $Path
+    $print.Range = 0
+    $print.NumCopy = 1
+    $print.PrintMarkPen = $MarkPen
+    if (-not [bool]$Hwp.HAction.Execute("Print", $print.HSet)) { return $false }
+    return (Wait-CompletePdf -Path $Path -Seconds 120)
+}
+
 function Register-FilePathCheck {
     # True when Hancom accepted a file-path check module. The module name is a
     # value name under the Modules key: HWPX_HANCOM_SECURITY_MODULE first, then
@@ -107,6 +155,7 @@ try {
         if ($job.out) { $pdf = [string]$job.out }
         $format = "PDF"
         if ($job.format) { $format = [string]$job.format }
+        $route = "saveas"
         $opened = $false; $saved = $false; $err = $null
         try {
             $opened = [bool]$hwp.Open($src, "", "")
@@ -117,7 +166,12 @@ try {
                     # (hp:linesegarray). Asking for the page count lays it out.
                     $null = $hwp.PageCount
                 }
-                $saved = [bool]$hwp.SaveAs($pdf, $format, "")
+                if ($format -eq "PDF" -and $null -ne $job.markpen) {
+                    $route = "print"
+                    $saved = Export-PrintedPdf -Hwp $hwp -Path $pdf -MarkPen ([int]$job.markpen)
+                } else {
+                    $saved = [bool]$hwp.SaveAs($pdf, $format, "")
+                }
             }
         } catch {
             $err = $_.Exception.Message
@@ -131,6 +185,7 @@ try {
             saved      = $saved
             error      = $err
             registered = $registered
+            route      = $route
         })
     }
 } finally {
