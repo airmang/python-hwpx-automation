@@ -33,6 +33,7 @@ from .network_policy import NetworkPolicyError
 from .masking import masking
 from .runtime_services import RUNTIME_SERVICES
 from .tool_bindings import TOOL_BINDINGS
+from .tool_paths import check_path_arguments
 from .tool_contract import (
     register_fastmcp_tools,
 )
@@ -447,7 +448,10 @@ async def _call_tool_in_scope(req: mcp_types.CallToolRequest):
     tool_name = req.params.name
     arguments = req.params.arguments or {}
     try:
-        with active_workspace_resolver(WorkspaceResolver.from_environment()):
+        resolver = WorkspaceResolver.from_environment()
+        with active_workspace_resolver(resolver):
+            # Every path the call names lies inside the workspace before the tool runs (tool_paths).
+            check_path_arguments(tool_name, arguments, resolver)
             result = await RUNTIME_SERVICES.require_mcp().call_tool(tool_name, arguments)
     except Exception as exc:
         # FastMCP wraps a tool's exception in ToolError, so the structured gate/

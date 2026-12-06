@@ -234,3 +234,36 @@ def test_strict_errors_name_no_folder_and_no_number(workspace: Path) -> None:
         assert "structuredContent" not in response or response.get("isError"), (name, message)
         assert str(workspace) not in message and str(workspace.resolve()) not in message, (name, message)
         assert _leaks(response) == [], (name, message)
+
+
+# --------------------------------------------------------------------------- #
+# A number written over several runs
+# --------------------------------------------------------------------------- #
+
+#: A mobile number written over two runs (the second bold): no run holds a number.
+SPLIT = ("연락 010-24", "68-1357 끝")
+SPLIT_PIECES = ("010-24", "68-1357")
+
+
+def _split_document(folder: Path) -> Path:
+    document = HwpxDocument.new()
+    document.add_paragraph(SPLIT[0]).add_run(SPLIT[1], bold=True)
+    path = folder / "split.hwpx"
+    document.save(str(path))
+    return path
+
+
+def _contract_tools() -> list[str]:
+    from test_read_surface_masking import MASKED, RAW
+
+    return sorted({*MASKED, *RAW})
+
+
+@pytest.mark.parametrize("tool", _contract_tools())
+def test_a_number_written_over_two_runs_is_masked_by_every_reader(tool: str, workspace: Path) -> None:
+    from test_read_surface_masking import _calls
+
+    path = _split_document(workspace)
+    response = _strict(tool, {**_calls(path)[tool], "mask": True})
+    blob = json.dumps(response, ensure_ascii=False)
+    assert not [piece for piece in SPLIT_PIECES if piece in blob], (tool, blob[:600])

@@ -92,6 +92,14 @@
       "reason": "pictures extracted to image_dir (None from MCP)"
     },
     {
+      "file": "src/hwpx_automation/masking.py",
+      "function": "masked_package_bytes",
+      "call": ".save",
+      "count": 1,
+      "class": "in-memory",
+      "reason": "a masked call's reader reads a masked copy of the package, saved into a BytesIO and never written to disk"
+    },
+    {
       "file": "src/hwpx_automation/office/agent/blueprint/bundle.py",
       "function": "build_blueprint_bundle",
       "call": "zipfile.ZipFile",

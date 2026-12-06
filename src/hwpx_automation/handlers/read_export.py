@@ -30,10 +30,10 @@ from ..core.formatting import (
 )
 from ..core.locations import located_paragraph_elements, text_scope
 from ..core.search import find_in_doc, search_scope
-from ..ingest import DocumentIngestError, DocumentIngestor
+from ..ingest import DocumentIngestError, DocumentIngestor, DocumentSourceInfo
 from ..ingest.hwpx_converter import left_out_report
 from ..network_policy import NetworkPolicy, NetworkPolicyError, open_url
-from ..masking import masked_cut
+from ..masking import mask_paragraph_xml, masked_cut, masked_package_bytes, masking_requested
 from ..runtime_services import RUNTIME_SERVICES
 from ..upstream import (
     HP_NS,
@@ -45,7 +45,6 @@ from ..utils.read_budget import bound_document_summary
 from ._shared import (
     _deep_mask_pii,
     _mask_pii_text,
-    _mask_texts_as_one,
     _with_document_state,
     mask_read_result,
 )
@@ -693,6 +692,10 @@ def _ingest_local_document(filename: str):
     ingestor = DocumentIngestor.default()
     ingestor.register_converter(MarkItDownAdapter(), priority=100.0)
     try:
+        if masking_requested():  # a number written over several runs is masked before Markdown splits it
+            source = masked_package_bytes(path)
+            info = DocumentSourceInfo(extension=Path(path).suffix, filename=Path(path).name, local_path=path)
+            return path, ingestor.convert(source, source_info=info)
         return path, ingestor.convert(path)
     except DocumentIngestError as exc:
         for attempt in getattr(exc, "attempts", []) or []:
@@ -1346,52 +1349,6 @@ def package_parts(filename: str) -> dict:
     return RUNTIME_SERVICES.ops.package_parts(path)
 
 
-def _xml_local_name(tag: object) -> str:
-    if not isinstance(tag, str):
-        return ""
-    return tag.rsplit("}", 1)[-1]
-
-
-def _paragraph_xml_text_slots(paragraph_elem: Any) -> list[tuple[Any, str]]:
-    slots: list[tuple[Any, str]] = []
-    for run in paragraph_elem:
-        if _xml_local_name(run.tag) != "run":
-            continue
-        for child in run:
-            if _xml_local_name(child.tag) != "t":
-                continue
-            if child.text:
-                slots.append((child, "text"))
-            slots.extend((sub, "tail") for sub in child if sub.tail)
-    return slots
-
-
-def _mask_xml_split_runs(xml_text: str) -> str:
-    """Mask PII split across sibling ``<hp:run>/<hp:t>`` nodes within each ``<hp:p>``."""
-
-    if not xml_text:
-        return xml_text
-    try:
-        from lxml import etree  # pyright: ignore[reportAttributeAccessIssue]
-
-        parser = etree.XMLParser(resolve_entities=False, no_network=True)
-        root = etree.fromstring(xml_text.encode("utf-8"), parser=parser)
-    except Exception:
-        return xml_text
-
-    for elem in root.iter():
-        if _xml_local_name(elem.tag) != "p":
-            continue
-        slots = _paragraph_xml_text_slots(elem)
-        if not slots:
-            continue
-        texts = [str(getattr(node, attr) or "") for node, attr in slots]
-        for (node, attr), masked in zip(slots, _mask_texts_as_one(texts)):
-            setattr(node, attr, masked)
-
-    return etree.tostring(root, encoding="unicode")
-
-
 def package_get_xml(
     filename: str, part_name: str, max_chars: int = 5000, mask: bool = False
 ) -> dict:
@@ -1400,8 +1357,7 @@ def package_get_xml(
     result = RUNTIME_SERVICES.ops.package_get_xml(path, part_name)
     xml_text = result.get("xmlString", "")
     if mask:
-        xml_text = _mask_xml_split_runs(xml_text)
-        xml_text = _mask_pii_text(xml_text, True)
+        xml_text = _mask_pii_text(mask_paragraph_xml(xml_text), True)
     return truncate_response(xml_text, max_chars=max_chars)
 
 
@@ -1411,7 +1367,8 @@ def package_get_text(
     """[고급] 특정 패키지 파트의 텍스트를 조회합니다. mask=True면 결과 글의 개인정보(기계세트: 주민등록번호·휴대폰·이메일·카드)를 가립니다(기본 False: 원문이 이 도구의 계약)."""
     path = resolve_path(filename)
     result = RUNTIME_SERVICES.ops.package_get_text(path, part_name)
-    text = _mask_pii_text(result.get("text", ""), mask)
+    text = result.get("text", "")
+    text = _mask_pii_text(mask_paragraph_xml(text), True) if mask else text
     return truncate_response(text, max_chars=max_chars)
 
 

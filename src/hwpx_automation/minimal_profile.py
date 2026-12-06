@@ -140,15 +140,20 @@ def build_minimal_server(package_version: str) -> FastMCP:
         from .configuration import masking_for_call
         from .errors import public_text
         from .masking import masking
+        from .tool_paths import check_path_arguments
+        from .workspace import WorkspacePathError, WorkspaceResolver
 
         arguments = req.params.arguments or {}
         masked = masking_for_call(arguments)
         try:
+            # Every path the call names lies inside the workspace before the tool runs (tool_paths).
+            check_path_arguments(req.params.name, arguments, WorkspaceResolver.from_environment())
             with masking(masked):
                 result = await server.call_tool(req.params.name, arguments)
         except Exception as exc:  # FastMCP wraps the tool's exception in ToolError
             # What went wrong with the client's file, never where the server keeps things.
-            payload = {"ok": False, "error": {"code": "TOOL_FAILED", "message": public_text(str(exc))}}
+            code = getattr(exc, "code", None) if isinstance(exc, WorkspacePathError) else "TOOL_FAILED"
+            payload = {"ok": False, "error": {"code": code, "message": public_text(str(exc))}}
             return mcp_types.ServerResult(
                 mcp_types.CallToolResult(
                     content=[mcp_types.TextContent(type="text", text=_compact(payload))],

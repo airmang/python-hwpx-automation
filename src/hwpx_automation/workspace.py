@@ -491,8 +491,17 @@ class WorkspaceResolver:
         must_exist: bool = True,
     ) -> Path:
         candidate = self._candidate(value)
+        # Inside a root or not is judged before whether the file exists: a path outside the roots is
+        # refused the same way whether or not something is there, so no caller learns which.
+        self._inside_roots(self._resolved(candidate, strict=False))
+        if not must_exist:
+            return self._resolved(candidate, strict=False)
+        return self._inside_roots(self._resolved(candidate, strict=True))
+
+    @staticmethod
+    def _resolved(candidate: Path, *, strict: bool) -> Path:
         try:
-            resolved = candidate.resolve(strict=must_exist)
+            return candidate.resolve(strict=strict)
         except FileNotFoundError:
             raise
         except OSError as exc:
@@ -502,6 +511,7 @@ class WorkspaceResolver:
                 reason="resolution_failed",
             ) from exc
 
+    def _inside_roots(self, resolved: Path) -> Path:
         if self._authorized_root(resolved) is None:
             raise WorkspacePathError(
                 "path is outside the authorized HWPX workspace roots",
