@@ -53,6 +53,21 @@
 
 ### Fixed
 
+- 정규식 안전 검사(`compile_safe_regex`)가 반복 안에서 갈래가 같은 글자로 시작할 수 있거나 빈 문자열과 맞는 패턴도
+  거부한다(#309). 전에는 중첩 수량자만 막아서 `(a|a)*$`·`(a|ab)*c`가 통과했고, 글자 하나마다 검사 시간이 두 배로 늘었다.
+  판정은 정규식 구조에서 각 갈래의 첫 글자 집합을 구해 겹치는지 보는 한 규칙이고, 모르는 경우는 겹친다고 본다.
+- 나가는 연결의 주소 판정이 IPv6 안에 든 IPv4(IPv4-mapped, NAT64 `64:ff9b::/96`, IPv4-compatible, 6to4, Teredo)를 그
+  IPv4로 판정한다(#310). Python 3.10~3.13의 `ipaddress`는 `64:ff9b::10.0.0.1`을 공인 주소로 보았다. 정책 opener는 이제
+  `HTTP_PROXY`/`HTTPS_PROXY`를 읽지 않는다. 프록시를 거치면 연결 시점 검사가 프록시 주소만 보았기 때문이다.
+- 메일 머지에 상한이 생겼다(#311). 데이터 파일 20 MiB, 행 10,000개, 한 번에 만드는 결과 문서 합계 512 MiB이고,
+  `HWPX_AUTOMATION_MAIL_MERGE_MAX_DATA_BYTES`·`_MAX_ROWS`·`_MAX_OUTPUT_BYTES`로 바꾼다. 상한을 넘으면 아무 파일도 쓰지 않고
+  멈춘다. 바탕쪽 덧말의 자리표시도 바꾼다. 전에는 찾기만 하고 바꾸지 않아 그 행이 남은 자리표시로 실패했다. 찾는 쪽과 바꾸는
+  쪽이 같은 덧말 목록 하나(`_ruby_places`)를 읽는다.
+- 렌더 전송(#312): 요청마다 nonce(`X-HWPX-Nonce`)를 서명에 넣고, 서버는 시계 허용 창 동안 본 nonce를 다시 받지 않는다.
+  서버는 nonce가 없는 요청을 거부하므로 클라이언트와 서버를 같은 버전으로 올려야 한다. `RemoteRenderClientV2.submit`은
+  원본을 읽기 전에 크기를 본다(`max_upload_bytes`, 기본 100 MiB). 서버는 요청 읽기에 시간 제한(기본 30초)을 두고, TLS
+  악수를 연결 스레드에서 해 느린 클라이언트가 접수 스레드를 붙잡지 못한다. `WorkflowStore._connect`의 아무 일도 하지 않던
+  `with connection:`을 걷어냈다(자동 커밋 연결이라 트랜잭션이 아니었다).
 - 핸들러의 `mask` 인자가 가림 문맥을 켠다(#314). 지금까지는 MCP 호출의 최상위 `mask`만 문맥을 켜서, 핸들러를 직접 부르거나
   `start_workflow`의 read 작업(`parameters.arguments.mask=true`)으로 부르면 미리보기를 먼저 자르고 나중에 가렸다. 자르는 경계에
   걸친 번호는 `010-1234-`처럼 남았다. 이제 `mask`를 받는 모든 핸들러가 `masking.masks_by_argument`로 돌고, 기본값이 `mask=True`인

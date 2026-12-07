@@ -109,10 +109,13 @@ class WorkflowStore:
 
     @contextmanager
     def _connect(self) -> Iterator[sqlite3.Connection]:
+        """A connection in autocommit mode (``isolation_level=None``) for reads and
+        single statements such as VACUUM. It opens no transaction: anything that
+        writes more than one statement goes through :meth:`_transaction`."""
+
         connection = self._open_connection()
         try:
-            with connection:
-                yield connection
+            yield connection
         finally:
             connection.close()
 
