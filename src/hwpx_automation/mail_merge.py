@@ -23,6 +23,7 @@ from zipfile import ZIP_DEFLATED, ZipFile
 
 from hwpx import HwpxDocument, validate_editor_open_safety
 
+from .configuration import env_int
 from .upstream import open_seeded_input, stamp_save_dates
 from .workspace import current_workspace_resolver, publish_document_bytes
 
@@ -36,6 +37,17 @@ _PLACEHOLDER_RE = re.compile(
     rf"|(?P<angle><<\s*(?P<angle_key>{_KEY})\s*>>)"
 )
 _SAFE_FILENAME_RE = re.compile(r"[^A-Za-z0-9가-힣._ -]+")
+
+# One run is bounded where data comes in and where results pile up: every document of a
+# run is made in memory before the first is written, so these keep one call from taking
+# all of the memory. Each can be raised through HWPX_AUTOMATION_MAIL_MERGE_MAX_*.
+_DEFAULT_MAX_DATA_BYTES = 20 * 1024 * 1024
+_DEFAULT_MAX_ROWS = 10_000
+_DEFAULT_MAX_OUTPUT_BYTES = 512 * 1024 * 1024
+
+
+def _limit(suffix: str, default: int) -> int:
+    return max(1, env_int(suffix, default))
 
 ValueSanitizer = Callable[[str], str]
 
@@ -120,16 +132,23 @@ def load_mail_merge_rows(
         resolver = current_workspace_resolver()
         path = resolver.resolve(data, must_exist=True) if resolver is not None else Path(data)
         suffix = path.suffix.lower()
+        if suffix not in (".csv", ".json", ".xlsx", ".xlsm"):
+            raise ValueError(f"unsupported mail merge data file: {path}")
+        max_bytes = _limit("MAIL_MERGE_MAX_DATA_BYTES", _DEFAULT_MAX_DATA_BYTES)
+        size = path.stat().st_size
+        if size > max_bytes:
+            raise ValueError(
+                f"mail merge data file is {size} bytes, over the limit of {max_bytes} bytes "
+                "(HWPX_AUTOMATION_MAIL_MERGE_MAX_DATA_BYTES)"
+            )
         if suffix == ".csv":
             with path.open("r", encoding="utf-8-sig", newline="") as stream:
-                return [dict(row) for row in csv.DictReader(stream)]
+                return _bounded_rows(dict(row) for row in csv.DictReader(stream))
         if suffix == ".json":
             with path.open("r", encoding="utf-8") as stream:
-                payload = json.load(stream)
+                payload = json.loads(stream.read(max_bytes + 1))
             return load_mail_merge_rows(payload, _allow_path=False)
-        if suffix in (".xlsx", ".xlsm"):
-            return _load_xlsx_rows(path)
-        raise ValueError(f"unsupported mail merge data file: {path}")
+        return _load_xlsx_rows(path)
 
     if isinstance(data, Mapping):
         payload_rows = data.get("rows", data.get("data"))
@@ -139,12 +158,32 @@ def load_mail_merge_rows(
 
     if not isinstance(data, Sequence) or isinstance(data, (bytes, bytearray)):
         raise MailMergeDataError("mail merge data must be rows (a list of mappings), a mapping or a file path")
+    _check_row_count(len(data))
     rows: list[dict[str, Any]] = []
     for index, row in enumerate(data):
         if not isinstance(row, Mapping):
             raise MailMergeDataError(f"mail merge row {index} must be a mapping")
         rows.append({str(key): value for key, value in row.items()})
     return rows
+
+
+def _check_row_count(count: int) -> None:
+    max_rows = _limit("MAIL_MERGE_MAX_ROWS", _DEFAULT_MAX_ROWS)
+    if count > max_rows:
+        raise ValueError(
+            f"mail merge data has more than {max_rows} rows "
+            "(HWPX_AUTOMATION_MAIL_MERGE_MAX_ROWS)"
+        )
+
+
+def _bounded_rows(rows: Any) -> list[dict[str, Any]]:
+    """Collect rows from a reader, stopping as soon as there are more than the limit allows."""
+
+    collected: list[dict[str, Any]] = []
+    for row in rows:
+        collected.append(row)
+        _check_row_count(len(collected))
+    return collected
 
 
 def _load_xlsx_rows(path: Path) -> list[dict[str, Any]]:
@@ -183,6 +222,7 @@ def _load_xlsx_rows(path: Path) -> list[dict[str, Any]]:
                     continue
                 record[key] = "" if cell is None else str(cell)
             rows.append(record)
+            _check_row_count(len(rows))
     finally:
         workbook.close()
     return rows
@@ -343,6 +383,8 @@ def merge_template_rows(
 
     row_reports: list[dict[str, Any]] = []
     generated: list[tuple[int, Path, bytes]] = []
+    max_output_bytes = _limit("MAIL_MERGE_MAX_OUTPUT_BYTES", _DEFAULT_MAX_OUTPUT_BYTES)
+    output_bytes = 0
     for index, row, missing_keys, out_path in planned:
         if strict and missing_keys:
             row_reports.append(
@@ -393,6 +435,13 @@ def merge_template_rows(
             payload = buffer.getvalue()
         finally:
             document.close()
+        output_bytes += len(payload)
+        if output_bytes > max_output_bytes:
+            # Nothing has been written yet: the run stops before its documents use all memory.
+            raise ValueError(
+                f"mail merge documents reach {output_bytes} bytes by row {index}, over the limit of "
+                f"{max_output_bytes} bytes (HWPX_AUTOMATION_MAIL_MERGE_MAX_OUTPUT_BYTES); nothing was written"
+            )
 
         # The save's receipt carries the editor-open safety report it reached for the bytes it
         # wrote (python-hwpx 7.0); the bytes are checked again only when the receipt has none.
@@ -612,14 +661,12 @@ def _template_text(document: HwpxDocument) -> str:
     lines_of: dict[int, list[str]] = {id(part): [] for part in parts}
     rubies_of: dict[int, list[str]] = {id(part): [] for part in parts}
     for place in document.text.iter_paragraphs():
-        part = id(place.paragraph.section)
-        # A 덧말 in a memo body counts too (it is in the part); the memo's own text does not.
-        for ruby in place.paragraph.rubies:
-            rubies_of[part].extend(text for text in (ruby.text, ruby.ruby_text) if text)
         if place.where == "memo":
             continue
         # A paragraph's text is its own runs only: nested paragraphs come on their own.
-        lines_of[part].append(place.paragraph.text)
+        lines_of[id(place.paragraph.section)].append(place.paragraph.text)
+    for part, ruby in _ruby_places(document):
+        rubies_of[part].extend(text for text in (ruby.text, ruby.ruby_text) if text)
 
     lines: list[str] = []
     for part in parts:
@@ -664,18 +711,29 @@ def _replace_token(document: HwpxDocument, token: str, value: str) -> int:
     """
 
     count = document.text.replace(token, value, everywhere=True)
-    sections = {id(section) for section in document.sections}
-    for place in document.text.iter_paragraphs():
-        if id(place.paragraph.section) not in sections:  # as before: sections, not master pages
-            continue
-        for ruby in place.paragraph.rubies:
-            if token in ruby.text:
-                count += ruby.text.count(token)
-                ruby.text = ruby.text.replace(token, value)
-            if token in ruby.ruby_text:
-                count += ruby.ruby_text.count(token)
-                ruby.ruby_text = ruby.ruby_text.replace(token, value)
+    for _part, ruby in _ruby_places(document):
+        if token in ruby.text:
+            count += ruby.text.count(token)
+            ruby.text = ruby.text.replace(token, value)
+        if token in ruby.ruby_text:
+            count += ruby.ruby_text.count(token)
+            ruby.ruby_text = ruby.ruby_text.replace(token, value)
     return int(count)
+
+
+def _ruby_places(document: HwpxDocument) -> list[tuple[int, Any]]:
+    """Every 덧말 of the document with the part (section or master page) it is in.
+
+    The one list both :func:`_template_text` (finding and counting placeholders) and
+    :func:`_replace_token` (replacing them) read, so the two cannot reach different places.
+    A 덧말 in a memo body counts too (it is in the part); the memo's own text does not.
+    """
+
+    return [
+        (id(place.paragraph.section), ruby)
+        for place in document.text.iter_paragraphs()
+        for ruby in place.paragraph.rubies
+    ]
 
 
 def _fit_value(value: str, slot: Any, fit_policy: Any, *, field_id: str) -> Any:

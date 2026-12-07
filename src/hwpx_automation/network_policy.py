@@ -14,6 +14,7 @@ from urllib.request import (
     HTTPRedirectHandler,
     HTTPSHandler,
     OpenerDirector,
+    ProxyHandler,
     Request,
     build_opener,
 )
@@ -43,6 +44,29 @@ def _private_network_enabled() -> bool:
         "yes",
         "on",
     }
+
+
+_NAT64_WELL_KNOWN = ipaddress.IPv6Network("64:ff9b::/96")
+_IPV4_COMPATIBLE = ipaddress.IPv6Network("::/96")
+
+
+def _embedded_ipv4(address: ipaddress.IPv6Address) -> list[ipaddress.IPv4Address]:
+    """The IPv4 addresses an IPv6 address carries, where the traffic is really
+    bound: IPv4-mapped, the NAT64 well-known prefix, IPv4-compatible, 6to4 and
+    Teredo. ``ipaddress`` judges these by the IPv6 prefix alone, and on some
+    Python versions calls ``64:ff9b::10.0.0.1`` global."""
+
+    if address.ipv4_mapped is not None:
+        return [address.ipv4_mapped]
+    if address in _NAT64_WELL_KNOWN or (
+        address in _IPV4_COMPATIBLE and int(address) > 1
+    ):
+        return [ipaddress.IPv4Address(int(address) & 0xFFFFFFFF)]
+    if address.sixtofour is not None:
+        return [address.sixtofour]
+    if address.teredo is not None:
+        return list(address.teredo)
+    return []
 
 
 @dataclass(frozen=True, slots=True)
@@ -78,6 +102,13 @@ class NetworkPolicy:
         return addresses
 
     def _address_allowed(self, address: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
+        """The one place an address is judged, for the URL check and for the
+        connected peer alike."""
+
+        if isinstance(address, ipaddress.IPv6Address):
+            embedded = _embedded_ipv4(address)
+            if embedded:
+                return all(self._address_allowed(inner) for inner in embedded)
         if address.is_global:
             return True
         if not self.allow_private_network:
@@ -281,7 +312,11 @@ def build_policy_opener(
     *,
     context: ssl.SSLContext | None = None,
 ) -> OpenerDirector:
+    # ProxyHandler({}) replaces the default handler that reads HTTP(S)_PROXY:
+    # through a proxy the connected peer is the proxy and the proxy resolves the
+    # target again, so neither address check would see the real destination.
     handlers: list[object] = [
+        ProxyHandler({}),
         PolicyRedirectHandler(policy),
         PolicyHTTPHandler(policy),
         PolicyHTTPSHandler(policy, context=context),

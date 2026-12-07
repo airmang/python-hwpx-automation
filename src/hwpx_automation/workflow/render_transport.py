@@ -8,8 +8,10 @@ import hashlib
 import hmac
 import ipaddress
 import json
+import secrets
 import socket
 import ssl
+import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -24,11 +26,59 @@ from .rendering import RenderJobV2, RenderReceiptV2
 
 
 def request_signature(
-    secret: bytes, method: str, path: str, timestamp: str, body: bytes
+    secret: bytes,
+    method: str,
+    path: str,
+    timestamp: str,
+    body: bytes,
+    nonce: str | None = None,
 ) -> str:
+    """The HMAC of one request. With *nonce* the nonce is signed too; the queue
+    server requires one and refuses a nonce it has already seen."""
+
     digest = hashlib.sha256(body).hexdigest()
-    message = f"{method.upper()}\n{path}\n{timestamp}\n{digest}".encode()
+    fields = [method.upper(), path, timestamp]
+    if nonce is not None:
+        fields.append(nonce)
+    message = "\n".join([*fields, digest]).encode()
     return "sha256=" + hmac.new(secret, message, hashlib.sha256).hexdigest()
+
+
+_NONCE_CHARS = frozenset("0123456789abcdef")
+_DEFAULT_MAX_SEEN_NONCES = 100_000
+_DEFAULT_REQUEST_TIMEOUT_SECONDS = 30.0
+
+
+class _SeenNonces:
+    """Nonces accepted inside the clock-skew window, so a signed request is taken once.
+
+    A nonce is kept until no request carrying it could still pass the timestamp
+    check. When the window holds ``max_entries`` live nonces, new requests are
+    refused rather than an old nonce forgotten (forgetting it would let it replay).
+    """
+
+    def __init__(self, *, window_seconds: int, max_entries: int) -> None:
+        self._window = window_seconds
+        self._max_entries = max_entries
+        self._expires: dict[str, float] = {}
+        self._lock = threading.Lock()
+
+    def accept(self, nonce: str, timestamp: int, *, now: float) -> bool:
+        with self._lock:
+            if len(self._expires) >= self._max_entries:
+                self._expires = {
+                    key: expiry for key, expiry in self._expires.items() if expiry > now
+                }
+            if nonce in self._expires and self._expires[nonce] > now:
+                return False
+            if len(self._expires) >= self._max_entries:
+                raise RenderQueueError(
+                    "REMOTE_REPLAY_WINDOW_FULL",
+                    "too many requests inside the replay window",
+                )
+            # A request with this timestamp passes the skew check until timestamp + window.
+            self._expires[nonce] = max(timestamp, now) + self._window + 1
+            return True
 
 
 class RemoteRenderClientV2:
@@ -45,6 +95,7 @@ class RemoteRenderClientV2:
         allow_insecure_loopback: bool = False,
         allow_private_network: bool = False,
         max_response_bytes: int = 128 * 1024 * 1024,
+        max_upload_bytes: int = 100 * 1024 * 1024,
     ) -> None:
         parsed = urlparse(base_url)
         if transport_auth not in {"mtls", "signed_https"}:
@@ -85,6 +136,11 @@ class RemoteRenderClientV2:
         if max_response_bytes <= 0:
             raise ValueError("max_response_bytes must be positive")
         self.max_response_bytes = max_response_bytes
+        if max_upload_bytes <= 0:
+            raise ValueError("max_upload_bytes must be positive")
+        # The queue's own policy refuses inputs over 100 MiB by default; the source is
+        # checked here before it is read and encoded, not after it has filled memory.
+        self.max_upload_bytes = max_upload_bytes
         self._network_policy = NetworkPolicy(
             allow_private_network=allow_private_network or allow_insecure_loopback,
             allow_http=insecure_loopback,
@@ -105,6 +161,7 @@ class RemoteRenderClientV2:
             else b""
         )
         timestamp = str(int(time.time()))
+        nonce = secrets.token_hex(16)
         request = Request(
             self.base_url + path,
             data=body if method != "GET" else None,
@@ -112,8 +169,9 @@ class RemoteRenderClientV2:
             headers={
                 "Content-Type": "application/json",
                 "X-HWPX-Timestamp": timestamp,
+                "X-HWPX-Nonce": nonce,
                 "X-HWPX-Signature": request_signature(
-                    self.secret, method, path, timestamp, body
+                    self.secret, method, path, timestamp, body, nonce
                 ),
             },
         )
@@ -140,15 +198,23 @@ class RemoteRenderClientV2:
         return self._request("GET", "/v1/health")
 
     def submit(self, job: RenderJobV2, source_path: Path) -> RenderReceiptV2:
+        too_large = RenderQueueError(
+            "UPLOAD_TOO_LARGE",
+            f"render source exceeds {self.max_upload_bytes} bytes",
+        )
+        if source_path.stat().st_size > self.max_upload_bytes:
+            raise too_large
+        with source_path.open("rb") as stream:
+            content = stream.read(self.max_upload_bytes + 1)
+        if len(content) > self.max_upload_bytes:  # grew after the size check
+            raise too_large
         response = self._request(
             "POST",
             "/v1/jobs",
             {
                 "job": job.model_dump(mode="json"),
                 "filename": source_path.name,
-                "contentBase64": base64.b64encode(source_path.read_bytes()).decode(
-                    "ascii"
-                ),
+                "contentBase64": base64.b64encode(content).decode("ascii"),
             },
         )
         return RenderReceiptV2.model_validate(response["receipt"])
@@ -176,10 +242,22 @@ class RemoteRenderClientV2:
 
 
 def make_queue_handler(
-    queue: DurableRenderQueue, *, secret: bytes, max_clock_skew_seconds: int = 300
+    queue: DurableRenderQueue,
+    *,
+    secret: bytes,
+    max_clock_skew_seconds: int = 300,
+    request_timeout_seconds: float = _DEFAULT_REQUEST_TIMEOUT_SECONDS,
+    max_seen_nonces: int = _DEFAULT_MAX_SEEN_NONCES,
 ):
+    seen_nonces = _SeenNonces(
+        window_seconds=max_clock_skew_seconds, max_entries=max_seen_nonces
+    )
+
     class QueueHandler(BaseHTTPRequestHandler):
         server_version = "HWPXRenderQueue/1"
+        # Applied to the connection's socket before the request is read (and, with
+        # TLS, before the handshake): a client that stalls frees its thread.
+        timeout = request_timeout_seconds
 
         def log_message(self, format: str, *args: object) -> None:
             return None  # never log paths, query strings, headers, or document metadata
@@ -205,14 +283,28 @@ def make_queue_handler(
         def _authenticate(self, body: bytes) -> None:
             timestamp = self.headers.get("X-HWPX-Timestamp", "")
             signature = self.headers.get("X-HWPX-Signature", "")
+            nonce = self.headers.get("X-HWPX-Nonce", "")
+            now = time.time()
             try:
-                fresh = abs(time.time() - int(timestamp)) <= max_clock_skew_seconds
+                sent_at = int(timestamp)
+                fresh = abs(now - sent_at) <= max_clock_skew_seconds
             except ValueError:
-                fresh = False
+                sent_at, fresh = 0, False
+            well_formed = 16 <= len(nonce) <= 128 and set(nonce) <= _NONCE_CHARS
             expected = request_signature(
-                secret, self.command, self.path, timestamp, body
+                secret, self.command, self.path, timestamp, body, nonce
             )
-            if not fresh or not hmac.compare_digest(expected, signature):
+            if (
+                not fresh
+                or not well_formed
+                or not hmac.compare_digest(expected, signature)
+            ):
+                raise RenderQueueError(
+                    "REMOTE_AUTH_REJECTED", "remote request authentication rejected"
+                )
+            # Only a request that is signed and fresh reaches the nonce record, so
+            # unsigned traffic cannot fill it.
+            if not seen_nonces.accept(nonce, sent_at, now=now):
                 raise RenderQueueError(
                     "REMOTE_AUTH_REJECTED", "remote request authentication rejected"
                 )
@@ -304,7 +396,11 @@ def make_queue_handler(
                 json.JSONDecodeError,
             ) as exc:
                 code = getattr(exc, "code", "BAD_REQUEST")
-                status = {"REMOTE_AUTH_REJECTED": 401, "ARTIFACT_EXPIRED": 410}.get(code, 400)
+                status = {
+                    "REMOTE_AUTH_REJECTED": 401,
+                    "ARTIFACT_EXPIRED": 410,
+                    "REMOTE_REPLAY_WINDOW_FULL": 503,
+                }.get(code, 400)
                 self._json(status, {"errorCode": code})
 
     return QueueHandler
@@ -354,7 +450,11 @@ def serve_private_queue(
         if queue.policy.transport_auth == "mtls":
             context.verify_mode = ssl.CERT_REQUIRED
             context.load_verify_locations(cafile=str(client_ca_file))
-        server.socket = context.wrap_socket(server.socket, server_side=True)
+        # The handshake runs on the connection's first read, in the request's own
+        # thread and under the handler's timeout, not in accept() on the serving thread.
+        server.socket = context.wrap_socket(
+            server.socket, server_side=True, do_handshake_on_connect=False
+        )
     return server
 
 
