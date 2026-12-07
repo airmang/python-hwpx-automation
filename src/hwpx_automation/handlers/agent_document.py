@@ -36,9 +36,11 @@ from ..agent_document import (
 from .. import quality as quality_contract
 from ..utils.helpers import resolve_path
 from ..runtime_services import RUNTIME_SERVICES
+from ..masking import masks_by_argument
 from .read_export import mask_read_result
 
 
+@masks_by_argument
 def get_document_node(
     filename: str,
     path: str = "/",
@@ -67,6 +69,7 @@ def get_document_node(
         return agent_error_payload(exc, target=path or "filename")
 
 
+@masks_by_argument
 def query_document_nodes(
     filename: str,
     selector: AgentSelector,
