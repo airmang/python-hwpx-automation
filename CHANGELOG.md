@@ -47,6 +47,11 @@
 
 ### Fixed
 
+- 핸들러의 `mask` 인자가 가림 문맥을 켠다(#314). 지금까지는 MCP 호출의 최상위 `mask`만 문맥을 켜서, 핸들러를 직접 부르거나
+  `start_workflow`의 read 작업(`parameters.arguments.mask=true`)으로 부르면 미리보기를 먼저 자르고 나중에 가렸다. 자르는 경계에
+  걸친 번호는 `010-1234-`처럼 남았다. 이제 `mask`를 받는 모든 핸들러가 `masking.masks_by_argument`로 돌고, 기본값이 `mask=True`인
+  도구는 인자를 주지 않아도 자르기 전에 가린다. `tests/test_mask_argument_context.py`가 새 핸들러도 감싸였는지 본다.
+  가린 `document_to_markdown`·`document_extract_json`이 HWPX가 아닌 문서(.docx 등)를 HWPX 패키지로 열려다 실패하던 것도 고친다.
 - 신뢰성 보강 3차.
   - 런처는 INT·TERM을 받으면 정리하고 끝나며, pid 없는 오래된 설치 잠금을 되찾고, 자기가 잡은 잠금만 지운다.
   - 워크플로 저장소의 표 만들기가 한 트랜잭션 안에서 돈다.

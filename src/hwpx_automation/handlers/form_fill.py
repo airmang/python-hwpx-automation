@@ -60,6 +60,7 @@ from ..office.form_fill import (
 from ..runtime_services import RUNTIME_SERVICES
 from .read_export import mask_read_result
 from ..utils.helpers import resolve_path
+from ..masking import masks_by_argument
 from ._shared import (
     _idempotency_fingerprint,
     _idempotency_replay,
@@ -325,6 +326,7 @@ def apply_body_ops(
     )
 
 
+@masks_by_argument
 def inspect_fill_residue(
     filename: str,
     blank_path: str | None = None,
@@ -345,6 +347,7 @@ def inspect_fill_residue(
     )
 
 
+@masks_by_argument
 def scan_form_guidance(filename: str, max_items: int = 60, mask: bool = False) -> dict:
     """처음 보는 양식의 색 범례·삭제/수정 후보·빈 셀·질문을 비변형 정찰합니다. mask=True면 결과 글의 개인정보(기계세트: 주민등록번호·휴대폰·이메일·카드)를 가립니다(기본 False: 원문이 이 도구의 계약)."""
 
@@ -395,6 +398,7 @@ def apply_evalplan_fill(
     )
 
 
+@masks_by_argument
 def find_cell_by_label(
     filename: str, label_text: str, direction: str = "right", mask: bool = False
 ) -> dict:
@@ -455,6 +459,7 @@ def fill_by_path(
     return _idempotency_store(scope, fingerprint=fingerprint, payload=result)
 
 
+@masks_by_argument
 def list_form_fields(filename: str, mask: bool = False) -> dict:
     """문서의 네이티브 누름틀/FORM 필드 목록과 현재 값을 반환합니다."""
     path = resolve_path(filename)

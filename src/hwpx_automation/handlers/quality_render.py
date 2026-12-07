@@ -50,6 +50,7 @@ from ..utils.helpers import default_max_chars, resolve_path
 from ..workflow.render_queue import RenderQueueError
 from ..workflow.render_security import RenderSecurityPolicy, RenderSecurityViolation
 from ..workflow.rendering import NullRenderClientV2, RenderJobV2
+from ..masking import masks_by_argument
 from ..workspace import (
     WORKSPACE_ROOTS_ENV,
     WorkspaceConfigurationError,
@@ -131,6 +132,7 @@ def inspect_operating_plan_quality(
     return _with_inspection_verdict(report.get("profiles", {}).get("operating_plan", report))
 
 
+@masks_by_argument
 def inspect_official_document_style(
     filename: str = None,
     paragraphs: list[str] = None,
@@ -158,6 +160,7 @@ def inspect_official_document_style(
     raise ValueError("filename, document_plan, or paragraphs is required")
 
 
+@masks_by_argument
 def doc_diff(
     old_filename: str = None,
     new_filename: str = None,

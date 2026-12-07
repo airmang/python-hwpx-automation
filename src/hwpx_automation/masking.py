@@ -3,7 +3,9 @@
 
 The dispatch of both profiles decides once per call (:func:`hwpx_automation.configuration.masking_for_call`:
 the call's ``mask`` argument, or a server that masks every call) and serves the handler inside
-:func:`masking`. Every text a handler cuts to a length goes through :func:`masked_cut`, so a cut never
+:func:`masking`. A handler that takes ``mask`` itself is wrapped in :func:`masks_by_argument`, so its own
+argument turns the same context on: called directly, or by a workflow with the argument one level down, it
+masks before it cuts as it does under the dispatch (``tests/test_mask_argument_context.py``). Every text a handler cuts to a length goes through :func:`masked_cut`, so a cut never
 runs through a personal number before it is masked: cut first, ``010-1234-56`` no longer looks like a
 number and passes the detector whole. ``tests/test_text_cut_ratchet.py`` keeps new cuts here.
 
@@ -19,9 +21,11 @@ masked.
 from __future__ import annotations
 
 import contextlib
-from collections.abc import Iterator
+import functools
+import inspect
+from collections.abc import Callable, Iterator
 from contextvars import ContextVar
-from typing import Any
+from typing import Any, TypeVar
 
 __all__ = [
     "mask_paragraph_xml",
@@ -29,10 +33,13 @@ __all__ = [
     "masked_cut",
     "masked_package_bytes",
     "masking",
+    "masks_by_argument",
     "masking_requested",
 ]
 
 _MASKING: ContextVar[bool] = ContextVar("hwpx_automation_masking", default=False)
+
+_F = TypeVar("_F", bound=Callable[..., Any])
 
 
 @contextlib.contextmanager
@@ -44,6 +51,24 @@ def masking(enabled: bool) -> Iterator[None]:
         yield
     finally:
         _MASKING.reset(token)
+
+
+def masks_by_argument(function: _F) -> _F:
+    """Serve *function* masked when its own ``mask`` argument (or its default) is true.
+
+    The context is the one the dispatch turns on; it stays on when the dispatch already turned it on."""
+
+    signature = inspect.signature(function)
+    default = signature.parameters["mask"].default
+
+    @functools.wraps(function)
+    def served(*args: Any, **kwargs: Any) -> Any:
+        asked = signature.bind_partial(*args, **kwargs).arguments.get("mask", default)
+        with masking(asked is True or _MASKING.get()):
+            return function(*args, **kwargs)
+
+    served.masks_by_argument = True  # type: ignore[attr-defined]
+    return served  # type: ignore[return-value]
 
 
 def masking_requested() -> bool:

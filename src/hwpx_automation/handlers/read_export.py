@@ -33,7 +33,13 @@ from ..core.search import find_in_doc, search_scope
 from ..ingest import DocumentIngestError, DocumentIngestor, DocumentSourceInfo
 from ..ingest.hwpx_converter import left_out_report
 from ..network_policy import NetworkPolicy, NetworkPolicyError, open_url
-from ..masking import mask_paragraph_xml, masked_cut, masked_package_bytes, masking_requested
+from ..masking import (
+    mask_paragraph_xml,
+    masked_cut,
+    masked_package_bytes,
+    masking_requested,
+    masks_by_argument,
+)
 from ..runtime_services import RUNTIME_SERVICES
 from ..upstream import (
     HP_NS,
@@ -683,6 +689,13 @@ def _with_left_out(meta: dict[str, Any], doc: Any, exported_text: str) -> dict[s
     return meta
 
 
+def _is_hwpx_package(path: str) -> bool:
+    from ..ingest.hwpx_converter import _looks_like_hwpx_package
+
+    with open(path, "rb") as stream:
+        return _looks_like_hwpx_package(stream)
+
+
 def _ingest_local_document(filename: str):
     if DocumentIngestor is None:
         raise RuntimeError("installed python-hwpx does not provide document ingest")
@@ -692,7 +705,9 @@ def _ingest_local_document(filename: str):
     ingestor = DocumentIngestor.default()
     ingestor.register_converter(MarkItDownAdapter(), priority=100.0)
     try:
-        if masking_requested():  # a number written over several runs is masked before Markdown splits it
+        if masking_requested() and _is_hwpx_package(path):
+            # a number written over several runs is masked before Markdown splits it; other formats are
+            # masked as the Markdown they make
             source = masked_package_bytes(path)
             info = DocumentSourceInfo(extension=Path(path).suffix, filename=Path(path).name, local_path=path)
             return path, ingestor.convert(source, source_info=info)
@@ -810,6 +825,7 @@ def get_document_info(filename: str) -> dict:
     return _with_document_state(info, path)
 
 
+@masks_by_argument
 def get_document_text(
     filename: str, max_chars: int | None = None, mask: bool = True
 ) -> dict:
@@ -838,6 +854,7 @@ def _body_scope(doc: Any) -> dict[str, Any]:
     return text_scope(doc, read=("body",))
 
 
+@masks_by_argument
 def get_document_outline(filename: str, mask: bool = False) -> dict:
     """본문 문단 기준 제목/개요 구조를 조회합니다(`scanned`: body, 나머지 자리는 `notScanned`).
 
@@ -872,6 +889,7 @@ def _summary_table_map(path) -> dict:
     return {"tables": tables, "count": len(tables), "detail": "summary"}
 
 
+@masks_by_argument
 def get_document_map(
     filename: str,
     max_preview_chars: int = 80,
@@ -972,6 +990,7 @@ def get_document_map(
     return bound_document_summary(result) if summary_mode else result
 
 
+@masks_by_argument
 def hwpx_to_markdown(
     hwpx_base64: str | None = None,
     url: str | None = None,
@@ -1011,6 +1030,7 @@ def hwpx_to_markdown(
     return result
 
 
+@masks_by_argument
 def document_to_markdown(
     filename: str,
     output: str = "full",
@@ -1047,6 +1067,7 @@ def document_to_markdown(
     return payload
 
 
+@masks_by_argument
 def hwpx_to_html(
     hwpx_base64: str | None = None,
     url: str | None = None,
@@ -1085,6 +1106,7 @@ def hwpx_to_html(
     return payload
 
 
+@masks_by_argument
 def hwpx_extract_json(
     hwpx_base64: str | None = None,
     url: str | None = None,
@@ -1132,6 +1154,7 @@ def hwpx_extract_json(
     return result
 
 
+@masks_by_argument
 def document_extract_json(
     filename: str,
     output: str = "full",
@@ -1180,6 +1203,7 @@ def document_extract_json(
     return payload
 
 
+@masks_by_argument
 def get_paragraph_text(
     filename: str,
     paragraph_index: int | None = None,
@@ -1197,11 +1221,13 @@ def get_paragraph_text(
     return _with_document_state(mask_read_result(result, mask), path)
 
 
+@masks_by_argument
 def get_location_text(filename: str, location: dict[str, Any], mask: bool = False) -> dict:
     """get_table_map/find_text가 반환한 location으로 텍스트를 조회합니다. mask=True면 결과 글의 개인정보(기계세트: 주민등록번호·휴대폰·이메일·카드)를 가립니다(기본 False: 원문이 이 도구의 계약)."""
     return get_paragraph_text(filename, location=location, mask=mask)
 
 
+@masks_by_argument
 def get_paragraphs_text(
     filename: str,
     start_index: int = 0,
@@ -1239,6 +1265,7 @@ def get_paragraphs_text(
     )
 
 
+@masks_by_argument
 def find_text(
     filename: str,
     text_to_find: str,
@@ -1266,6 +1293,7 @@ def find_text(
     return _with_document_state(mask_read_result(result, mask), path)
 
 
+@masks_by_argument
 def get_table_text(filename: str, table_index: int = 0, mask: bool = False) -> dict:
     """표 칸 텍스트를 논리 격자(rows × cols) 2D 배열로 조회합니다.
 
@@ -1285,6 +1313,7 @@ def get_table_text(filename: str, table_index: int = 0, mask: bool = False) -> d
     return _with_document_state(mask_read_result(payload, mask), path)
 
 
+@masks_by_argument
 def get_table_map(
     filename: str,
     detail: str = "compact",
@@ -1349,6 +1378,7 @@ def package_parts(filename: str) -> dict:
     return RUNTIME_SERVICES.ops.package_parts(path)
 
 
+@masks_by_argument
 def package_get_xml(
     filename: str, part_name: str, max_chars: int = 5000, mask: bool = False
 ) -> dict:
@@ -1361,6 +1391,7 @@ def package_get_xml(
     return truncate_response(xml_text, max_chars=max_chars)
 
 
+@masks_by_argument
 def package_get_text(
     filename: str, part_name: str, max_chars: int = 5000, mask: bool = False
 ) -> dict:
@@ -1372,6 +1403,7 @@ def package_get_text(
     return truncate_response(text, max_chars=max_chars)
 
 
+@masks_by_argument
 def object_find_by_tag(
     filename: str, tag_name: str, max_results: int = 20, mask: bool = False
 ) -> dict:
@@ -1383,6 +1415,7 @@ def object_find_by_tag(
     )
 
 
+@masks_by_argument
 def object_find_by_attr(
     filename: str,
     attr_name: str,
