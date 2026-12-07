@@ -12,16 +12,15 @@ from __future__ import annotations
 import html
 import re
 from typing import Any, BinaryIO, Iterable, Iterator
-from zipfile import BadZipFile, ZipFile
+from zipfile import BadZipFile
 
 from hwpx.document import HwpxDocument
 from hwpx.errors import HwpxValueError
 from hwpx.opc.package import HwpxPackage
 from hwpx.opc.security import (
     MAX_ZIP_MIMETYPE_BYTES as _MAX_MIMETYPE_BYTES,
+    ArchiveReader,
     HwpxSecurityError,
-    guard_zip_file,
-    read_member,
 )
 from hwpx.tools.exporter import table_grid_text
 
@@ -431,18 +430,19 @@ def _starts_with_ole2(file_stream: BinaryIO) -> bool:
 def _looks_like_hwpx_package(file_stream: BinaryIO) -> bool:
     cur_pos = file_stream.tell()
     try:
-        with ZipFile(file_stream) as archive:
-            guard_zip_file(archive)
-            names = set(archive.namelist())
+        with ArchiveReader(file_stream) as archive:
+            names = set(archive.names())
             if "mimetype" in names:
                 try:
                     mimetype = (
-                        read_member(archive, "mimetype", limit=_MAX_MIMETYPE_BYTES)
+                        archive.read("mimetype", limit=_MAX_MIMETYPE_BYTES)
                         .decode("utf-8", "replace")
                         .strip()
                     )
                     if "hwp" in mimetype.lower() or "hwpx" in mimetype.lower():
                         return True
+                except HwpxSecurityError:
+                    return False  # a mimetype past its limit is a hostile archive, not a package to sniff
                 except Exception:
                     pass
             return any(name.startswith("Contents/section") and name.endswith(".xml") for name in names)

@@ -198,11 +198,11 @@ def open_package(path: str | PathLike[str]) -> HwpxPackage:
     return HwpxPackage.open(path)
 
 
-def create_text_extractor(path: str | PathLike[str] | ZipFile) -> TextExtractor:
-    return TextExtractor(path)
+def create_text_extractor(path: str | PathLike[str] | ZipFile | BytesIO) -> TextExtractor:
+    return TextExtractor(path)  # type: ignore[arg-type]  # core reads a stream through ArchiveReader
 
 
-def create_object_finder(path: str | PathLike[str] | ZipFile) -> ObjectFinder:
+def create_object_finder(path: str | PathLike[str] | ZipFile | BytesIO) -> ObjectFinder:
     """A finder over *path*; a masked call (:mod:`hwpx_automation.masking`) finds in a copy whose paragraphs
     are masked as one string each, so a number written over several runs never comes back in pieces."""
 
@@ -210,8 +210,10 @@ def create_object_finder(path: str | PathLike[str] | ZipFile) -> ObjectFinder:
 
     if masking_requested():
         source = path.fp.getvalue() if isinstance(path, ZipFile) and isinstance(path.fp, BytesIO) else path
-        path = ZipFile(BytesIO(masked_package_bytes(source)))
-    return ObjectFinder(path)
+        if isinstance(source, BytesIO):
+            source = source.getvalue()
+        path = BytesIO(masked_package_bytes(source))  # the finder opens and closes it (ArchiveReader)
+    return ObjectFinder(path)  # type: ignore[arg-type]  # core reads a stream through ArchiveReader
 
 
 def validate_document_path(path: str | PathLike[str]) -> ValidationReport:

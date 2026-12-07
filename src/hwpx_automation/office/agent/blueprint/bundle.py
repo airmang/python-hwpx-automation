@@ -15,6 +15,8 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import Any
 
+from hwpx.opc.security import ArchiveReader, HwpxSecurityError, ZipGuardLimits
+
 from ..model import AgentContractError
 from .model import (
     ASSET_PATH_PATTERN,
@@ -29,6 +31,16 @@ from .model import (
 
 MANIFEST_PATH = "blueprint.json"
 MAX_BUNDLE_BYTES = MAX_MANIFEST_BYTES + MAX_TOTAL_ASSET_BYTES + 2 * 1024 * 1024
+
+
+def _bundle_limits() -> ZipGuardLimits:
+    """The bundle's limits as the module says now, for core's ArchiveReader."""
+
+    return ZipGuardLimits(
+        max_entries=MAX_ASSETS + 1,
+        max_member_bytes=max(MAX_MANIFEST_BYTES, MAX_ASSET_BYTES),
+        max_total_uncompressed_bytes=MAX_MANIFEST_BYTES + MAX_TOTAL_ASSET_BYTES,
+    )
 MAX_COMPRESSION_RATIO = 100
 
 ALLOWED_MEDIA_TYPES: dict[str, tuple[str, ...]] = {
@@ -234,24 +246,16 @@ def write_blueprint_bundle(
 
 
 def _read_zip_member_bounded(
-    archive: zipfile.ZipFile,
+    archive: ArchiveReader,
     info: zipfile.ZipInfo,
     limit: int,
     *,
     target: str,
 ) -> bytes:
-    chunks: list[bytes] = []
-    total = 0
-    with archive.open(info, "r") as handle:
-        while True:
-            block = handle.read(65536)
-            if not block:
-                break
-            total += len(block)
-            if total > limit:
-                raise _error("resource_limit", "bundle entry exceeds its byte limit", target=target)
-            chunks.append(block)
-    return b"".join(chunks)
+    try:
+        return archive.read(info, limit=limit)
+    except HwpxSecurityError as exc:
+        raise _error("resource_limit", "bundle entry exceeds its byte limit", target=target) from exc
 
 
 def _bundle_bytes(source: str | os.PathLike[str] | bytes) -> bytes:
@@ -265,7 +269,7 @@ def _bundle_bytes(source: str | os.PathLike[str] | bytes) -> bytes:
     return source_path.read_bytes()
 
 
-def _read_assets_bounded(archive: zipfile.ZipFile, infos: list[zipfile.ZipInfo]) -> dict[str, bytes]:
+def _read_assets_bounded(archive: ArchiveReader, infos: list[zipfile.ZipInfo]) -> dict[str, bytes]:
     """Read the asset members in order, each within its own limit and all within the total."""
 
     assets: dict[str, bytes] = {}
@@ -300,11 +304,17 @@ def read_blueprint_bundle(source: str | os.PathLike[str] | bytes) -> BlueprintBu
                 info_by_name[info.filename] = info
             if sum(info.file_size for info in infos if info.filename != MANIFEST_PATH) > MAX_TOTAL_ASSET_BYTES:
                 raise _error("resource_limit", "bundle assets exceed total byte limit", target="resources")
+            # The central directory passed the bundle's own checks; every member is now read through
+            # core's ArchiveReader, under the bundle's limits and one running total.
+            try:
+                reader = ArchiveReader(archive, limits=_bundle_limits())
+            except HwpxSecurityError as exc:
+                raise _error("resource_limit", "bundle archive is refused by the ZIP guard") from exc
             manifest_data = _read_zip_member_bounded(
-                archive, info_by_name[MANIFEST_PATH], MAX_MANIFEST_BYTES, target=MANIFEST_PATH
+                reader, info_by_name[MANIFEST_PATH], MAX_MANIFEST_BYTES, target=MANIFEST_PATH
             )
             manifest = validate_blueprint_manifest(_json_without_duplicate_keys(manifest_data))
-            assets = _read_assets_bounded(archive, [info_by_name[name] for name in sorted(names) if name != MANIFEST_PATH])
+            assets = _read_assets_bounded(reader, [info_by_name[name] for name in sorted(names) if name != MANIFEST_PATH])
     except AgentContractError:
         raise
     except (OSError, zipfile.BadZipFile, zipfile.LargeZipFile, RuntimeError) as exc:

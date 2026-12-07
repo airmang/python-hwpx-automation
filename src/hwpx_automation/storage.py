@@ -13,13 +13,14 @@ import shutil
 import tempfile
 import threading
 import weakref
-import zipfile
 from collections import OrderedDict
 from dataclasses import dataclass, field
 from io import BytesIO
 from pathlib import Path
 from typing import Any, Dict, List, Mapping, Optional, Protocol, Tuple, cast
 from urllib import error, parse, request
+
+from hwpx.opc.security import ArchiveReader, ZipGuardLimits
 
 try:  # python-hwpx >= 2.10.3
     from hwpx.tools.package_validator import validate_package
@@ -1086,19 +1087,13 @@ _MAX_SNAPSHOT_MEMBER_BYTES = 64 * 1024 * 1024
 _MAX_SNAPSHOT_TOTAL_BYTES = 256 * 1024 * 1024
 
 
-def _read_zip_member_bounded(archive: zipfile.ZipFile, name: str, *, max_bytes: int) -> bytes:
-    chunks: list[bytes] = []
-    total = 0
-    with archive.open(name, "r") as handle:
-        while True:
-            block = handle.read(65536)
-            if not block:
-                break
-            total += len(block)
-            if total > max_bytes:
-                raise ValueError(f"HWPX member {name!r} exceeds inspection size limit")
-            chunks.append(block)
-    return b"".join(chunks)
+def _snapshot_limits() -> ZipGuardLimits:
+    """The snapshot's limits as the module says now (a test may narrow them)."""
+
+    return ZipGuardLimits(
+        max_member_bytes=_MAX_SNAPSHOT_MEMBER_BYTES,
+        max_total_uncompressed_bytes=_MAX_SNAPSHOT_TOTAL_BYTES,
+    )
 
 
 def _collect_hwpx_snapshot(source: HwpxVerificationSource) -> Dict[str, Any]:
@@ -1116,20 +1111,18 @@ def _collect_hwpx_snapshot(source: HwpxVerificationSource) -> Dict[str, Any]:
 
     source = _hwpx_view(source)
     archive_source = BytesIO(source) if isinstance(source, bytes) else source
-    with zipfile.ZipFile(archive_source) as archive:
-        names = set(archive.namelist())
+    # The snapshot's limits on core's one ZIP budget: a member over 64 MiB, or more than 256 MiB in all,
+    # is refused (HwpxSecurityError, a ValueError) as the reader inflates it.
+    with ArchiveReader(archive_source, limits=_snapshot_limits()) as archive:
+        names = set(archive.names())
         for required in _REQUIRED_HWPX_FILES:
             if required not in names:
                 missing_files.append(required)
 
         section_names = sorted(name for name in names if _SECTION_XML_RE.match(name))
         totals["sections"] = len(section_names)
-        cumulative_bytes = 0
         for section_name in section_names:
-            remaining = _MAX_SNAPSHOT_TOTAL_BYTES - cumulative_bytes
-            member_limit = min(_MAX_SNAPSHOT_MEMBER_BYTES, remaining)
-            raw_xml = _read_zip_member_bounded(archive, section_name, max_bytes=member_limit)
-            cumulative_bytes += len(raw_xml)
+            raw_xml = archive.read(section_name)
             xml_text = raw_xml.decode("utf-8", errors="replace")
             section_index = int(section_name.removeprefix("Contents/section").removesuffix(".xml"))
             placeholder_examples: List[str] = []

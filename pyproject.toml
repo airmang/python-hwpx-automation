@@ -39,7 +39,8 @@ dependencies = [
     # hwpx.experimental.estimate_layout, which 7.0.3 adds.
     # 7.1.0 is the floor of 8.1.0: the tool results read core 7.1's receipts,
     # warnings and conversion_report.damaged.
-    "python-hwpx>=7.1.0,<8", # HWPX object model, OXML/OPC, format-native primitives
+    # 7.2.0: every ZIP from outside is read through core's ArchiveReader.
+    "python-hwpx>=7.2.0,<8", # HWPX object model, OXML/OPC, format-native primitives
 
     "pydantic>=2.11,<3",
     # cryptography (workflow store only) is the [workflow] extra and anyio is

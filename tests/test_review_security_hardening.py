@@ -6,6 +6,8 @@ from __future__ import annotations
 import io
 import json
 import zipfile
+
+from hwpx.opc.security import ArchiveReader
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -292,6 +294,6 @@ def test_render_transport_rejects_negative_content_length_and_bundle_caps_inflat
     with zipfile.ZipFile(io.BytesIO(buf.getvalue()), "r") as zf:
         info = zf.getinfo("blueprint.json")
         with pytest.raises(bp_bundle.AgentContractError) as exc_stream:
-            bp_bundle._read_zip_member_bounded(zf, info, 256, target="blueprint.json")
+            bp_bundle._read_zip_member_bounded(ArchiveReader(zf), info, 256, target="blueprint.json")
         assert exc_stream.value.code == "resource_limit"
     monkeypatch.setattr(bp_bundle, "MAX_MANIFEST_BYTES", MAX_MANIFEST_BYTES)

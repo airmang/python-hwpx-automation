@@ -47,6 +47,7 @@ import tempfile
 import threading
 import time
 import zipfile
+import zlib
 from collections.abc import Callable, Iterator
 from contextlib import ExitStack, contextmanager
 from importlib import resources
@@ -54,6 +55,7 @@ from pathlib import Path
 
 import hwpx_automation.office.rendering.detectors as detectors
 import hwpx_automation.office.rendering.diff as diff
+from hwpx.opc.security import ArchiveReader, HwpxSecurityError
 from hwpx.quality.rendering import EditMask, VisualReport
 from hwpx_automation.configuration import windows_powershell
 from hwpx_automation.workspace import keeping_replaced_output
@@ -199,10 +201,15 @@ def _complete_package(path: str) -> bool:
     """True when ``path`` is a readable package whose first entry is ``mimetype``."""
 
     try:
-        with zipfile.ZipFile(path) as package:
-            names = package.namelist()
-            return bool(names) and names[0] == "mimetype" and package.testzip() is None
-    except (OSError, zipfile.BadZipFile):
+        # every member inflated to its end (CRC checked) under core's one ZIP budget
+        with ArchiveReader(path) as package:
+            names = package.zipfile.namelist()
+            if not names or names[0] != "mimetype":
+                return False
+            for info in package.infos():
+                package.verify(info)
+            return True
+    except (OSError, zipfile.BadZipFile, zlib.error, EOFError, HwpxSecurityError):
         return False
 
 

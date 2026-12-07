@@ -12,8 +12,8 @@
   "canonical": {
     "status": "canonical",
     "pythonFiles": 13,
-    "loc": 4123,
-    "manifestSha256": "b896ef93dda1e471c8f46ed4b2b9d131865de18ea7b9a83211963c2931ab225d",
+    "loc": 4130,
+    "manifestSha256": "b3925753ec0772a87df6a71ddae84895bdf32cb370b2f140bcc2bf04c70f1de0",
     "nomenclatureRefrozenFrom": {
       "loc": 2704,
       "manifestSha256": "9587ff0e479f7d221e5202a51ee3635293794a16272e1e89a68b9a3dfd1e7676",
@@ -81,9 +81,9 @@
       "reason": "Inherited child context cleanup must not unlock the parent shared open-file description or release its inherited thread mutex. Acquisition PID guards both cleanup paths; actual fork regressions cover child unwind and child reentry. Historical core source receipt unchanged."
     },
     "refrozenFrom": {
-      "loc": 4084,
-      "manifestSha256": "a7a930a9481b029f69700a2ffab2c0bbb11f202fb0023f50d21d3d4aab2f9392",
-      "reason": "렌더 워커 수명 소유(락·보존 정리·감시 예외)를 디스패치 정책 위에 다시 얹음"
+      "loc": 4123,
+      "manifestSha256": "b896ef93dda1e471c8f46ed4b2b9d131865de18ea7b9a83211963c2931ab225d",
+      "reason": "바깥 ZIP 읽기를 core ArchiveReader로 옮김: _complete_package가 모든 멤버를 한 예산으로 끝까지 풀어 본다(088 S1의 automation 몫)."
     },
     "ownedLifetimesRefrozenFrom": {
       "loc": 4037,
@@ -139,6 +139,7 @@
     ]
   },
   "approvedCoreImports": [
+    "hwpx.opc.security",
     "hwpx.quality",
     "hwpx.quality.rendering",
     "hwpx.visual.block_splits",

@@ -324,7 +324,7 @@ def test_h12_docx_and_hwpx_snapshot_bound_zip_decompression(
         zf.writestr("word/document.xml", b"<w:document>" + b"A" * 4096 + b"</w:document>")
 
     monkeypatch.setattr(form_fill, "_MAX_DOCX_DOCUMENT_XML_BYTES", 512)
-    with pytest.raises(ValueError, match="exceeds maximum size"):
+    with pytest.raises(ValueError, match="exceeds uncompressed size limit"):  # core ArchiveReader
         form_fill._canonical_input_from_docx(str(docx_path))
 
     hwpx_path = tmp_path / "big.hwpx"
@@ -333,7 +333,7 @@ def test_h12_docx_and_hwpx_snapshot_bound_zip_decompression(
         zf.writestr("Contents/section0.xml", b"<sec>" + b"B" * 4096 + b"</sec>")
 
     monkeypatch.setattr(storage, "_MAX_SNAPSHOT_MEMBER_BYTES", 512)
-    with pytest.raises(ValueError, match="exceeds inspection size limit"):
+    with pytest.raises(ValueError, match="exceeds uncompressed size limit"):  # core ArchiveReader
         storage._collect_hwpx_snapshot(hwpx_path)
 
 

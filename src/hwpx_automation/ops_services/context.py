@@ -7,7 +7,6 @@ import logging
 from contextlib import contextmanager
 from io import BytesIO
 from pathlib import Path
-from zipfile import ZipFile
 from typing import Any, Callable, Dict, Iterator, List, Optional, Tuple
 
 from ..errors import HwpDocumentError, hwp5_error_payload
@@ -175,13 +174,13 @@ class DocumentContext:
 
         return resolved.suffix.lower() == ".hwp" and not native_hwp5_supported()
 
-    def _text_source(self, resolved: Path) -> Path | ZipFile:
-        """What the text extractor reads: the HWPX file, or an ``.hwp``'s HWPX model."""
+    def _text_source(self, resolved: Path) -> Path | BytesIO:
+        """What the text extractor reads, and closes: the HWPX file, or an ``.hwp``'s HWPX model's bytes."""
 
         if resolved.suffix.lower() != ".hwp":
             return resolved
         try:
-            return ZipFile(BytesIO(hwpx_view_bytes(resolved)))
+            return BytesIO(hwpx_view_bytes(resolved))
         except Exception as exc:
             hwp_error = self._hwp_error(exc)
             if hwp_error is None:
