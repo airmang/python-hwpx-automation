@@ -14,7 +14,7 @@ from typing import Any, Mapping
 import unicodedata
 
 from hwpx.document import HwpxDocument
-from hwpx.objects import CellMargins, LineSpacing
+from hwpx.objects import CellMargins, LineSpacing, LineSpacingType
 
 from ...upstream import date_new_document, request_seed
 from .report_design import DesignOptions, get_font_pack, get_palette
@@ -84,7 +84,7 @@ class _Report:
                 margins={"left": _mm(left_mm), "right": 0, "intent": -_mm(hanging_mm),
                          "prev": round(before * 100), "next": round(after * 100)},
                 heading={"type": "NONE", "idRef": "0", "level": "0"},
-                line_spacing=LineSpacing("FIXED", round(leading * 100)),
+                line_spacing=LineSpacing(LineSpacingType.FIXED, round(leading * 100)),
                 break_setting={"keep_with_next": keep, "keep_lines": keep,
                                "widow_orphan": True, "break_latin_word": "KEEP_WORD",
                                "break_non_latin_word": "KEEP_WORD"},
@@ -119,7 +119,7 @@ class _Report:
     def fill(self, color=None, *, bottom=False, top=False, left=False, grid=False):
         key = (color, bottom, top, left, grid)
         if key not in self._fill_cache:
-            sides = {side: None for side in ("left", "right", "top", "bottom")}
+            sides: dict[str, Any] = {side: None for side in ("left", "right", "top", "bottom")}
             if grid:
                 sides = {side: {"type": "SOLID", "width_mm": 0.1, "color": self.colors.line}
                          for side in sides}
