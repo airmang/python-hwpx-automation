@@ -2201,11 +2201,18 @@ def _split_outside_parens(s: str) -> str:
     return "".join(out)
 
 
-_TEXT_ONLY_PARA = re.compile(
-    r"^<hp:p\b[^>]*>(?:\s|<hp:run\b[^>]*/>|<hp:run\b[^>]*>(?:\s|<hp:t\b[^>]*/>|<hp:t\b[^>]*>\s*</hp:t>)*</hp:run>"
-    r"|<hp:linesegarray>.*?</hp:linesegarray>|<hp:linesegarray\s*/>)*</hp:p>$",
-    re.DOTALL,
-)
+_LINESEG_BLOCK = re.compile(r"<hp:linesegarray>.*?</hp:linesegarray>|<hp:linesegarray\s*/>", re.DOTALL)
+_TAG = re.compile(r"<[^<>]*>")
+_EMPTY_PARA_TAGS = re.compile(r"</?hp:(?:p|run|t)\b[^<>]*>")
+
+
+def _is_empty_text_para(para: str) -> bool:
+    """A paragraph holding nothing at all: only run/text tags (no control, picture
+    or nested object) and no text between them."""
+    body = _LINESEG_BLOCK.sub("", para)
+    if _TAG.sub("", body).strip():
+        return False
+    return all(_EMPTY_PARA_TAGS.fullmatch(tag) for tag in _TAG.findall(body))
 
 
 def _empty_text_para_spans(cell_xml: bytes) -> list[tuple[int, int]]:
@@ -2217,7 +2224,7 @@ def _empty_text_para_spans(cell_xml: bytes) -> list[tuple[int, int]]:
         return []
     spans: list[tuple[int, int]] = []
     for i, m in enumerate(re.finditer(r"<hp:p\b.*?</hp:p>", s, re.DOTALL)):
-        if i and _TEXT_ONLY_PARA.match(m.group(0)):
+        if i and _is_empty_text_para(m.group(0)):
             spans.append((len(s[:m.start()].encode("utf-8")), len(s[:m.end()].encode("utf-8"))))
     return spans
 
