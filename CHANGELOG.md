@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+## [8.2.0] - 2026-12-08
+
+### Release
+
+- 8.1.0 뒤 main에 쌓인 변경(형광펜 인쇄 선택, 평가계획 채움 모양, ZIP 읽기·가림·경로 검사를 디스패치 한 곳으로, 렌더 워커
+  수명)을 냅니다. python-hwpx 하한은 7.2.0 그대로(`python-hwpx>=7.2.0,<8`)이고 검증 좌표는 python-hwpx 7.2.1입니다.
+  도구 계약 해시는 그대로입니다. 발행 승인 상태(`release-approved`)로 두며 공개 좌표는 원격 발행·설치를 관찰한 뒤에 옮깁니다.
+
 ### Added
 
 - Windows 렌더가 형광펜을 그릴지 정할 수 있다: `WindowsComOracle(markpen=True|False)`·`resolve_oracle(markpen=...)`·

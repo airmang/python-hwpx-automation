@@ -1,8 +1,8 @@
 {
   "schemaVersion": "hwpx.task-eval-profile.v1",
-  "id": "current-8.1.0",
-  "label": "deterministic direct-call replay profile (8.1.0 release-approved candidate)",
-  "pluginVersion": "8.1.0",
+  "id": "current-8.2.0",
+  "label": "deterministic direct-call replay profile (8.2.0 release-approved candidate)",
+  "pluginVersion": "8.2.0",
   "availableTools": {
     "source": "generated-contract",
     "profile": "default"
