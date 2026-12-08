@@ -13,7 +13,7 @@
   </p>
   <p align="center">
     <a href="#1-받은-양식-서식은-건드리지-않고-값만-채우기">양식 채우기</a>
-    · <a href="#2-markdown과-데이터로-한글에서-바로-고치는-보고서-만들기">보고서 만들기</a>
+    · <a href="#2-markdown--json-스펙으로-hwpx-자동-생성">문서 자동 생성</a>
     · <a href="#3-claude-codex-chatgpt에게-한글-업무-맡기기">AI 에이전트</a>
     · <a href="#설치">설치</a>
     · <a href="https://github.com/airmang/python-hwpx-automation/blob/main/docs/use-cases.md">사용 사례</a>
@@ -23,9 +23,9 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/airmang/python-hwpx-automation/blob/main/docs/assets/design-showcase.png"><img src="https://raw.githubusercontent.com/airmang/python-hwpx-automation/main/docs/assets/design-showcase.png" width="980" alt="JSON 데이터로 만든 추진계획서 1·2쪽과 결과보고서 1쪽을 한컴오피스 한글이 그린 화면. 요지 상자, 지표, 업무 단계, 12개월 간트, 예산표, 전후 비교 막대가 보인다"></a>
+  <a href="https://github.com/airmang/python-hwpx-automation/blob/main/docs/assets/design-showcase.png"><img src="https://raw.githubusercontent.com/airmang/python-hwpx-automation/main/docs/assets/design-showcase.png" width="980" alt="JSON 스펙(document_plan.v1)으로 생성한 추진계획서 1·2쪽과 결과보고서 1쪽을 한컴오피스 한글이 그린 화면. 요약 박스, 지표, 업무 단계, 12개월 간트, 예산표, 전후 비교 막대가 보인다"></a>
 </p>
-<p align="center"><sub>JSON 입력으로 만든 계획서·결과보고서 HWPX를 <b>한컴오피스 한글 12.30.0(macOS)</b>으로 렌더한 쪽입니다. 글꼴은 문서에 지정한 함초롬바탕·함초롬돋움 그대로입니다. 기관·수치는 모두 가상 예시입니다.</sub></p>
+<p align="center"><sub>JSON 스펙(<code>document_plan.v1</code>)으로 생성한 HWPX를 <b>한컴오피스 한글 12.30.0(macOS)</b>으로 렌더한 결과입니다. 문서에 지정한 함초롬바탕·함초롬돋움 그대로이며, 기관·수치는 가상 예시입니다.</sub></p>
 
 ## 지금 바로 자동화할 수 있는 세 가지
 
@@ -38,20 +38,19 @@
 - **손대지 않은 곳은 바이트 그대로** — `.hwpx` 양식은 채운 칸 말고는 원본을 한 바이트도 건드리지 않으며, 저장 뒤 값이 제자리에 들어갔는지 다시 읽어 검증합니다(`analyze_form_fill` → `apply_form_fill` → `verify_form_fill`).
 - **`.hwp` 입력과 대량 발송** — 구버전 `.hwp`도 python-hwpx로 표·서식까지 읽어 `.hwpx`로 옮길 수 있고, CSV·Excel 명단 한 줄마다 상장·수료증·안내문을 한 장씩 만드는 메일 머지도 지원합니다.
 
-### 2. Markdown과 데이터로, 한/글에서 바로 고치는 보고서 만들기
+### 2. Markdown · JSON 스펙으로 HWPX 자동 생성
 
-초안은 Markdown으로, 일정·예산·실적은 JSON으로 넘기면 편집 가능한 HWPX 보고서가 만들어집니다.
-표와 12개월 간트, 비교 막대는 이미지가 아니라 한/글에서 글자와 셀을 직접 고칠 수 있는 표·도형입니다.
+초안은 Markdown으로, 일정·예산·실적은 JSON 스펙(`document_plan.v1`)으로 넘기면 python-hwpx 네이티브 표·도형으로 컴파일된 HWPX가 만들어집니다. 결과 파일을 한/글에서 열어 텍스트와 셀을 그대로 수정할 수 있습니다.
 
 - **입력 데이터 기반 자동 계산** — 일정 기간, 예산 합계·집행률·잔액, 전후 비교 막대 길이를 데이터에서 계산해 채웁니다.
-- **보고서 결 선택** — 기관 보고서형·정책/성과 보고서형 구성, 색상, 바탕·고딕 본문을 `design` 하나로 고릅니다.
+- **`design` 스펙 옵션** — 레이아웃(`standard`·`brief`), 색상(`ink_blue`·`teal`·`mono`), 본문 서체(`hancom_serif`·`hancom_sans`)를 옵션 객체 하나로 지정합니다.
 
 용도에 따라 두 가지 방식을 고르세요.
 
 | 이런 상황이라면 | 쓰는 API |
 |---|---|
-| 이미 쓴 Markdown 원고를 공문 보고서 모양의 한/글 문서로 옮기고 싶다 | `from_markdown(md, style="report")` |
-| 일정·예산·실적 데이터를 넣어 간트·예산표·전후 비교가 있는 보고서를 만들고 싶다 | `create_document_from_plan(plan)` + `design` |
+| 이미 쓴 Markdown 원고를 보고서 서식의 한/글 문서로 변환하고 싶다 | `from_markdown(md, style="report")` |
+| 일정·예산·실적 JSON 데이터를 간트·예산표·비교 도표가 든 HWPX로 빌드하고 싶다 | `create_document_from_plan(plan)` + `design` |
 
 ### 3. Claude · Codex · ChatGPT에게 한/글 업무 맡기기
 
@@ -139,9 +138,9 @@ plan = {
     "schemaVersion": "hwpx.document_plan.v1",
     "title": "2027 업무 추진계획",
     "design": {
-        "layout": "institutional",
+        "layout": "standard",
         "palette": "ink_blue",
-        "font_pack": "hancom_formal",
+        "font_pack": "hancom_serif",
     },
     "blocks": [
         {"type": "summary", "text": "공통 서식과 검토 기준을 정비하고 단계적으로 적용한다."},
@@ -166,26 +165,26 @@ python examples/design_showcase/build.py --out out/design_showcase
 ```
 
 <details>
-<summary><strong>같은 내용으로 구성·색상·글꼴 비교해 보기</strong></summary>
+<summary><strong><code>design</code> 옵션별 렌더 출력 비교 (<code>layout</code> · <code>palette</code> · <code>font_pack</code>)</strong></summary>
 
 <br>
 
-같은 입력에서 구성만 바꾸면 제목 배치와 요지 표현이 달라집니다(`layout`: `institutional` · `policy`).
+같은 JSON 입력에서 `layout`만 바꾸면 제목 정렬과 요약 영역 배치가 달라집니다(`standard`: 중앙 제목·박스 요약 · `brief`: 좌측 제목·열린 요약).
 
-![같은 요약 원고를 기관 보고서형과 정책·성과 보고서형으로 만들어 한컴오피스 한글로 렌더한 비교](https://raw.githubusercontent.com/airmang/python-hwpx-automation/main/docs/assets/design-baselines.png)
+![같은 입력에서 layout 옵션을 standard와 brief로 바꾸어 한컴오피스 한글로 렌더한 비교](https://raw.githubusercontent.com/airmang/python-hwpx-automation/main/docs/assets/design-baselines.png)
 
-색상은 제목, 표, 강조선, 일정과 도형에 함께 적용됩니다(`palette`: `ink_blue` · `teal` · `mono`).
+`palette`는 제목, 표, 구분선, 일정과 도형 색상을 한 번에 전환합니다(`ink_blue` · `teal` · `mono`).
 
-![같은 내용에 청색, 청록, 무채색을 적용해 한컴오피스 한글로 렌더한 비교](https://raw.githubusercontent.com/airmang/python-hwpx-automation/main/docs/assets/design-palettes.png)
+![같은 입력에 palette 옵션 ink_blue, teal, mono를 적용해 한컴오피스 한글로 렌더한 비교](https://raw.githubusercontent.com/airmang/python-hwpx-automation/main/docs/assets/design-palettes.png)
 
-본문 글꼴은 바탕과 고딕 중에서 고릅니다(`font_pack`: `hancom_formal` · `hancom_sans`).
+`font_pack`은 본문 서체를 고릅니다(`hancom_serif`: 함초롬바탕 본문 · `hancom_sans`: 함초롬돋움 본문).
 
-![같은 내용에서 함초롬바탕 본문과 함초롬돋움 본문을 한컴오피스 한글로 렌더한 비교](https://raw.githubusercontent.com/airmang/python-hwpx-automation/main/docs/assets/design-fonts.png)
+![같은 입력에서 font_pack 옵션 hancom_serif와 hancom_sans를 한컴오피스 한글로 렌더한 비교](https://raw.githubusercontent.com/airmang/python-hwpx-automation/main/docs/assets/design-fonts.png)
 
 알아 둘 점:
 
 - 표·도형으로 그린 간트와 막대는 입력 데이터로 계산합니다. 문서에서 숫자만 고치면 그림은 따라 바뀌지 않으니, 입력을 고쳐 다시 생성하세요.
-- 글꼴 조합은 문서에 글꼴 이름을 기록할 뿐 글꼴 파일을 넣지 않습니다. 함초롬 글꼴이 없는 환경에서는 줄바꿈과 쪽 나눔이 달라질 수 있습니다.
+- `font_pack`은 문서에 글꼴 이름을 기록할 뿐 글꼴 파일을 포함하지 않습니다. 함초롬 글꼴이 없는 환경에서는 줄바꿈과 쪽 나눔이 달라질 수 있습니다.
 - 갤러리의 렌더 환경과 파일별 해시는 [갤러리 생성 기록](https://github.com/airmang/python-hwpx-automation/blob/main/docs/assets/design-provenance.json)에 있습니다.
 
 </details>

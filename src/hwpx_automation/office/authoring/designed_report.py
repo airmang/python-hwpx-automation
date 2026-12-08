@@ -50,7 +50,7 @@ class _Report:
         self.design = design
         self.colors = get_palette(design.palette)
         self.fonts = get_font_pack(design.font_pack)
-        self.policy = design.layout == "policy"
+        self.brief = design.layout == "brief"
         self.doc = HwpxDocument.new(seed=request_seed(plan), inherit_style=False)
         date_new_document(self.doc)
         self.doc.page.setup(
@@ -179,16 +179,16 @@ class _Report:
         right = "  ·  ".join(str(meta[k]) for k in ("date", "organization") if meta.get(k))
         self.text(left, size=8.3, role="caption", color=self.colors.primary, bold=True,
                   leading=11, after=3)
-        self.text(self.plan["title"], size=22 if self.policy else 21,
+        self.text(self.plan["title"], size=22 if self.brief else 21,
                   role="title", color=self.colors.primary, bold=True,
-                  leading=29, align="LEFT" if self.policy else "CENTER", after=6)
+                  leading=29, align="LEFT" if self.brief else "CENTER", after=6)
         if self.plan.get("subtitle"):
             self.text(self.plan["subtitle"], size=10, role="body", leading=15,
-                      color=self.colors.muted, align="LEFT" if self.policy else "CENTER", after=4)
+                      color=self.colors.muted, align="LEFT" if self.brief else "CENTER", after=4)
         if right:
             self.text(right, size=8.2, role="caption", color=self.colors.muted,
                       leading=12, align="RIGHT", after=4)
-        self.rule(weight=0.5 if self.policy else 0.3, after_mm=4)
+        self.rule(weight=0.5 if self.brief else 0.3, after_mm=4)
 
     def footer(self):
         footer = self.doc.page.set_page_number(target="footer", alignment="CENTER",
@@ -216,8 +216,8 @@ class _Report:
                   before=10 if level == 1 else 5, after=5, keep=True)
 
     def summary(self, block):
-        title = str(block.get("title", "검토 요지" if self.policy else "추진 요지"))
-        if self.policy:
+        title = str(block.get("title", "검토 요지" if self.brief else "추진 요지"))
+        if self.brief:
             self.text(title, size=8.5, role="caption", bold=True, color=self.colors.accent,
                       leading=12, after=3, keep=True)
             self.text(block["text"], size=12.3, role="body", bold=True,

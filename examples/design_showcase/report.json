@@ -8,9 +8,9 @@
     "date": "2027. 12. 15."
   },
   "design": {
-    "layout": "policy",
+    "layout": "brief",
     "palette": "teal",
-    "font_pack": "hancom_formal"
+    "font_pack": "hancom_serif"
   },
   "blocks": [
     {

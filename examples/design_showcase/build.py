@@ -56,7 +56,7 @@ def build(out, *, catalog=True):
         if block["type"] == "page_break":
             break
         baseline["blocks"].append(deepcopy(block))
-    for layout in ("institutional", "policy"):
+    for layout in ("standard", "brief"):
         variant = deepcopy(baseline)
         variant["design"]["layout"] = layout
         records.append(_save(variant, out / f"baseline_{layout}.hwpx"))
@@ -65,7 +65,7 @@ def build(out, *, catalog=True):
             variant = deepcopy(baseline)
             variant["design"]["palette"] = palette
             records.append(_save(variant, out / f"palette_{palette}.hwpx"))
-        for fonts in ("hancom_formal", "hancom_sans"):
+        for fonts in ("hancom_serif", "hancom_sans"):
             variant = deepcopy(baseline)
             variant["design"]["font_pack"] = fonts
             records.append(_save(variant, out / f"fonts_{fonts}.hwpx"))

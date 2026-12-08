@@ -7,8 +7,8 @@
   "verification": "Save, reopen, structural validation. Visual rendering is separate.",
   "catalog": {
     "layouts": [
-      "institutional",
-      "policy"
+      "standard",
+      "brief"
     ],
     "palettes": {
       "ink_blue": {
@@ -52,7 +52,7 @@
       }
     },
     "font_packs": {
-      "hancom_formal": {
+      "hancom_serif": {
         "title": "함초롬돋움",
         "body": "함초롬바탕",
         "table": "함초롬돋움",
@@ -68,19 +68,19 @@
       }
     },
     "defaults": {
-      "layout": "institutional",
+      "layout": "standard",
       "palette": "ink_blue",
-      "font_pack": "hancom_formal"
+      "font_pack": "hancom_serif"
     }
   },
   "documents": [
     {
       "file": "annual_plan.hwpx",
-      "sha256": "88cf3004feb93cadd24de30d82b6fe880130f1f3dc4bc9a1831f17a0b8883f08",
+      "sha256": "b9cb11d8b2d41ec3881c28ae27fa45dd942645113b5d497def70dc0135ebf0b8",
       "design": {
-        "layout": "institutional",
+        "layout": "standard",
         "palette": "ink_blue",
-        "font_pack": "hancom_formal"
+        "font_pack": "hancom_serif"
       },
       "save_ok": true,
       "reopened": true,
@@ -90,11 +90,11 @@
     },
     {
       "file": "results_report.hwpx",
-      "sha256": "dd491f5558ad94ea0fc54943c2bc5dd2bfd272f1d0e3a0d108593753eb56ac20",
+      "sha256": "c3672614e4dc6966e109ca0bf5b66c41c732d040be5fcad690412a92b707e0ee",
       "design": {
-        "layout": "policy",
+        "layout": "brief",
         "palette": "teal",
-        "font_pack": "hancom_formal"
+        "font_pack": "hancom_serif"
       },
       "save_ok": true,
       "reopened": true,
@@ -103,12 +103,12 @@
       "issues": []
     },
     {
-      "file": "baseline_institutional.hwpx",
-      "sha256": "3bf8729f25bfc9ae4ab097642a598c2564f92494228a0d36a9e53dae61d0f5e4",
+      "file": "baseline_standard.hwpx",
+      "sha256": "5b48c7e4458bb378099f7fbd0de85d8076da3a916e89be2209802cbd75de0898",
       "design": {
-        "layout": "institutional",
+        "layout": "standard",
         "palette": "ink_blue",
-        "font_pack": "hancom_formal"
+        "font_pack": "hancom_serif"
       },
       "save_ok": true,
       "reopened": true,
@@ -117,12 +117,12 @@
       "issues": []
     },
     {
-      "file": "baseline_policy.hwpx",
-      "sha256": "63521da922f711306c115dd42434e0c5cd48311fc8a4ccb1f7cc20a4fb51e9d6",
+      "file": "baseline_brief.hwpx",
+      "sha256": "b052ec9c95e398255a68133ef704fb8afc78bf91bd867000cbef6061284d5964",
       "design": {
-        "layout": "policy",
+        "layout": "brief",
         "palette": "ink_blue",
-        "font_pack": "hancom_formal"
+        "font_pack": "hancom_serif"
       },
       "save_ok": true,
       "reopened": true,
@@ -132,11 +132,11 @@
     },
     {
       "file": "palette_ink_blue.hwpx",
-      "sha256": "3bf8729f25bfc9ae4ab097642a598c2564f92494228a0d36a9e53dae61d0f5e4",
+      "sha256": "5b48c7e4458bb378099f7fbd0de85d8076da3a916e89be2209802cbd75de0898",
       "design": {
-        "layout": "institutional",
+        "layout": "standard",
         "palette": "ink_blue",
-        "font_pack": "hancom_formal"
+        "font_pack": "hancom_serif"
       },
       "save_ok": true,
       "reopened": true,
@@ -146,11 +146,11 @@
     },
     {
       "file": "palette_teal.hwpx",
-      "sha256": "4b533b438e207db697749855215b58f717c3080918236bdae24abf4fbdbbf78a",
+      "sha256": "0abe8948c919ca425e00f03ea1776fd1bcfca082baa9f0792c13a5f0ae1e43cc",
       "design": {
-        "layout": "institutional",
+        "layout": "standard",
         "palette": "teal",
-        "font_pack": "hancom_formal"
+        "font_pack": "hancom_serif"
       },
       "save_ok": true,
       "reopened": true,
@@ -160,11 +160,11 @@
     },
     {
       "file": "palette_mono.hwpx",
-      "sha256": "a7d91ab8d238f00b6a56544cab27c75fb5558ad5de90df2f08372029b1270877",
+      "sha256": "417e9b5f143d1e20471df6f0f25c349583c95ab426ad1e0147003acdd2a982d4",
       "design": {
-        "layout": "institutional",
+        "layout": "standard",
         "palette": "mono",
-        "font_pack": "hancom_formal"
+        "font_pack": "hancom_serif"
       },
       "save_ok": true,
       "reopened": true,
@@ -173,12 +173,12 @@
       "issues": []
     },
     {
-      "file": "fonts_hancom_formal.hwpx",
-      "sha256": "3bf8729f25bfc9ae4ab097642a598c2564f92494228a0d36a9e53dae61d0f5e4",
+      "file": "fonts_hancom_serif.hwpx",
+      "sha256": "5b48c7e4458bb378099f7fbd0de85d8076da3a916e89be2209802cbd75de0898",
       "design": {
-        "layout": "institutional",
+        "layout": "standard",
         "palette": "ink_blue",
-        "font_pack": "hancom_formal"
+        "font_pack": "hancom_serif"
       },
       "save_ok": true,
       "reopened": true,
@@ -188,9 +188,9 @@
     },
     {
       "file": "fonts_hancom_sans.hwpx",
-      "sha256": "3a6987f640150578d6b047890b4905bb89a9a03193b7ef2ccfea5944ebb04577",
+      "sha256": "901e9506b804d0e5fe33e8e777537ea681361e9313eec65dddfd6626cefd6bd9",
       "design": {
-        "layout": "institutional",
+        "layout": "standard",
         "palette": "ink_blue",
         "font_pack": "hancom_sans"
       },

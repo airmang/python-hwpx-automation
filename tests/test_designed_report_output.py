@@ -31,8 +31,8 @@ def test_gantt_cells_follow_months_and_palette_after_reopen(tmp_path, palette):
         assert cell.text == ("◆" if month == 5 else "")
 
 
-@pytest.mark.parametrize("layout", ["institutional", "policy"])
-@pytest.mark.parametrize("fonts,expected", [("hancom_formal", "함초롬바탕"), ("hancom_sans", "함초롬돋움")])
+@pytest.mark.parametrize("layout", ["standard", "brief"])
+@pytest.mark.parametrize("fonts,expected", [("hancom_serif", "함초롬바탕"), ("hancom_sans", "함초롬돋움")])
 def test_body_font_selection_preserves_content_and_input(layout, fonts, expected):
     data = plan({"type": "paragraph", "text": "바꿀 수 있는 본문"}, layout=layout, font_pack=fonts)
     before = deepcopy(data)

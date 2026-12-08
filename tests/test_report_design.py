@@ -22,7 +22,7 @@ from hwpx_automation.office.authoring.report_design import (
 def _plan(*blocks: dict) -> dict:
     return {
         "schemaVersion": "hwpx.document_plan.v1", "title": "실행 계획",
-        "design": {"layout": "policy", "palette": "teal", "font_pack": "hancom_sans"},
+        "design": {"layout": "brief", "palette": "teal", "font_pack": "hancom_sans"},
         "blocks": list(blocks) or [{"type": "paragraph", "text": "새 내용"}],
     }
 
@@ -30,7 +30,7 @@ def _plan(*blocks: dict) -> dict:
 def test_catalog_choices_are_independent_and_detached() -> None:
     options = resolve_design_options({"palette": "teal"})
     assert options == DesignOptions(palette="teal")
-    assert get_font_pack("hancom_formal").body != get_font_pack("hancom_sans").body
+    assert get_font_pack("hancom_serif").body != get_font_pack("hancom_sans").body
     catalog = design_catalog()
     catalog["palettes"]["teal"]["primary"] = "#000000"
     assert get_palette("teal").primary != "#000000"

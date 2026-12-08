@@ -20,17 +20,17 @@ python-hwpx-automation에서 선택합니다.
 
 | 문서 | 보여 줄 내용 | 기본 디자인 방향 |
 |---|---|---|
-| 추진계획서 | 목적과 대상, 추진 과제, 월별 일정, 예산 산출 근거 | 기관 보고서형 `institutional` |
-| 결과보고서 | 핵심 결과, 목표 대비 실적, 예산 집행, 후속 조치 | 정책·성과 보고서형 `policy` |
+| 추진계획서 | 목적과 대상, 추진 과제, 월별 일정, 예산 산출 근거 | 기본형 `standard` |
+| 결과보고서 | 핵심 결과, 목표 대비 실적, 예산 집행, 후속 조치 | 브리프형 `brief` |
 
-레이아웃 2종, 색상 3종, 글꼴 조합 2종의 선택 기준은
+`layout`, `palette`, `font_pack` 옵션의 선택 기준은
 [디자인 프리셋 가이드](../../docs/design-presets.md)를 참고하세요.
 
 ## 자기 자료로 바꾸는 순서
 
 1. 예제의 입력 데이터를 복사하여 제목·부서·날짜·본문을 바꿉니다.
 2. 일정, 예산, 실적 수치를 바꿉니다. 목표와 실적의 기간·단위를 맞춥니다.
-3. 레이아웃·색상·글꼴 조합을 선택하여 문서를 생성합니다.
+3. `layout`·`palette`·`font_pack` 옵션을 선택하여 문서를 생성합니다.
 4. 생성한 HWPX와 미리보기를 확인하고, 긴 문구나 늘어난 표 행이 있으면 구성을 조정합니다.
 
 ## 실행
@@ -78,11 +78,11 @@ python examples/design_showcase/build.py --out out/design_showcase --no-catalog
 | 출력 파일 | 내용 |
 |---|---|
 | `annual_plan.hwpx` | 기관형 추진계획서 |
-| `results_report.hwpx` | 정책·성과형 결과보고서 |
-| `baseline_institutional.hwpx` | 같은 요약 원고를 기관형으로 만든 비교 견본 |
-| `baseline_policy.hwpx` | 같은 요약 원고를 정책형으로 만든 비교 견본 |
+| `results_report.hwpx` | 브리프형(`brief`) 결과보고서 |
+| `baseline_standard.hwpx` | 같은 요약 원고를 기관형으로 만든 비교 견본 |
+| `baseline_brief.hwpx` | 같은 요약 원고를 정책형으로 만든 비교 견본 |
 | `palette_ink_blue.hwpx`, `palette_teal.hwpx`, `palette_mono.hwpx` | 같은 요약 원고의 색상 비교 |
-| `fonts_hancom_formal.hwpx`, `fonts_hancom_sans.hwpx` | 같은 요약 원고의 글꼴 비교 |
+| `fonts_hancom_serif.hwpx`, `fonts_hancom_sans.hwpx` | 같은 요약 원고의 글꼴 비교 |
 | `build.json` | 생성 버전·디자인·해시·구조 검사 기록 |
 
 추진계획서와 결과보고서는 현재 입력으로 한컴오피스 한글 12.30.0(macOS)에서 각각 2쪽입니다.
@@ -99,9 +99,9 @@ from hwpx_automation.office.authoring import create_document_from_plan
 
 plan = json.loads(Path("my_plan.json").read_text(encoding="utf-8"))
 plan["design"] = {
-    "layout": "institutional",
+    "layout": "standard",
     "palette": "mono",
-    "font_pack": "hancom_formal",
+    "font_pack": "hancom_serif",
 }
 create_document_from_plan(plan).save("my_plan.hwpx")
 ```

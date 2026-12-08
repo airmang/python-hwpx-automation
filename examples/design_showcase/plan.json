@@ -8,9 +8,9 @@
     "date": "2026. 12. 8."
   },
   "design": {
-    "layout": "institutional",
+    "layout": "standard",
     "palette": "ink_blue",
-    "font_pack": "hancom_formal"
+    "font_pack": "hancom_serif"
   },
   "blocks": [
     {

@@ -15,9 +15,9 @@ from pydantic import (
     TypeAdapter, ValidationError, model_validator,
 )
 
-DESIGN_LAYOUTS = ("institutional", "policy")
+DESIGN_LAYOUTS = ("standard", "brief")
 DESIGN_PALETTES = ("ink_blue", "teal", "mono")
-DESIGN_FONT_PACKS = ("hancom_formal", "hancom_sans")
+DESIGN_FONT_PACKS = ("hancom_serif", "hancom_sans")
 
 
 @dataclass(frozen=True, slots=True)
@@ -49,7 +49,7 @@ _PALETTES = {
                     ("#414B53", "#84919A", "#BCC5CB")),
 }
 _FONT_PACKS = {
-    "hancom_formal": FontPack("함초롬돋움", "함초롬바탕", "함초롬돋움", "함초롬돋움", "함초롬돋움"),
+    "hancom_serif": FontPack("함초롬돋움", "함초롬바탕", "함초롬돋움", "함초롬돋움", "함초롬돋움"),
     "hancom_sans": FontPack("함초롬돋움", "함초롬돋움", "함초롬돋움", "함초롬돋움", "함초롬돋움"),
 }
 
@@ -72,9 +72,9 @@ def _choice(value: Any, choices: tuple[str, ...], *, path: str) -> str:
 class DesignOptions:
     """Independent named choices for a designed report; all are explicit in receipts."""
 
-    layout: Literal["institutional", "policy"] = "institutional"
+    layout: Literal["standard", "brief"] = "standard"
     palette: Literal["ink_blue", "teal", "mono"] = "ink_blue"
-    font_pack: Literal["hancom_formal", "hancom_sans"] = "hancom_formal"
+    font_pack: Literal["hancom_serif", "hancom_sans"] = "hancom_serif"
 
     def __post_init__(self) -> None:
         _choice(self.layout, DESIGN_LAYOUTS, path="design.layout")
@@ -120,9 +120,9 @@ def design_options_schema() -> dict[str, Any]:
         "type": "object", "additionalProperties": False,
         "description": "Opt in to native designed reports. Font packs name fonts; they do not embed them.",
         "properties": {
-            "layout": {"type": "string", "enum": list(DESIGN_LAYOUTS), "default": "institutional"},
+            "layout": {"type": "string", "enum": list(DESIGN_LAYOUTS), "default": "standard"},
             "palette": {"type": "string", "enum": list(DESIGN_PALETTES), "default": "ink_blue"},
-            "font_pack": {"type": "string", "enum": list(DESIGN_FONT_PACKS), "default": "hancom_formal"},
+            "font_pack": {"type": "string", "enum": list(DESIGN_FONT_PACKS), "default": "hancom_serif"},
         },
     }
 

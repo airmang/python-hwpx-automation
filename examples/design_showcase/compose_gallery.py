@@ -75,14 +75,14 @@ def _fonts(renders, out):
     # The "1. 추진 배경" section of the baseline page, as fractions of an A4 page.
     crop = (0.085, 0.290, 0.915, 0.425)
     pages = [Image.open(renders / f"fonts_{name}/page-001.png").convert("RGB")
-             for name in ("hancom_formal", "hancom_sans")]
+             for name in ("hancom_serif", "hancom_sans")]
     width, column = 2160, (2160 - 2 * MARGIN - GAP) // 2
     sample = pages[0].crop(tuple(round(v * s) for v, s in zip(crop, pages[0].size * 2)))
     height = round(sample.height * column / sample.width)
-    image, draw = _canvas(width, TOP + height + 72, "본문의 성격을 고르는 글꼴 조합",
+    image, draw = _canvas(width, TOP + height + 72, "font_pack 옵션 비교",
                           "문서에 지정한 함초롬 글꼴 그대로 한컴오피스가 그린 본문 비교입니다.")
-    labels = (("바탕 본문 + 고딕 제목", "hancom_formal · 본문: 함초롬바탕"),
-              ("고딕 본문 + 고딕 제목", "hancom_sans · 본문: 함초롬돋움"))
+    labels = (("함초롬바탕 본문", "hancom_serif · 제목 함초롬돋움"),
+              ("함초롬돋움 본문", "hancom_sans · 제목 함초롬돋움"))
     for index, (page, (label, note)) in enumerate(zip(pages, labels)):
         x = MARGIN + index * (column + GAP)
         draw.text((x, 150), label, font=_font(26, True), fill=INK)
@@ -95,21 +95,21 @@ def _fonts(renders, out):
 def compose(renders, out):
     out.mkdir(parents=True, exist_ok=True)
     three, two = 666, 836
-    _columns(renders, out, "design-showcase.png", "계획과 성과를 담는 한글 문서",
-             "제목과 본문, 일정과 예산, 실적과 후속 조치를 한 문서 안에.", [
-                 ("추진계획", "기관형 · 추진 배경과 업무 절차", "annual_plan/page-001.png"),
-                 ("월별 일정과 예산", "12개월 간트 · 검토 시점 · 산출 근거", "annual_plan/page-002.png"),
-                 ("운영성과 보고", "정책형 · 핵심 판단과 전후 비교", "results_report/page-001.png"),
+    _columns(renders, out, "design-showcase.png", "JSON 스펙으로 생성한 한/글 문서",
+             "일정·예산·실적 데이터를 넣으면 한컴오피스에서 바로 편집 가능한 HWPX를 만듭니다.", [
+                 ("추진계획", "standard · 배경과 업무 절차", "annual_plan/page-001.png"),
+                 ("월별 일정과 예산", "12개월 간트 · 점검 시점 · 산출 근거", "annual_plan/page-002.png"),
+                 ("운영성과 보고", "brief · 핵심 요약과 전후 비교", "results_report/page-001.png"),
              ], 2160, three)
-    _columns(renders, out, "design-baselines.png", "같은 내용, 다른 문서 구성",
-             "레이아웃만 바꾼 동일 입력의 실제 결과입니다.", [
-                 ("기관 보고서형", "institutional · 정렬된 제목과 요지 상자",
-                  "baseline_institutional/page-001.png"),
-                 ("정책 · 성과 보고서형", "policy · 왼쪽 제목과 열린 요지",
-                  "baseline_policy/page-001.png"),
+    _columns(renders, out, "design-baselines.png", "layout 옵션 비교 (standard vs brief)",
+             "같은 JSON 입력에서 layout 값만 바꾼 실제 렌더 결과입니다.", [
+                 ("기본형 (standard)", "중앙 제목 · 박스 요약",
+                  "baseline_standard/page-001.png"),
+                 ("브리프형 (brief)", "좌측 제목 · 열린 요약",
+                  "baseline_brief/page-001.png"),
              ], 2 * MARGIN + 2 * two + GAP, two)
-    _columns(renders, out, "design-palettes.png", "문서 전체에 적용되는 세 가지 색상",
-             "제목, 표, 강조선, 일정과 도형의 색상을 함께 바꿉니다.", [
+    _columns(renders, out, "design-palettes.png", "palette 옵션 비교",
+             "제목, 표, 구분선, 일정과 도형 색상을 한 번에 전환합니다.", [
                  ("청색", "ink_blue", "palette_ink_blue/page-001.png"),
                  ("청록", "teal", "palette_teal/page-001.png"),
                  ("무채색", "mono", "palette_mono/page-001.png"),
