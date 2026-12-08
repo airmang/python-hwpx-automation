@@ -785,6 +785,17 @@ def _grid_of(data: bytes, table_index: int):
     raise IndexError("table index out of range across sections")
 
 
+def _drop_criteria_column_ops(ti: int, tb: bytes, grid: Any, rep: Any) -> list[dict[str, Any]]:
+    """Delete the 4-가 평가준거 column; its width goes to the 성취기준 leader (it held
+    both columns' worth of header), not to the narrow 상/중/하 label column."""
+    ops: list[dict[str, Any]] = [{"op": "delete_column", "table_index": ti, "cols": [1]}]
+    widths = _column_widths(tb, grid, rep)
+    if widths is not None:
+        ops.append({"op": "set_column_widths", "table_index": ti,
+                    "widths": [widths[0] + widths[1], widths[2], widths[3]]})
+    return ops
+
+
 def _column_widths(tb: bytes, grid: Any, rep: Any) -> list[int] | None:
     """Each grid column's width, read from cells spanning one column (None when a
     column has no such cell)."""
@@ -844,13 +855,7 @@ def fill_achievement(data: bytes, content: EvalPlanContent) -> tuple[bytes, dict
     # label, col2=서술.
     ops: list[dict[str, Any]] = []
     if rep.col_count == 4:
-        # the dropped column's width goes to the 성취기준 leader (it held both
-        # columns' worth of header), not to the narrow 상/중/하 label column
-        widths = _column_widths(tb, _grid, rep)
-        ops.append({"op": "delete_column", "table_index": ti, "cols": [1]})
-        if widths is not None:
-            ops.append({"op": "set_column_widths", "table_index": ti,
-                        "widths": [widths[0] + widths[1], widths[2], widths[3]]})
+        ops = _drop_criteria_column_ops(ti, tb, _grid, rep)
     res = _patch(apply_table_ops, data, ops) if ops else None
     data2 = res.data if res is not None else data
     if res is not None and not res.ok:
@@ -3206,15 +3211,7 @@ def finalize_evalplan(data: bytes, content: EvalPlanContent) -> tuple[bytes, dic
     # (2e) 성취수준별 고정분할점수 labels -- one per 성취율 table the donor offered; the
     # engine kept the single subject-matching table by band count, so the label
     # nearest above that table (no table between) stays and the others go.
-    labels = [i for i in range(len(texts))
-              if not has_tbl[i] and texts[i].startswith("성취수준별 고정분할점수")]
-    kept_label = None
-    for i in labels:
-        nxt = next((j for j in range(i + 1, len(texts)) if has_tbl[j]), None)
-        if nxt is not None and "성취율" in texts[nxt] and not any(
-                k in labels for k in range(i + 1, nxt)):
-            kept_label = i
-    del_idx.update(i for i in labels if i != kept_label)
+    del_idx.update(_unkept_cut_labels(texts, has_tbl))
 
     # (2a) 최소 성취수준 orphan heading block -- its table was pruned (공통과목 전용);
     # delete the non-table paragraphs from the heading down to the §5 table.
@@ -3229,14 +3226,7 @@ def finalize_evalplan(data: bytes, content: EvalPlanContent) -> tuple[bytes, dic
                start=(s7 + 1) if s7 is not None else 0)
     captions: dict[int, str] = {}
     if s7 is not None and s8 is not None:
-        # the donor's '가. <sample 영역>' line above each rubric table is the 영역's
-        # caption slot: it takes the review's 영역 name, in order; the rest go
-        slots = [i for i in range(s7 + 1, s8 - 1)
-                 if not has_tbl[i] and texts[i] and has_tbl[i + 1]
-                 and re.match(r"^[가-하]\.", texts[i])]
-        for k, i in enumerate(slots[:len(content.rubrics)]):
-            if content.rubrics[k].title:
-                captions[i] = f"{_ORDINALS[k]}. {content.rubrics[k].title}"
+        captions = _rubric_captions(texts, has_tbl, s7, s8, content.rubrics)
         del_idx.update(i for i in range(s7 + 1, s8)
                        if not has_tbl[i] and texts[i] and i not in captions)
 
@@ -3262,15 +3252,11 @@ def finalize_evalplan(data: bytes, content: EvalPlanContent) -> tuple[bytes, dic
         ) or is_form_instruction(texts[i]):
             del_idx.add(i)
 
-    for i in captions:
-        del_idx.discard(i)
+    del_idx.difference_update(captions)
 
     # (2g) a plan with no 정기시험 (its §6 has none): the §10 '가. 정기시험' block and
     # the §11 '(1) 정기시험의 경우 …' line describe something that isn't run.
-    retitles: dict[int, str] = {}
-    if content.ratio_header and _md_exam_span(content)[1] == 0:
-        retitles = _drop_exam_guidance(texts, has_tbl, del_idx)
-        report["exam_guidance_dropped"] = bool(retitles)
+    retitles = _exam_guidance_retitles(content, texts, has_tbl, del_idx, report)
 
     # ---- title + §8 정의적 + teacher fills (paragraph count unchanged) -----------
     cells: list[dict[str, Any]] = []
@@ -3292,19 +3278,8 @@ def finalize_evalplan(data: bytes, content: EvalPlanContent) -> tuple[bytes, dic
         report["affective_rows"] = min(len(aff), 3)
     if cells:
         data = _patch(fill_cells, data, cells).data
-    if aff_ti is not None and aff:
-        data, _n = _prune_empty_cell_paragraphs(data, aff_ti, range(1, 4))
-        data, _notes = _compact_row_heights(data, aff_ti, range(1, 4))
-    if retitles:
-        data = _patch(apply_body_ops, data, [{"op": "set_paragraph_text", "index": i, "text": t}
-                                             for i, t in sorted(retitles.items())]).data
-    if captions:
-        ops = [{"op": "set_paragraph_text", "index": i, "text": t} for i, t in sorted(captions.items())]
-        ops += [{"op": "restyle_text", "find": t, "textColor": "#000000", "count": 1}
-                for t in captions.values()]
-        cr = _patch(apply_body_ops, data, ops)
-        data = cr.data
-        report["rubric_captions"] = len(captions) if cr.ok else 0
+    data = _tidy_affective(data, aff_ti if aff else None)
+    data = _set_heading_texts(data, retitles, captions, report)
     if content.teacher:
         # fill the placeholder, then recolor the filled value to body-black so the
         # red-strip below does not remove it; robust to the label+placeholder being
@@ -3342,45 +3317,110 @@ def finalize_evalplan(data: bytes, content: EvalPlanContent) -> tuple[bytes, dic
     return data, report
 
 
+def _unkept_cut_labels(texts: list[str], has_tbl: list[bool]) -> list[int]:
+    """The '성취수준별 고정분할점수' labels to delete: all but the one nearest above the
+    성취율 table the engine kept (no other label between them)."""
+    labels = [i for i in range(len(texts))
+              if not has_tbl[i] and texts[i].startswith("성취수준별 고정분할점수")]
+    kept = None
+    for i in labels:
+        nxt = next((j for j in range(i + 1, len(texts)) if has_tbl[j]), None)
+        if nxt is not None and "성취율" in texts[nxt] and not any(k in labels for k in range(i + 1, nxt)):
+            kept = i
+    return [i for i in labels if i != kept]
+
+
+def _rubric_captions(texts: list[str], has_tbl: list[bool], s7: int, s8: int,
+                     rubrics: list[Rubric]) -> dict[int, str]:
+    """The donor's '가. <sample 영역>' line above each rubric table is that 영역's
+    caption slot: it takes the review's 영역 name, in order."""
+    slots = [i for i in range(s7 + 1, s8 - 1)
+             if not has_tbl[i] and texts[i] and has_tbl[i + 1] and re.match(r"^[가-하]\.", texts[i])]
+    return {i: f"{_ORDINALS[k]}. {rubrics[k].title}"
+            for k, i in enumerate(slots[:len(rubrics)]) if rubrics[k].title}
+
+
+def _exam_guidance_retitles(content: EvalPlanContent, texts: list[str], has_tbl: list[bool],
+                            del_idx: set[int], report: dict[str, Any]) -> dict[int, str]:
+    if not content.ratio_header or _md_exam_span(content)[1] != 0:
+        return {}
+    retitles = _drop_exam_guidance(texts, has_tbl, del_idx)
+    report["exam_guidance_dropped"] = bool(retitles)
+    return retitles
+
+
+def _tidy_affective(data: bytes, aff_ti: int | None) -> bytes:
+    if aff_ti is None:
+        return data
+    data, _n = _prune_empty_cell_paragraphs(data, aff_ti, range(1, 4))
+    data, _notes = _compact_row_heights(data, aff_ti, range(1, 4))
+    return data
+
+
+def _set_heading_texts(data: bytes, retitles: dict[int, str], captions: dict[int, str],
+                       report: dict[str, Any]) -> bytes:
+    """Write the renumbered §10/§11 lines and the §7 영역 captions (paragraph count
+    unchanged); a caption is recoloured to body black so the red strip keeps it."""
+    from hwpx.body_patch import apply_body_ops
+
+    ops = [{"op": "set_paragraph_text", "index": i, "text": t}
+           for i, t in sorted({**retitles, **captions}.items())]
+    ops += [{"op": "restyle_text", "find": t, "textColor": "#000000", "count": 1} for t in captions.values()]
+    if not ops:
+        return data
+    res = _patch(apply_body_ops, data, ops)
+    if captions:
+        report["rubric_captions"] = len(captions) if res.ok else 0
+    return res.data
+
+
 def _drop_exam_guidance(texts: list[str], has_tbl: list[bool], del_idx: set[int]) -> dict[int, str]:
     """Mark the 정기시험 guidance for deletion (into *del_idx*) and return the
     paragraphs whose text moves up a number: §10's '가. 정기시험' block goes and its
     '나. 수행평가' becomes '가. 수행평가'; in §11 the '(1) 정기시험의 경우 …' line goes,
     and a lone remaining '(2) …' loses its number (one item takes none). Nothing is
     marked when the form's layout isn't the one described."""
-    def heading(kw: str, start: int = 0) -> int | None:
-        return next((i for i in range(start, len(texts)) if has_tbl[i] and kw in texts[i]), None)
-
+    s10 = _heading_at(texts, has_tbl, "평가 유의사항")
+    s11 = _heading_at(texts, has_tbl, "평가 결과 분석", (s10 or 0) + 1)
     retitle: dict[int, str] = {}
-    s10 = heading("평가 유의사항")
-    s11 = heading("평가 결과 분석", (s10 or 0) + 1)
     if s10 is not None:
-        end = s11 if s11 is not None else next(
-            (i for i in range(s10 + 1, len(texts)) if has_tbl[i]), len(texts))
-        exam = next((i for i in range(s10 + 1, end) if re.match(r"^가\.\s*정기시험\s*$", texts[i])), None)
-        perf = next((i for i in range(s10 + 1, end) if re.match(r"^나\.\s*수행평가\s*$", texts[i])), None)
-        if exam is not None and perf is not None and exam < perf:
-            del_idx.update(range(exam, perf))
-            retitle[perf] = re.sub(r"^나\.", "가.", texts[perf])
+        retitle.update(_drop_exam_block(texts, has_tbl, s10, s11, del_idx))
     if s11 is not None:
-        end = next((i for i in range(s11 + 1, len(texts)) if has_tbl[i]), len(texts))
-        lines = [i for i in range(s11 + 1, end) if re.match(r"^\(\d+\)", texts[i])]
-        exam_line = next((i for i in lines if re.match(r"^\(1\)\s*정기시험", texts[i])), None)
-        if exam_line is not None:
-            del_idx.add(exam_line)
-            group = []
-            for j in range((exam_line + 1), end):
-                if not texts[j] or j in del_idx:
-                    continue
-                if not re.match(r"^\(\d+\)", texts[j]):
-                    break
-                group.append(j)
-            if len(group) == 1:
-                retitle[group[0]] = re.sub(r"^\(\d+\)\s*", "", texts[group[0]])
-            else:
-                for k, j in enumerate(group, start=1):
-                    retitle[j] = re.sub(r"^\(\d+\)", f"({k})", texts[j])
+        retitle.update(_drop_exam_line(texts, has_tbl, s11, del_idx))
     return retitle
+
+
+def _heading_at(texts: list[str], has_tbl: list[bool], kw: str, start: int = 0) -> int | None:
+    return next((i for i in range(start, len(texts)) if has_tbl[i] and kw in texts[i]), None)
+
+
+def _drop_exam_block(texts: list[str], has_tbl: list[bool], s10: int, s11: int | None,
+                     del_idx: set[int]) -> dict[int, str]:
+    end = s11 if s11 is not None else next((i for i in range(s10 + 1, len(texts)) if has_tbl[i]), len(texts))
+    exam = next((i for i in range(s10 + 1, end) if re.match(r"^가\.\s*정기시험\s*$", texts[i])), None)
+    perf = next((i for i in range(s10 + 1, end) if re.match(r"^나\.\s*수행평가\s*$", texts[i])), None)
+    if exam is None or perf is None or exam > perf:
+        return {}
+    del_idx.update(range(exam, perf))
+    return {perf: re.sub(r"^나\.", "가.", texts[perf])}
+
+
+def _drop_exam_line(texts: list[str], has_tbl: list[bool], s11: int, del_idx: set[int]) -> dict[int, str]:
+    end = next((i for i in range(s11 + 1, len(texts)) if has_tbl[i]), len(texts))
+    exam_line = next((i for i in range(s11 + 1, end) if re.match(r"^\(1\)\s*정기시험", texts[i])), None)
+    if exam_line is None:
+        return {}
+    del_idx.add(exam_line)
+    group: list[int] = []
+    for j in range(exam_line + 1, end):
+        if not texts[j] or j in del_idx:
+            continue
+        if not re.match(r"^\(\d+\)", texts[j]):
+            break
+        group.append(j)
+    if len(group) == 1:
+        return {group[0]: re.sub(r"^\(\d+\)\s*", "", texts[group[0]])}
+    return {j: re.sub(r"^\(\d+\)", f"({k})", texts[j]) for k, j in enumerate(group, start=1)}
 
 
 _PLACEHOLDER = "(**)"
