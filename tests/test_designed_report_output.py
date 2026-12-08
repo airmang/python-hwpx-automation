@@ -81,3 +81,34 @@ def test_caption_role_uses_smaller_type_without_losing_text():
     caption = next(p for p in doc.paragraphs if p.text == "자료: 가상 예시")
     assert caption.runs[-1].size < body.runs[-1].size
     assert caption.runs[-1].font == "함초롬돋움"
+
+
+def test_paragraphs_that_hold_tables_or_shapes_do_not_use_fixed_line_spacing(tmp_path):
+    """Hancom does not grow a FIXED line around an inline table or shape, so the
+    text after it is drawn over the object. The showcase plan uses every block."""
+    import json
+    import re
+    import zipfile
+    from pathlib import Path
+
+    showcase = Path(__file__).resolve().parents[1] / "examples" / "design_showcase"
+    for name in ("plan.json", "report.json"):
+        path = tmp_path / name.replace(".json", ".hwpx")
+        data = json.loads((showcase / name).read_text(encoding="utf-8"))
+        assert create_document_from_plan(data).save(path).ok
+        with zipfile.ZipFile(path) as archive:
+            header = archive.read("Contents/header.xml").decode("utf-8")
+            sections = [archive.read(n).decode("utf-8") for n in archive.namelist()
+                        if re.fullmatch(r"Contents/section\d+\.xml", n)]
+        spacing = {
+            match.group(1): set(re.findall(r'<hh:lineSpacing type="(\w+)"', match.group(2)))
+            for match in re.finditer(r'<hh:paraPr id="(\d+)"(.*?)</hh:paraPr>', header, re.DOTALL)
+        }
+        hosts = set()
+        for xml in sections:
+            # A host paragraph's own runs (before any nested sub-list) carry the object.
+            for match in re.finditer(r'<hp:p [^>]*paraPrIDRef="(\d+)"[^>]*><hp:run[^>]*>(?:<hp:t/>|</hp:run><hp:run[^>]*>)*'
+                                     r'(?:<hp:t/></hp:run><hp:run[^>]*>)?<hp:(tbl|rect|line)\b', xml):
+                hosts.add(match.group(1))
+        assert hosts, name
+        assert all("FIXED" not in spacing[host] for host in hosts), (name, {h: spacing[h] for h in hosts})

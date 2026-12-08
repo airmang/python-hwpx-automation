@@ -2,7 +2,8 @@
 
 > 개발 체크아웃용 예제입니다. 새 디자인 옵션은 아직 공개 배포판에 포함되지 않았습니다.
 > python-hwpx 7.2.1과 python-hwpx-automation 8.2.0에 이 변경을 적용한 환경에서
-> 기본 명령으로 생성하는 HWPX 9개의 저장·재열기·구조 검사를 확인했습니다.
+> 기본 명령으로 생성하는 HWPX 9개의 저장·재열기·구조 검사와 한컴오피스 한글 12.30.0(macOS)
+> 렌더를 확인했습니다.
 
 **같은 업무 데이터를 다른 디자인으로 생성하는 예제**입니다. 제목, 본문, 표와 도표는
 python-hwpx 엔진의 편집 가능한 문서 요소로 만들고, 디자인 설정은
@@ -69,6 +70,7 @@ python examples/design_showcase/build.py --out out/design_showcase --no-catalog
 | [build.py](build.py) | 입력 데이터를 읽어 예제 문서를 생성하는 스크립트 |
 | [plan.json](plan.json) | 추진계획서의 내용·일정·예산·디자인 설정 |
 | [report.json](report.json) | 결과보고서의 실적·집행·후속 조치·디자인 설정 |
+| [compose_gallery.py](compose_gallery.py) | 한컴 렌더 쪽 그림을 README 갤러리 이미지로 모으는 스크립트 |
 | `samples/` | 바로 열어 볼 수 있는 합성 견본 2개와 해당 파일의 해시·생성 기록 |
 
 생성 스크립트의 기본 출력 폴더는 저장소 루트의 `out/design_showcase/`입니다.
@@ -83,7 +85,7 @@ python examples/design_showcase/build.py --out out/design_showcase --no-catalog
 | `fonts_hancom_formal.hwpx`, `fonts_hancom_sans.hwpx` | 같은 요약 원고의 글꼴 비교 |
 | `build.json` | 생성 버전·디자인·해시·구조 검사 기록 |
 
-추진계획서와 결과보고서는 현재 입력으로 rhwp 미리보기에서 각각 2쪽입니다.
+추진계획서와 결과보고서는 현재 입력으로 한컴오피스 한글 12.30.0(macOS)에서 각각 2쪽입니다.
 각 레이아웃 비교에서는 다른 설정을 고정하고 레이아웃만 바꾸며, 색상·글꼴 비교도
 해당 선택만 바꿉니다. 12가지 전체 조합을 모두 렌더링했다는 의미는 아닙니다.
 
@@ -113,14 +115,24 @@ HWPX에서 글자와 표를 직접 고칠 수 있습니다. 표·도형으로 �
 고쳐도 자동으로 다시 계산되는 차트가 아닙니다. 기간·예산·실적이 달라지면 입력 데이터를
 고치고 재생성하여 수치와 시각 표현을 함께 갱신하세요.
 
-## 미리보기 표시
+## 갤러리 이미지 만들기
 
-현재 미리보기 환경은 Linux, `@rhwp/core` 0.9.1, Chromium 158.0.8127.0입니다.
-함초롬바탕은 Noto Serif CJK KR, 함초롬돋움은 Noto Sans CJK KR로 대체하여 그렸습니다.
-HWPX 안에는 선택한 함초롬 글꼴 이름이 기록되어 있습니다. 이 미리보기는 한컴오피스
-직접 검증 결과가 아닙니다.
+README의 갤러리는 위 명령이 만든 HWPX 9개를 한컴오피스 한글 12.30.0(macOS)으로 렌더한
+쪽입니다. 문서에 지정한 함초롬바탕·함초롬돋움이 PDF에 그대로 들어갔고 대체 글꼴은 쓰지
+않았습니다. 한컴이 있는 Mac에서 같은 이미지를 다시 만들려면 문서마다 렌더한 뒤 모읍니다.
 
-파일별 해시·쪽 수와 미리보기 환경은 [갤러리 생성 기록](../../docs/assets/design-provenance.json)에
+```bash
+for f in out/design_showcase/*.hwpx; do
+  n=$(basename "$f" .hwpx)
+  hwpx render-pdf "$f" "out/render/$n.pdf" --png "out/render/$n/page" --dpi 200 --backend mac --json
+done
+python examples/design_showcase/compose_gallery.py out/render --out docs/assets
+```
+
+`compose_gallery.py`는 쪽 그림의 크기만 맞춰 배경 위에 놓으며 문서 내용은 고치지 않습니다.
+Pillow와 한글 UI 글꼴(Noto Sans KR 또는 Apple SD Gothic Neo)이 필요합니다.
+
+파일별 해시·쪽 수와 렌더 환경은 [갤러리 생성 기록](../../docs/assets/design-provenance.json)에
 기록했습니다. 글꼴 비교 이미지는 본문 일부를 잘라 나란히 배치하며, 문서의 내용은 수정하지 않습니다.
 
 한컴 환경에서 확인하는 방법은 [PDF 렌더 안내](../../docs/render-pdf.md)에 있습니다.

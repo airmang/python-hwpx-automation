@@ -75,16 +75,21 @@ class _Report:
             )
         return self._char_cache[key]
 
-    def para(self, *, leading=17.0, after=0, before=0, align="LEFT", keep=False,
+    def para(self, *, leading: float | None = 17.0, after=0, before=0, align="LEFT", keep=False,
              left_mm=0, hanging_mm=0):
+        # leading=None: a paragraph that carries a table or drawing object. Hancom
+        # does not grow a FIXED line around an inline object, so the next text
+        # would be drawn over it; a PERCENT line takes the object's height.
         key = (leading, after, before, align, keep, left_mm, hanging_mm)
+        spacing = (LineSpacing(LineSpacingType.PERCENT, 100) if leading is None
+                   else LineSpacing(LineSpacingType.FIXED, round(leading * 100)))
         if key not in self._para_cache:
             self._para_cache[key] = self.doc.styles.ensure_paragraph_format(
                 alignment=align,
                 margins={"left": _mm(left_mm), "right": 0, "intent": -_mm(hanging_mm),
                          "prev": round(before * 100), "next": round(after * 100)},
                 heading={"type": "NONE", "idRef": "0", "level": "0"},
-                line_spacing=LineSpacing(LineSpacingType.FIXED, round(leading * 100)),
+                line_spacing=spacing,
                 break_setting={"keep_with_next": keep, "keep_lines": keep,
                                "widow_orphan": True, "break_latin_word": "KEEP_WORD",
                                "break_non_latin_word": "KEEP_WORD"},
@@ -93,10 +98,10 @@ class _Report:
 
     def text(self, value, *, parent=None, first=False, size=11.0, role="body",
              color=None, bold=False, leading=None, after=0, before=0,
-             align="LEFT", keep=False, left_mm=0, hanging_mm=0):
+             align="LEFT", keep=False, left_mm=0, hanging_mm=0, host=False):
         parent = self.doc if parent is None else parent
         cid = self.char(size=size, role=role, color=color, bold=bold)
-        pid = self.para(leading=leading or size * 1.55, after=after, before=before,
+        pid = self.para(leading=None if host else leading or size * 1.55, after=after, before=before,
                         align=align, keep=keep, left_mm=left_mm, hanging_mm=hanging_mm)
         if first:
             p = parent.paragraphs[0]
@@ -133,7 +138,7 @@ class _Report:
         return self._fill_cache[key]
 
     def rule(self, *, color=None, weight=0.25, after_mm=2):
-        p = self.text("", size=1, leading=1)
+        p = self.text("", size=1, host=True)
         shape = self.doc.shapes.add_line(end_x=_mm(self.WIDTH), end_y=0, paragraph=p,
                                          line_color=color or self.colors.primary,
                                          line_width_mm=weight)
@@ -143,7 +148,7 @@ class _Report:
             self.space(after_mm)
 
     def grid(self, widths, heights, *, repeat=False):
-        p = self.text("", size=1, leading=1)
+        p = self.text("", size=1, host=True)
         table = p.add_table(
             len(heights), len(widths), width=_mm(sum(widths)), height=_mm(sum(heights)),
             border_fill_id_ref=self.fill(), char_pr_id_ref=self.char(size=1, role="table"),
@@ -292,7 +297,7 @@ class _Report:
                           color=self.colors.muted, align="CENTER", padding=(0, 0, 0, 0))
             cell = table.cell(0, index * 2)
             self.cell(cell, "", size=1, padding=(0, 0, 0, 0))
-            p = self.text("", parent=cell, first=True, size=1, leading=1)
+            p = self.text("", parent=cell, first=True, size=1, host=True)
             shape = self.doc.shapes.add_rectangle(
                 width=_mm(width - 0.5), height=_mm(height), paragraph=p,
                 line_color=self.colors.line, line_width_mm=0.12,
@@ -405,7 +410,7 @@ class _Report:
             for j, key in enumerate(("target", "actual")):
                 cell = table.cell(row+j, 1)
                 self.cell(cell, "", size=1, bottom=j == 1, padding=(2, 2, 1.5, 1.5))
-                p = self.text("", parent=cell, first=True, size=1, leading=1)
+                p = self.text("", parent=cell, first=True, size=1, host=True)
                 value = float(item[key])
                 if value:
                     shape = self.doc.shapes.add_rectangle(
