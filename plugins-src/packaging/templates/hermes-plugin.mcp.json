@@ -17,7 +17,7 @@
         "UV_PROJECT_ENVIRONMENT": "${PLUGIN_DATA}/runtime",
         "HWPX_PLUGIN_ROOT": "${PLUGIN_ROOT}",
         "HWPX_AUTOMATION_AUTOBACKUP": "1",
-        "HWPX_SKILL_VERSION": "8.1.0"
+        "HWPX_SKILL_VERSION": "8.1.1"
       }
     }
   }
