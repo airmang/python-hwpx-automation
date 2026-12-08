@@ -147,6 +147,9 @@ def test_live_tools_public_exports_and_signatures_are_exact() -> None:
 # they are removed from the live fingerprint before comparing, and everything
 # else must still match the record exactly.
 POST_FREEZE_FIELDS: dict[str, dict[str, tuple[str, ...]]] = {
+    # Explicit opt-in designs. Omitting the field keeps the frozen route and
+    # to_dict shape; the new contract is covered in test_report_design.py.
+    "hwpx.authoring": {"DocumentPlan": ("design",)},
     # Keyed nodes and the save report's anchors: node -> saved paragraph.
     "hwpx.builder": {
         "Paragraph": ("key",),
@@ -200,7 +203,16 @@ def test_document_plan_schema_normalization_validation_and_errors_match_frozen_c
         "blocks": [{}],
     }
 
-    assert mcp_authoring.get_document_plan_schema() == GOLDEN["documentPlanSchema"]
+    # The designed branch is additive and opt-in. The schema that applies
+    # without design still describes exactly the frozen envelope and blocks.
+    schema = mcp_authoring.get_document_plan_schema()
+    schema.pop("$defs")
+    design_branch = schema.pop("allOf")[0]
+    schema["properties"].pop("design")
+    schema["properties"]["blocks"]["items"]["properties"]["type"]["enum"] = (
+        design_branch["else"]["properties"]["blocks"]["items"]["properties"]["type"]["enum"]
+    )
+    assert schema == GOLDEN["documentPlanSchema"]
     assert (
         mcp_authoring.normalize_document_plan(plan).to_dict()
         == GOLDEN["normalizedPlan"]

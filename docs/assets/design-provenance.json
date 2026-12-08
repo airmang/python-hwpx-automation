@@ -1,0 +1,113 @@
+{
+  "generated_date": "2026-12-08",
+  "fictional_data": true,
+  "native_hancom_verified": false,
+  "python_hwpx": "7.2.1",
+  "automation": "8.2.0 + unreleased design preset changes",
+  "source_base": {
+    "python-hwpx": "7e24923d37116d34fb23a60227cf31002748248e",
+    "python-hwpx-automation": "478d1bc76afd8d2901cd4da7394a0d98f3118e13"
+  },
+  "renderer": "@rhwp/core 0.9.1",
+  "browser": "Chromium 158.0.8127.0",
+  "browser_sandbox": true,
+  "font_substitutions": {
+    "함초롬바탕": "Noto Serif CJK KR",
+    "함초롬돋움": "Noto Sans CJK KR"
+  },
+  "composition": "Actual page renders resized and assembled on a neutral background; document contents were not retouched. Font comparison is a body crop.",
+  "documents": [
+    {
+      "file": "annual_plan.hwpx",
+      "sha256": "ad1b3b89a22768a0a1d95953a3b712438c7eceb53fdf7a4ee18da471adc9cc39",
+      "pages": 2,
+      "pngs": [
+        "annual_plan/page-01.png",
+        "annual_plan/page-02.png"
+      ]
+    },
+    {
+      "file": "results_report.hwpx",
+      "sha256": "7350916baf8453ad4b071dcb0e09169d0bc1afdb0ead0d40559542f5349fb8ff",
+      "pages": 2,
+      "pngs": [
+        "results_report/page-01.png",
+        "results_report/page-02.png"
+      ]
+    },
+    {
+      "file": "baseline_institutional.hwpx",
+      "sha256": "e65a6686b1f47d996a0dabf9f640a03cb0829619cd8182d1d7c835b282ac8508",
+      "pages": 1,
+      "pngs": [
+        "baseline_institutional/page-01.png"
+      ]
+    },
+    {
+      "file": "baseline_policy.hwpx",
+      "sha256": "97c6389d8682befe2124d306d79c60dfe9d500f2ef6f7508d8b07a8a0f2161b7",
+      "pages": 1,
+      "pngs": [
+        "baseline_policy/page-01.png"
+      ]
+    },
+    {
+      "file": "palette_ink_blue.hwpx",
+      "sha256": "790aaba7bd55b098731905f2ac5872bd07ce0ab3baba3bd7b9b6a49572e3eeba",
+      "pages": 1,
+      "pngs": [
+        "palette_ink_blue/page-01.png"
+      ]
+    },
+    {
+      "file": "palette_teal.hwpx",
+      "sha256": "1255026524b0e7848c5859ef7689351170088ded5fed9de7e0ca036d1fbaeb84",
+      "pages": 1,
+      "pngs": [
+        "palette_teal/page-01.png"
+      ]
+    },
+    {
+      "file": "palette_mono.hwpx",
+      "sha256": "f50e8a704e0680759b3450062a38eb2b06ce7c256d184e151f254fe086b5929a",
+      "pages": 1,
+      "pngs": [
+        "palette_mono/page-01.png"
+      ]
+    },
+    {
+      "file": "fonts_hancom_formal.hwpx",
+      "sha256": "56948aad4931d984d0f9d55c5ed244037904600b034bed046f6b93831bd4a232",
+      "pages": 1,
+      "pngs": [
+        "fonts_hancom_formal/page-01.png"
+      ]
+    },
+    {
+      "file": "fonts_hancom_sans.hwpx",
+      "sha256": "9e43cc2e02940265541c783f7004d11bc58c6dd7adb2b65e7b83789bd84b788f",
+      "pages": 1,
+      "pngs": [
+        "fonts_hancom_sans/page-01.png"
+      ]
+    }
+  ],
+  "gallery_files": [
+    {
+      "file": "design-baselines.png",
+      "sha256": "e70985cb37a46fc98917e5997ab9ae374037779f4e203b018fb6423eb0a781d1"
+    },
+    {
+      "file": "design-fonts.png",
+      "sha256": "addf5407f2bff385fdde34fcfa5ab7310023b114de7f2a3d76d7ab936082400c"
+    },
+    {
+      "file": "design-palettes.png",
+      "sha256": "a9a7bd5bf691a1d0f9d973e153cb821d58334e973fd45e3f9aaedbd6e6254228"
+    },
+    {
+      "file": "design-showcase.png",
+      "sha256": "3a0a4299bb2fc1e10c4752781121b3b04f659617fd1dffcaff5dce3068c9c217"
+    }
+  ]
+}

@@ -1,0 +1,107 @@
+{
+  "python_hwpx": "7.2.1",
+  "automation": "8.2.0",
+  "automation_status": "working tree with design preset changes; not a published release",
+  "fictional_data": true,
+  "hancom_verified": false,
+  "verification": "Save, reopen, structural validation. Visual rendering is separate.",
+  "catalog": {
+    "layouts": [
+      "institutional",
+      "policy"
+    ],
+    "palettes": {
+      "ink_blue": {
+        "primary": "#17365D",
+        "accent": "#2F6D9C",
+        "text": "#263544",
+        "muted": "#617181",
+        "line": "#D5DEE7",
+        "surface": "#F0F4F8",
+        "series": [
+          "#2F6D9C",
+          "#8CB1D1",
+          "#C8D8E7"
+        ]
+      },
+      "teal": {
+        "primary": "#164D48",
+        "accent": "#2D7064",
+        "text": "#203735",
+        "muted": "#536460",
+        "line": "#CAD6D1",
+        "surface": "#EEF5F2",
+        "series": [
+          "#2D7064",
+          "#7EB3A3",
+          "#C5E1D7"
+        ]
+      },
+      "mono": {
+        "primary": "#242B31",
+        "accent": "#4E5963",
+        "text": "#222A31",
+        "muted": "#68737C",
+        "line": "#D4DADF",
+        "surface": "#F2F4F5",
+        "series": [
+          "#414B53",
+          "#84919A",
+          "#BCC5CB"
+        ]
+      }
+    },
+    "font_packs": {
+      "hancom_formal": {
+        "title": "함초롬돋움",
+        "body": "함초롬바탕",
+        "table": "함초롬돋움",
+        "numbers": "함초롬돋움",
+        "caption": "함초롬돋움"
+      },
+      "hancom_sans": {
+        "title": "함초롬돋움",
+        "body": "함초롬돋움",
+        "table": "함초롬돋움",
+        "numbers": "함초롬돋움",
+        "caption": "함초롬돋움"
+      }
+    },
+    "defaults": {
+      "layout": "institutional",
+      "palette": "ink_blue",
+      "font_pack": "hancom_formal"
+    }
+  },
+  "documents": [
+    {
+      "file": "annual_plan.hwpx",
+      "sha256": "ad1b3b89a22768a0a1d95953a3b712438c7eceb53fdf7a4ee18da471adc9cc39",
+      "design": {
+        "layout": "institutional",
+        "palette": "ink_blue",
+        "font_pack": "hancom_formal"
+      },
+      "save_ok": true,
+      "reopened": true,
+      "validation_errors": 0,
+      "validation_warnings": 0,
+      "issues": []
+    },
+    {
+      "file": "results_report.hwpx",
+      "sha256": "7350916baf8453ad4b071dcb0e09169d0bc1afdb0ead0d40559542f5349fb8ff",
+      "design": {
+        "layout": "policy",
+        "palette": "teal",
+        "font_pack": "hancom_formal"
+      },
+      "save_ok": true,
+      "reopened": true,
+      "validation_errors": 0,
+      "validation_warnings": 0,
+      "issues": []
+    }
+  ],
+  "purpose": "Small synthetic documents for opening the gallery output before installing the development feature."
+}

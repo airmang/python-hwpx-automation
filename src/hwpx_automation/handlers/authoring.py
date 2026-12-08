@@ -387,6 +387,8 @@ def analyze_document_plan(
             "next_action": _next_action(quality),
         }
     )
+    if normalized.design is not None:
+        result["design"] = normalized.design.to_dict()
     return result
 
 
@@ -500,6 +502,10 @@ def _create_document_from_plan_impl(
         "verification": verification,
         "backup": verification.get("backup"),
     }
+    if "design" in (document_plan or {}):
+        from ..office.authoring.report_design import resolve_design_options
+
+        result["design"] = resolve_design_options(document_plan["design"]).to_dict()
     if notices:
         # What was made differently from the plan (e.g. a plain table where the profile has none).
         result["warnings"] = notices

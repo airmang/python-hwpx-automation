@@ -11,7 +11,9 @@
     <a href="https://github.com/airmang/python-hwpx-automation/blob/main/LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-blue" alt="License"></a>
   </p>
   <p align="center">
-    <a href="https://github.com/airmang/python-hwpx-automation/blob/main/docs/use-cases.md">사용 사례</a>
+    <a href="#문서-디자인-프리셋">디자인 프리셋</a>
+    · <a href="#설치">설치</a>
+    · <a href="https://github.com/airmang/python-hwpx-automation/blob/main/docs/use-cases.md">사용 사례</a>
     · <a href="https://github.com/airmang/python-hwpx-automation/blob/main/docs/tool-contract.md">MCP 도구 계약</a>
     · <a href="https://github.com/airmang/python-hwpx-automation/blob/main/docs/hardening_guide_ko.md">하드닝 가이드</a>
     · <a href="https://github.com/airmang/python-hwpx-automation/blob/main/docs/compatibility-6x.md">호환 표면</a>
@@ -23,10 +25,78 @@
 않는 일, 곧 다른 형식으로 바꾸기, 이름표로 양식 칸 찾기, 메일 머지, 보고서 서식, 미리보기, 한컴 렌더는 이 패키지가 맡습니다.
 MCP 서버와 Claude Code·Codex 플러그인도 여기 있습니다. 한컴오피스 없이 Windows·macOS·Linux에서 돌아갑니다.
 
+## 문서 디자인 프리셋
+
+**자료는 그대로 두고, 레이아웃·색상·글꼴을 선택하세요.** 추진계획서의 월별 일정과 예산,
+결과보고서의 수치 비교와 후속 조치를 편집 가능한 HWPX로 만듭니다.
+
 <p align="center">
-  <img src="https://raw.githubusercontent.com/airmang/python-hwpx/main/docs/assets/hancom-7.0-report.png" width="600" alt="이 패키지의 보고서 서식으로 만든 2026년 디지털 교육 운영 계획을 한컴오피스가 그린 쪽">
+  <a href="docs/assets/design-showcase.png"><img src="docs/assets/design-showcase.png" width="980" alt="기관형 추진계획서의 개요와 월별 간트·예산, 정책형 결과보고서의 전후 수치 비교를 보여 주는 HWPX 세 쪽"></a>
 </p>
-<p align="center"><sub>Markdown 원고를 <code>from_markdown(md, style="report")</code>로 만든 보고서. 한컴오피스 12.30.0이 그린 쪽입니다.</sub></p>
+<p align="center"><sub>가상 교무문서 표준화 사업의 계획서 1·2쪽과 결과보고서 1쪽. 실제 생성한 HWPX의 rhwp 미리보기이며, 함초롬 글꼴을 Noto CJK로 대체했습니다. 한컴오피스 직접 검증 결과는 아닙니다.</sub></p>
+
+[계획서 HWPX](examples/design_showcase/samples/annual_plan.hwpx)
+· [결과보고서 HWPX](examples/design_showcase/samples/results_report.hwpx)
+· [생성 기록](examples/design_showcase/samples/build.json)
+
+> **개발 브랜치 기능:** 새 `design` 옵션은 `feat/report-design-presets` 브랜치에 있으며 아직 공개
+> 배포판에는 포함되지 않았습니다. 아래 예제는 이 변경이 포함된 체크아웃을 설치한 환경에서 실행합니다.
+
+| 선택 | 제공 항목 |
+|---|---|
+| 레이아웃 | 기관 보고서형 `institutional` · 정책·성과 보고서형 `policy` |
+| 색상 | 먹색·청색 `ink_blue` · 청록 `teal` · 무채색 `mono` |
+| 글꼴 조합 | 함초롬바탕 본문 `hancom_formal` · 함초롬돋움 본문 `hancom_sans` |
+
+<details>
+<summary><strong>같은 내용으로 레이아웃·색상·글꼴 비교하기</strong></summary>
+
+**레이아웃 2종** — 같은 내용·색상·글꼴에서 제목 배치와 요지 표현을 바꿉니다.
+
+![같은 요약 원고를 기관 보고서형과 정책·성과 보고서형으로 만든 비교](docs/assets/design-baselines.png)
+
+**색상 3종** — 제목, 표, 구분선과 데이터 표현에 같은 색상 규칙을 적용합니다.
+
+![같은 내용에 먹색·청색, 청록, 무채색을 적용한 비교](docs/assets/design-palettes.png)
+
+**글꼴 조합 2종** — 바탕 본문과 고딕 본문을 선택하고, 제목·표·수치의 역할을 구분합니다.
+
+![같은 내용에서 함초롬바탕과 함초롬돋움 본문을 비교한 Noto 대체 글꼴 미리보기](docs/assets/design-fonts.png)
+
+비교 이미지도 실제 HWPX를 렌더한 결과입니다. 글꼴 파일을 설치하거나 문서에 포함하지 않으며,
+여기서는 바탕·돋움 계열을 각각 Noto Serif·Sans CJK KR로 대체했습니다.
+
+</details>
+
+예제 데이터를 읽고 `design`만 바꾸어 다시 생성합니다. 저장소 루트에서 실행하세요.
+
+```python
+import json
+from pathlib import Path
+
+from hwpx_automation.office.authoring import create_document_from_plan
+
+plan = json.loads(Path("examples/design_showcase/plan.json").read_text(encoding="utf-8"))
+plan["design"] = {
+    "layout": "institutional",
+    "palette": "ink_blue",
+    "font_pack": "hancom_formal",
+}
+create_document_from_plan(plan).save("my_plan.hwpx")
+```
+
+갤러리의 계획서·결과보고서와 비교 견본을 한 번에 만들 수도 있습니다.
+
+```bash
+python examples/design_showcase/build.py --out out/design_showcase
+```
+
+[개발 체크아웃 설치·예제 실행](examples/design_showcase/README.md#실행)
+· [입력 데이터와 생성 코드](examples/design_showcase/README.md#파일-구성)
+· [프리셋·블록 입력 가이드](docs/design-presets.md)
+
+입력 데이터를 바꾸면 간트의 기간, 예산 합계와 실적 막대도 다시 계산합니다. 파일에서 글자와 표를
+직접 고칠 수 있으며, 표·도형으로 표현한 그래프는 수치를 고친 뒤 재생성하는 방식입니다.
 
 | | 저장소 | 역할 |
 |---|---|---|
@@ -79,7 +149,13 @@ codex plugin add hwpx-plugin@hwpx
 
 ## 파이썬에서 쓰기
 
-Markdown 원고를 보고서 서식의 한/글 문서로 만듭니다. 위 그림이 이렇게 만든 문서입니다.
+기존 `from_markdown()`으로 Markdown 원고를 보고서 서식의 한/글 문서로 만듭니다.
+아래 그림은 이 API로 생성한 문서입니다.
+
+<p align="center">
+  <img src="https://raw.githubusercontent.com/airmang/python-hwpx/main/docs/assets/hancom-7.0-report.png" width="600" alt="Markdown 보고서 서식으로 만든 2026년 디지털 교육 운영 계획을 한컴오피스가 그린 쪽">
+</p>
+<p align="center"><sub><code>from_markdown(md, style="report")</code>로 만든 보고서. 한컴오피스 12.30.0이 그린 쪽입니다.</sub></p>
 
 ```python
 from hwpx_automation.markdown import from_markdown

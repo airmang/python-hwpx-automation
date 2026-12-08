@@ -1,0 +1,459 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Editable report compositions on top of python-hwpx's public authoring API.
+
+Layout choices belong to automation. This module never changes the engine,
+opens a donor document, edits raw XML or turns the document into an image.
+Lengths in the design are millimetres; public HWPUNIT arguments are converted
+at the boundary. Hancom still lays out the final document when it is opened.
+"""
+from __future__ import annotations
+
+from decimal import Decimal
+import math
+from typing import Any, Mapping
+import unicodedata
+
+from hwpx.document import HwpxDocument
+from hwpx.objects import CellMargins, LineSpacing
+
+from ...upstream import date_new_document, request_seed
+from .report_design import DesignOptions, get_font_pack, get_palette
+
+__all__ = ["create_designed_report"]
+
+
+def _mm(value: float) -> int:
+    return round(value * 7200 / 25.4)
+
+
+def _number(value: Any) -> str:
+    number = Decimal(str(value))
+    return f"{number:,.0f}" if number == number.to_integral_value() else f"{number:,f}".rstrip("0").rstrip(".")
+
+
+def _lines(text: str, width_mm: float, size_pt: float) -> int:
+    """Conservative row-height estimate, not a claim of font-exact layout."""
+    capacity = max(width_mm * 72 / 25.4 / size_pt, 1)
+    count = 0
+    for line in str(text).split("\n"):
+        units = sum(1.05 if unicodedata.east_asian_width(c) in {"W", "F"}
+                    else 0.32 if c.isspace() else 0.62 for c in line)
+        count += max(1, math.ceil(units / capacity))
+    return count
+
+
+class _Report:
+    WIDTH = 170.0
+
+    def __init__(self, plan: Mapping[str, Any], design: DesignOptions):
+        self.plan = plan
+        self.design = design
+        self.colors = get_palette(design.palette)
+        self.fonts = get_font_pack(design.font_pack)
+        self.policy = design.layout == "policy"
+        self.doc = HwpxDocument.new(seed=request_seed(plan), inherit_style=False)
+        date_new_document(self.doc)
+        self.doc.page.setup(
+            paper_size="A4", margin_left_mm=20, margin_right_mm=20,
+            margin_top_mm=17, margin_bottom_mm=18,
+            header_margin_mm=7, footer_margin_mm=8,
+        )
+        self._char_cache: dict[tuple, str] = {}
+        self._para_cache: dict[tuple, str] = {}
+        self._fill_cache: dict[tuple, str] = {}
+        self._pending_break = False
+        self._section = 0
+        self._page = 1
+
+    def char(self, *, size=11.0, role="body", color=None, bold=False):
+        font = getattr(self.fonts, role)
+        color = color or self.colors.text
+        key = (font, size, color, bold)
+        if key not in self._char_cache:
+            self._char_cache[key] = self.doc.styles.ensure_run(
+                font=font, size=size, color=color, bold=bold,
+            )
+        return self._char_cache[key]
+
+    def para(self, *, leading=17.0, after=0, before=0, align="LEFT", keep=False,
+             left_mm=0, hanging_mm=0):
+        key = (leading, after, before, align, keep, left_mm, hanging_mm)
+        if key not in self._para_cache:
+            self._para_cache[key] = self.doc.styles.ensure_paragraph_format(
+                alignment=align,
+                margins={"left": _mm(left_mm), "right": 0, "intent": -_mm(hanging_mm),
+                         "prev": round(before * 100), "next": round(after * 100)},
+                heading={"type": "NONE", "idRef": "0", "level": "0"},
+                line_spacing=LineSpacing("FIXED", round(leading * 100)),
+                break_setting={"keep_with_next": keep, "keep_lines": keep,
+                               "widow_orphan": True, "break_latin_word": "KEEP_WORD",
+                               "break_non_latin_word": "KEEP_WORD"},
+            )
+        return self._para_cache[key]
+
+    def text(self, value, *, parent=None, first=False, size=11.0, role="body",
+             color=None, bold=False, leading=None, after=0, before=0,
+             align="LEFT", keep=False, left_mm=0, hanging_mm=0):
+        parent = self.doc if parent is None else parent
+        cid = self.char(size=size, role=role, color=color, bold=bold)
+        pid = self.para(leading=leading or size * 1.55, after=after, before=before,
+                        align=align, keep=keep, left_mm=left_mm, hanging_mm=hanging_mm)
+        if first:
+            p = parent.paragraphs[0]
+            p.clear_text()
+            p.para_pr_id_ref = pid
+            p.style_id_ref = "0"
+            for run in p.runs:
+                run.char_pr_id_ref = cid
+        else:
+            p = parent.add_paragraph("", para_pr_id_ref=pid, char_pr_id_ref=cid)
+        p.add_run(str(value), char_pr_id_ref=cid, expand_special_characters=True)
+        if parent is self.doc and self._pending_break:
+            p.page_break = True
+            self._pending_break = False
+        return p
+
+    def space(self, mm):
+        self.text("", size=1, leading=mm * 72 / 25.4)
+
+    def fill(self, color=None, *, bottom=False, top=False, left=False, grid=False):
+        key = (color, bottom, top, left, grid)
+        if key not in self._fill_cache:
+            sides = {side: None for side in ("left", "right", "top", "bottom")}
+            if grid:
+                sides = {side: {"type": "SOLID", "width_mm": 0.1, "color": self.colors.line}
+                         for side in sides}
+            if bottom:
+                sides["bottom"] = {"type": "SOLID", "width_mm": 0.12, "color": self.colors.line}
+            if top:
+                sides["top"] = {"type": "SOLID", "width_mm": 0.3, "color": self.colors.primary}
+            if left:
+                sides["left"] = {"type": "SOLID", "width_mm": 0.7, "color": self.colors.accent}
+            self._fill_cache[key] = self.doc.styles.ensure_border_fill(sides=sides, fill_color=color)
+        return self._fill_cache[key]
+
+    def rule(self, *, color=None, weight=0.25, after_mm=2):
+        p = self.text("", size=1, leading=1)
+        shape = self.doc.shapes.add_line(end_x=_mm(self.WIDTH), end_y=0, paragraph=p,
+                                         line_color=color or self.colors.primary,
+                                         line_width_mm=weight)
+        shape.set_out_margins(left=0, right=0, top=0, bottom=0)
+        shape.numbering_type = "NONE"
+        if after_mm:
+            self.space(after_mm)
+
+    def grid(self, widths, heights, *, repeat=False):
+        p = self.text("", size=1, leading=1)
+        table = p.add_table(
+            len(heights), len(widths), width=_mm(sum(widths)), height=_mm(sum(heights)),
+            border_fill_id_ref=self.fill(), char_pr_id_ref=self.char(size=1, role="table"),
+            in_margins=CellMargins(0, 0, 0, 0), treat_as_char=True, page_split="CELL",
+        )
+        table.set_column_widths(widths)
+        table.set_row_heights([_mm(height) for height in heights])
+        table.set_out_margins(left=0, right=0, top=0, bottom=0)
+        if repeat:
+            table.set_header_rows(1, repeat=True)
+        return table
+
+    def cell(self, cell, value, *, size=9.7, role="table", bold=False, color=None,
+             fill=None, bottom=False, top=False, left=False, padding=(2, 2, 1.6, 1.6),
+             align="LEFT", grid=False):
+        for p in tuple(cell.paragraphs)[1:]:
+            p.remove()
+        cell.set_margins(left=_mm(padding[0]), right=_mm(padding[1]),
+                         top=_mm(padding[2]), bottom=_mm(padding[3]))
+        cell.vertical_alignment = "CENTER"
+        cell.border_fill_id_ref = self.fill(fill, bottom=bottom, top=top, left=left, grid=grid)
+        return self.text(value, parent=cell, first=True, size=size, role=role, bold=bold,
+                         color=color, align=align, leading=size * 1.4)
+
+    def header(self):
+        meta = self.plan.get("metadata", {})
+        left = str(meta.get("document_type", "검토자료"))
+        right = "  ·  ".join(str(meta[k]) for k in ("date", "organization") if meta.get(k))
+        self.text(left, size=8.3, role="caption", color=self.colors.primary, bold=True,
+                  leading=11, after=3)
+        self.text(self.plan["title"], size=22 if self.policy else 21,
+                  role="title", color=self.colors.primary, bold=True,
+                  leading=29, align="LEFT" if self.policy else "CENTER", after=6)
+        if self.plan.get("subtitle"):
+            self.text(self.plan["subtitle"], size=10, role="body", leading=15,
+                      color=self.colors.muted, align="LEFT" if self.policy else "CENTER", after=4)
+        if right:
+            self.text(right, size=8.2, role="caption", color=self.colors.muted,
+                      leading=12, align="RIGHT", after=4)
+        self.rule(weight=0.5 if self.policy else 0.3, after_mm=4)
+
+    def footer(self):
+        footer = self.doc.page.set_page_number(target="footer", alignment="CENTER",
+                                                control=False, prefix="— ", suffix=" —")
+        for p in footer.paragraphs:
+            p.para_pr_id_ref = self.para(leading=11, align="CENTER")
+            for run in p.runs:
+                run.char_pr_id_ref = self.char(size=8, role="caption", color=self.colors.muted)
+        # The running head is deliberately small; body titles carry the hierarchy.
+        head = self.doc.page.set_header(text=str(self.plan["title"]).replace("\n", " "))
+        for p in head.paragraphs:
+            p.para_pr_id_ref = self.para(leading=10, align="RIGHT")
+            for run in p.runs:
+                run.char_pr_id_ref = self.char(size=7.3, role="caption", color=self.colors.muted)
+
+    def heading(self, block):
+        level = int(block.get("level", 1))
+        if level == 1:
+            self._section += 1
+            label = f"{self._section}.  {block['text']}"
+        else:
+            label = "□  " + block["text"]
+        self.text(label, size=13 if level == 1 else 11.2, role="title", bold=True,
+                  color=self.colors.primary, leading=19 if level == 1 else 17,
+                  before=10 if level == 1 else 5, after=5, keep=True)
+
+    def summary(self, block):
+        title = str(block.get("title", "검토 요지" if self.policy else "추진 요지"))
+        if self.policy:
+            self.text(title, size=8.5, role="caption", bold=True, color=self.colors.accent,
+                      leading=12, after=3, keep=True)
+            self.text(block["text"], size=12.3, role="body", bold=True,
+                      color=self.colors.primary, leading=19, after=5)
+        else:
+            height = 9 + _lines(block["text"], self.WIDTH - 12, 10.8) * 5.9
+            table = self.grid([self.WIDTH], [height])
+            cell = table.cell(0, 0)
+            self.cell(cell, title, size=9, bold=True, color=self.colors.primary,
+                      fill=self.colors.surface, left=True, padding=(4, 4, 2.5, 2.5))
+            self.text(block["text"], parent=cell, size=10.8, role="body", leading=17, before=3)
+        self.space(2)
+
+    def metrics(self, block):
+        items = block["items"]
+        width = self.WIDTH / len(items)
+        height = max(20, max(
+            4 + _lines(str(item["label"]), width - 5, 8.5) * 4.2
+            + _lines(str(item["value"]) + " " + str(item.get("unit", "")), width - 5, 17) * 8.5
+            + (_lines(str(item["note"]), width - 5, 8) * 3.9 if item.get("note") else 0)
+            for item in items
+        ))
+        table = self.grid([width] * len(items), [height])
+        for index, item in enumerate(items):
+            cell = table.cell(0, index)
+            self.cell(cell, item["label"], size=8.5, color=self.colors.muted,
+                      bottom=True, padding=(2, 2, 2, 2))
+            self.text(str(item["value"]) + (" " + str(item.get("unit", ""))).rstrip(),
+                      parent=cell, size=17, role="numbers", color=self.colors.primary,
+                      bold=True, leading=24)
+            if item.get("note"):
+                self.text(item["note"], parent=cell, size=8, role="caption",
+                          color=self.colors.muted, leading=11)
+        self.space(2)
+
+    def table(self, block):
+        header, rows = block["header"], block["rows"]
+        widths = block.get("widths_mm") or [self.WIDTH / len(header)] * len(header)
+        widths = [float(w) for w in widths]
+        heights = [8.0]
+        for row in rows:
+            heights.append(max(8.5, 3.5 + max(_lines(str(value), widths[i] - 4, 9.5)
+                                                  for i, value in enumerate(row)) * 4.8))
+        if max(heights) > 225:
+            raise ValueError("table row is taller than one page; shorten the cell text or widen its column")
+        table = self.grid(widths, heights, repeat=True)
+        for i, label in enumerate(header):
+            self.cell(table.cell(0, i), label, size=9.3, bold=True,
+                      color=self.colors.primary, fill=self.colors.surface,
+                      top=True, bottom=True)
+        for r, row in enumerate(rows, 1):
+            for c, value in enumerate(row):
+                numeric = isinstance(value, (float, int, Decimal)) and not isinstance(value, bool)
+                self.cell(table.cell(r, c), _number(value) if numeric else str(value),
+                          size=9.5, bold=c == 0, bottom=True,
+                          align="RIGHT" if numeric else "LEFT")
+        self.space(2)
+
+    def steps(self, block):
+        items = block["items"]
+        gap = 6.0
+        width = (self.WIDTH - gap * (len(items) - 1)) / len(items)
+        # All text determines the height before shapes are drawn.
+        height = max(26, max(10 + _lines(item["label"], width - 6, 10) * 5.4
+                                 + _lines(item["detail"], width - 6, 9) * 4.7 for item in items))
+        if height > 65:
+            raise ValueError("steps text is too long for this layout; split the block")
+        widths = []
+        for index in range(len(items)):
+            if index:
+                widths.append(gap)
+            widths.append(width)
+        table = self.grid(widths, [height + 2])
+        for index, item in enumerate(items):
+            if index:
+                self.cell(table.cell(0, index * 2 - 1), "→", size=9,
+                          color=self.colors.muted, align="CENTER", padding=(0, 0, 0, 0))
+            cell = table.cell(0, index * 2)
+            self.cell(cell, "", size=1, padding=(0, 0, 0, 0))
+            p = self.text("", parent=cell, first=True, size=1, leading=1)
+            shape = self.doc.shapes.add_rectangle(
+                width=_mm(width - 0.5), height=_mm(height), paragraph=p,
+                line_color=self.colors.line, line_width_mm=0.12,
+                fill_color=self.colors.surface, treat_as_char=True,
+            )
+            shape.set_out_margins(left=0, right=0, top=0, bottom=0)
+            shape.numbering_type = "NONE"
+            draw = shape.set_draw_text("", editable=True, margin={k: _mm(3) for k in ("left", "right", "top", "bottom")},
+                                       vertical_alignment="TOP")
+            self.text(f"{index + 1:02d}", parent=draw, first=True, size=8, role="numbers",
+                      color=self.colors.accent, bold=True, leading=11, after=2)
+            self.text(item["label"], parent=draw, size=10, role="title", bold=True,
+                      color=self.colors.primary, leading=14.5, after=3)
+            self.text(item["detail"], parent=draw, size=9, role="body", leading=13.5)
+        self.space(2)
+
+    def gantt(self, block):
+        rows = block["rows"]
+        if block.get("title"):
+            self.text(block["title"], size=9, role="caption", color=self.colors.muted, after=4)
+        label_width = 41.0
+        width = (self.WIDTH - label_width) / 12
+        heights = [6.5, 7.0] + [max(9.5, 3 + _lines(row["label"], label_width - 4, 8.8) * 4.7)
+                                       for row in rows]
+        table = self.grid([label_width] + [width] * 12, heights)
+        table.merge_cells(0, 0, 1, 0)
+        self.cell(table.cell(0, 0), f"{block['year']}년 추진 과제", size=8.7, bold=True,
+                  color=self.colors.primary, fill=self.colors.surface, top=True, bottom=True)
+        for quarter in range(4):
+            start = 1 + quarter * 3
+            table.merge_cells(0, start, 0, start + 2)
+            self.cell(table.cell(0, start), f"{quarter+1}분기", size=8, bold=True,
+                      color=self.colors.primary, fill=self.colors.surface,
+                      top=True, bottom=True, align="CENTER", padding=(0, 0, 1, 1))
+        for month in range(1, 13):
+            self.cell(table.cell(1, month), str(month), size=8, align="CENTER",
+                      color=self.colors.muted, bottom=True, padding=(0, 0, 1, 1))
+        for index, row in enumerate(rows, 2):
+            self.cell(table.cell(index, 0), row["label"], size=8.8, bottom=True)
+            for month in range(1, 13):
+                active = row["start"] <= month <= row["end"]
+                color = self.colors.series[int(row.get("group", 0))]
+                value = "◆" if month in row.get("checkpoints", []) else ""
+                rgb = tuple(int(color.lstrip("#")[i:i+2], 16) for i in (0, 2, 4))
+                light = sum(rgb) > 510
+                self.cell(table.cell(index, month), value, size=7.5, align="CENTER",
+                          color=self.colors.text if light or not active else "#FFFFFF",
+                          fill=color if active else None, grid=True, padding=(0, 0, 1, 1))
+        self.text("■ 추진 기간    ◆ 검토·확정 시점",
+                  size=7.5, role="caption", color=self.colors.muted, leading=11, before=4, after=3)
+
+    def budget(self, block):
+        items = block["items"]
+        spent_mode = any("spent" in item for item in items)
+        if spent_mode and not all("spent" in item for item in items):
+            raise ValueError("budget.spent must be present on every item or on none")
+        if block.get("title"):
+            self.text(block["title"], size=9.5, role="caption", color=self.colors.muted, after=3)
+        self.text("단위: 만 원", size=8, role="caption", color=self.colors.muted, align="RIGHT", after=3)
+        total = sum(Decimal(str(item["planned"])) for item in items)
+        spent = sum(Decimal(str(item.get("spent", 0))) for item in items)
+        rows = []
+        for item in items:
+            row = [item["label"], item["basis"], _number(Decimal(str(item["planned"])) / 10000)]
+            if spent_mode:
+                row.append(_number(Decimal(str(item["spent"])) / 10000))
+            rows.append(row)
+        widths = [38, 80, 26, 26] if spent_mode else [42, 101, 27]
+        header = ["항목", "산출 근거", "계획액"] + (["집행액"] if spent_mode else [])
+        rows.append(["합계", "", _number(total / 10000)] + ([_number(spent / 10000)] if spent_mode else []))
+        heights = [8] + [max(8.5, 3 + max(_lines(str(value), widths[c] - 4, 9.2)
+                                                for c, value in enumerate(row)) * 4.8) for row in rows]
+        table = self.grid(widths, heights, repeat=True)
+        for c, value in enumerate(header):
+            self.cell(table.cell(0, c), value, size=9.2, bold=True, top=True, bottom=True,
+                      color=self.colors.primary, fill=self.colors.surface, align="RIGHT" if c >= 2 else "LEFT")
+        for r, row in enumerate(rows, 1):
+            last = r == len(rows)
+            for c, value in enumerate(row):
+                self.cell(table.cell(r, c), value, size=9.2, bold=last or c == 0,
+                          color=self.colors.primary if last else self.colors.text,
+                          fill=self.colors.surface if last else None, bottom=True,
+                          align="RIGHT" if c >= 2 else "LEFT")
+        if spent_mode:
+            ratio = spent / total * 100 if total else None
+            rate = f"{ratio:.1f}%" if ratio is not None else "산정 제외(계획액 0)"
+            self.text(f"집행률 {rate}  ·  잔액 {_number((total-spent)/10000)}만 원",
+                      size=9, role="numbers", color=self.colors.primary, bold=True,
+                      leading=14, before=4, after=3)
+        else:
+            self.space(2)
+
+    def comparison(self, block):
+        items = block["items"]
+        before_label = str(block.get("target_label", "목표"))
+        after_label = str(block.get("actual_label", "실적"))
+        if block.get("title"):
+            self.text(block["title"], size=10, role="title", bold=True,
+                      color=self.colors.primary, leading=15, after=4, keep=True)
+        self.text(f"{before_label}: 연한색   {after_label}: 진한색    |    단위: {block.get('unit', '')}",
+                  size=8, role="caption", color=self.colors.muted, leading=12, after=4)
+        maximum = max(float(item[key]) for item in items for key in ("target", "actual"))
+        step = 10 ** math.floor(math.log10(maximum)) if maximum else 1
+        maximum = math.ceil(maximum / step) * step
+        table = self.grid([38, 104, 28], [8.5] * (len(items) * 2))
+        for index, item in enumerate(items):
+            row = index * 2
+            table.merge_cells(row, 0, row+1, 0)
+            self.cell(table.cell(row, 0), item["label"], size=9.3, bold=True, bottom=True)
+            for j, key in enumerate(("target", "actual")):
+                cell = table.cell(row+j, 1)
+                self.cell(cell, "", size=1, bottom=j == 1, padding=(2, 2, 1.5, 1.5))
+                p = self.text("", parent=cell, first=True, size=1, leading=1)
+                value = float(item[key])
+                if value:
+                    shape = self.doc.shapes.add_rectangle(
+                        width=max(1, _mm(98 * value / maximum)), height=_mm(3.3), paragraph=p,
+                        line_color=self.colors.line if j == 0 else self.colors.accent,
+                        line_width_mm=0, fill_color=self.colors.line if j == 0 else self.colors.accent,
+                    )
+                    shape.set_out_margins(left=0, right=0, top=0, bottom=0)
+                    shape.numbering_type = "NONE"
+                else:
+                    p.add_run("0", char_pr_id_ref=self.char(size=8, role="numbers"))
+                self.cell(table.cell(row+j, 2), _number(item[key]), size=9.5, role="numbers",
+                          color=self.colors.muted if j == 0 else self.colors.accent,
+                          bold=j == 1, bottom=j == 1, align="RIGHT", padding=(2, 2, 1.5, 1.5))
+        self.text(f"공통 눈금 0–{_number(maximum)} {block.get('unit', '')}",
+                  size=7.6, role="caption", color=self.colors.muted, leading=11, before=3, after=4)
+
+    def build(self):
+        self.header()
+        for block in self.plan["blocks"]:
+            kind = block["type"]
+            if kind == "page_break":
+                self._pending_break = True
+                self._page += 1
+            elif kind == "heading":
+                self.heading(block)
+            elif kind == "paragraph":
+                caption = block.get("role", "body") == "caption"
+                self.text(block["text"], size=8.5 if caption else 10.8,
+                          role="caption" if caption else "body",
+                          color=self.colors.muted if caption else None,
+                          leading=12.5 if caption else 17.3, after=5)
+            elif kind == "bullets":
+                for item in block["items"]:
+                    self.text("○ " + item, size=10.6, leading=16.8, after=3,
+                              left_mm=4, hanging_mm=4)
+            else:
+                getattr(self, kind)(block)
+        self.footer()
+        return self.doc
+
+
+def create_designed_report(plan: Mapping[str, Any], *, design: DesignOptions) -> HwpxDocument:
+    """Render a validated v1 design plan into an editable HWPX document.
+
+    Use ``create_document_from_plan`` as the validated public entry point.
+    ``table``, ``gantt`` and ``budget`` stay native tables. ``steps`` and
+    ``comparison`` use native shapes; changing a shape's text in Hancom does
+    not recalculate its geometry. Regenerate from the plan after data changes.
+    """
+    return _Report(plan, design).build()
