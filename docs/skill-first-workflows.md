@@ -1,6 +1,6 @@
 # Skill-First Workflows on the Automation MCP Adapter
 
-> Release status: `release-approved` — 8.1.1 publication (contract `4e596c1766fce332`) is approved; remote publication and installation have not yet been observed.
+> Release status: `release-approved` — 8.2.0 publication (contract `4e596c1766fce332`) is approved; remote publication and installation have not yet been observed.
 
 > Release status: `released` — 8.0.2 publication and the 7.0.3/8.0.2/8.0.2 marketplace installation were observed.
 
