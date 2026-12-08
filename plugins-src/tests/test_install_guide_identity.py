@@ -64,18 +64,18 @@ def test_guide_follows_identity_when_the_train_moves(name: str) -> None:
     identity["releaseState"]["status"] = "released"
     identity["installConstraint"] = {
         "core": "python-hwpx[preview]>=9.1.0,<10",
-        "automation": "python-hwpx-automation[mcp,oracle]>=8.2.0,<9",
+        "automation": "python-hwpx-automation[mcp,oracle]>=8.9.0,<9",
     }
     identity["components"]["plugin"]["currentVersion"] = "3.5.0"
     identity["currentPublicStack"]["core"]["version"] = "9.1.0"
-    identity["currentPublicStack"]["application"]["version"] = "8.2.0"
+    identity["currentPublicStack"]["application"]["version"] = "8.9.0"
     identity["currentPublicStack"]["plugin"]["version"] = "3.5.0"
 
     rendered = builder.render_install_guide(_template(name), identity)
 
-    assert '"python-hwpx[preview]>=9.1.0,<10" "python-hwpx-automation[mcp,oracle]>=8.2.0,<9"' in rendered
-    assert "`>=8.2.0,<9`, `>=9.1.0,<10`" in rendered
-    assert "current public release: `python-hwpx 9.1.0` / `python-hwpx-automation 8.2.0` / `hwpx-plugin 3.5.0`" in rendered
+    assert '"python-hwpx[preview]>=9.1.0,<10" "python-hwpx-automation[mcp,oracle]>=8.9.0,<9"' in rendered
+    assert "`>=8.9.0,<9`, `>=9.1.0,<10`" in rendered
+    assert "current public release: `python-hwpx 9.1.0` / `python-hwpx-automation 8.9.0` / `hwpx-plugin 3.5.0`" in rendered
     assert '"3.5.0"' in rendered
     old = _identity()["components"]
     assert old["core"]["currentVersion"] not in rendered
