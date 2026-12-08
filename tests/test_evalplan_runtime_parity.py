@@ -181,11 +181,15 @@ GOLDEN = json.loads((_FIXTURES / "evalplan.golden.json").read_text(encoding="utf
 # and fills the ``(**)`` slot when §10 says what AI may not be used for. The two clean digests are
 # that output (before: ``65c33a7a…`` synthetic, ``54ddbb65…`` detailed); its three new finalize
 # report keys are checked in ``_check_finalize_205`` and left out of the frozen comparison.
+#
+# The layout tidy (2026-12, see ``_check_layout_2026_12``) moved the "all" and both clean
+# digests again (before: ``545dca10…`` all, ``a23eceaf…`` clean synthetic, ``0507b5ba…``
+# clean detailed).
 CORE_PARTS_SHA256 = {
     "structural:synthetic": "2fd5242eefa6dfec4b1e084770b41c7a13ba5482406ac89765fe4462746235ee",
-    "all:synthetic": "545dca10fe143f090b53baae2318203fae783b5799b4abf31e53af362d61f25d",
-    "clean:synthetic": "a23eceafe4e0e4e10ed7f1f86ada2bdda0a38ba3288e181b37ea71d3abae1892",
-    "clean:detailed": "0507b5ba098e4c7352cd5cf713bb0e65f6e52c4862280747b97681475687170f",
+    "all:synthetic": "4e1b31682be8aa1f397da5e347def7a3b1ed04cf0d513a6698f13baa38e551f3",
+    "clean:synthetic": "8bd4aafb253bb4b1f9ff30829000573c73ae2a9ca1d678919f4fb40fe9dbdd32",
+    "clean:detailed": "4d4240f8d15e95d0923005f7c66b4305bb9a4598a8db2251f212075dd02af9f6",
 }
 
 FINALIZE_KEYS_205 = ("ai_slot_filled", "placeholder_lines_deleted", "placeholders_left")
@@ -204,6 +208,36 @@ def _check_finalize_205(result: dict) -> dict:
     assert "(**)" in finalize["placeholders_left"][0]
     report = {k: v for k, v in finalize.items() if k not in FINALIZE_KEYS_205}
     return {**result, "content_report": {**result["content_report"], "finalize": report}}
+
+
+# The layout tidy (2026-12) moved the fill and clean phases on purpose: the schedule keeps
+# exactly the review's rows, filled tables lose their leftover empty sample paragraphs and
+# come down to their usual row height, and the clean phase names the 수행평가 영역 above each
+# rubric table and drops the 정기시험 guidance of a plan without one. Its new report keys are
+# checked here and left out of the frozen comparison; the clean phase deletes 8 more
+# paragraphs (the 정기시험 block, the §11 정기시험 line and the 4-나 sample 영역 labels).
+CLEAN_DELETED_2026_12 = 29
+
+
+def _check_layout_2026_12(result: dict) -> dict:
+    report = result.get("content_report")
+    if not report:
+        return result
+    report = dict(report)
+    schedule = dict(report["schedule"])
+    assert schedule.pop("rows_changed") == 1 - 21  # one review row; the blank has 21
+    report["schedule"] = schedule
+    layout = report.pop("layout")
+    assert layout["tables"] == 5 and not layout["skipped"]
+    finalize = report.get("finalize")
+    if finalize is not None:
+        finalize = dict(finalize)
+        assert finalize.pop("exam_guidance_dropped") is True
+        assert finalize.pop("rubric_captions") == 1
+        assert finalize["deleted"] == CLEAN_DELETED_2026_12
+        finalize["deleted"] = 21
+        report["finalize"] = finalize
+    return {**result, "content_report": report}
 
 
 def _parts_sha256(data: bytes) -> str:
@@ -308,7 +342,7 @@ def test_plan_fill_and_cleanup_byte_matches_frozen_core(
         phase=phase,
     )
     data = canonical_result.pop("_data")
-    canonical_result = _check_finalize_205(canonical_result)
+    canonical_result = _check_layout_2026_12(_check_finalize_205(canonical_result))
     assert _without_core_711_warning(_jsonify(canonical_result)) == _without_core_711_warning(
         expected["fillResult"]
     )
