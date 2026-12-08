@@ -11,17 +11,17 @@
   },
   "canonical": {
     "pythonFiles": 2,
-    "loc": 3332,
-    "manifestSha256": "cdfdff439115faa0a8b790d6279df8dcb962eac7a422bf93c87a7b7e6fc73d0c",
+    "loc": 3711,
+    "manifestSha256": "b679aadc83a2fdb524cc51c6db5b0136cf11664644d0b4db238ccdf6d6c2dd8c",
     "nomenclatureRefrozenFrom": {
       "loc": 2833,
       "manifestSha256": "ba65da4b137cc6b9737b3a44f9a84fbdd04787454f47fa7d8ab3a86533f75e3a",
       "reason": "Canonical product ownership wording changed from MCP to automation; behavior is unchanged."
     },
     "refrozenFrom": {
-      "loc": 3334,
-      "manifestSha256": "02610c985052c1c1f0a3abd9407afa91480fdc5965b113ad6c3c421ec507b0ed",
-      "reason": "바깥 ZIP 읽기를 core ArchiveReader 하나로 옮김(088 S1의 automation 몫)"
+      "loc": 3332,
+      "manifestSha256": "cdfdff439115faa0a8b790d6279df8dcb962eac7a422bf93c87a7b7e6fc73d0c",
+      "reason": "평가계획 채움의 모양 정리(2026-12): 한 칸 한 줄 한 항목, 남는 견본 단락·행 정리, 행 높이, 영역별 성취수준 표, 세부기준 영역 제목, 정기시험 없는 계획의 정기시험 안내"
     }
   },
   "packageFiles": [
