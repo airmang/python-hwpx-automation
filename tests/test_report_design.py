@@ -176,3 +176,116 @@ def test_existing_mcp_tools_expose_and_create_the_same_designed_plan(tmp_path: P
         text = document.text.plain()
         assert "참여 교사" in text and "18" in text and "시범 운영" in text
         assert len(document.tables) >= 2
+
+
+_OFFICIAL_CONFLICTS = [
+    pytest.param({"gyeolmun": {"issuer": "가상기관장", "productionNumber": "가상-1", "disclosure": "공개"}},
+                 "gyeolmun", id="gyeolmun"),
+    pytest.param({"metadata": {"document_type": "공문"}}, "metadata.document_type", id="official-document-type"),
+    pytest.param({"metadata": {"documentType": "official_notice"}}, "metadata.documentType", id="official-profile-id"),
+    pytest.param({"document_type": "가정통신문"}, "document_type", id="home-notice-top-level"),
+]
+
+
+@pytest.mark.parametrize("extra, path", _OFFICIAL_CONFLICTS)
+def test_official_closing_block_is_refused_rather_than_dropped(
+    extra: dict, path: str, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from hwpx_automation import server
+
+    plan = _plan() | extra
+    report = validate_document_plan(plan)
+    assert not report.ok
+    assert ("conflicting_design_options", path) in {(issue.code, issue.path) for issue in report.issues}
+    checked = server.validate_document_plan(plan)
+    assert checked["can_create"] is False
+
+    def no_document(*args: object, **kwargs: object) -> None:
+        raise AssertionError("a plan whose 결문 would be dropped must not reach the document engine")
+
+    monkeypatch.setattr(HwpxDocument, "new", no_document)
+    with pytest.raises(ValueError, match="design"):
+        create_document_from_plan(plan)
+
+
+def test_report_document_types_keep_the_design_route() -> None:
+    assert validate_document_plan(_plan() | {"metadata": {"document_type": "보고서"}}).ok
+    assert validate_document_plan(_plan() | {"metadata": {"document_type": "성과 검토보고"}}).ok
+
+
+def test_computed_fields_expand_in_designed_text_as_in_v1() -> None:
+    plan = _plan(
+        {"type": "paragraph", "text": "Amount {{ commas(3000) }}"},
+        {"type": "table", "header": ["항목", "금액"], "rows": [["예산", "{{ commas(1234567) }}원"]]},
+        {"type": "steps", "items": [{"label": "집행", "detail": "{{ commas(2500) }}원 집행"}]},
+    )
+    assert validate_document_plan(plan).ok
+    blocks = normalize_document_plan(plan).to_dict()["blocks"]
+    assert blocks[0]["text"] == "Amount 3,000"
+    assert blocks[1]["rows"] == [["예산", "1,234,567원"]]
+    assert blocks[2]["items"][0]["detail"] == "2,500원 집행"
+    text = create_document_from_plan(plan).text.plain()
+    assert "Amount 3,000" in text and "1,234,567원" in text and "2,500원 집행" in text
+    assert "{{" not in text
+
+
+@pytest.mark.parametrize("block, path", [
+    ({"type": "paragraph", "text": "{{ unknown_fn(1) }}"}, "blocks[0].text"),
+    ({"type": "bullets", "items": ["정상", "{{ commas(1 }}"]}, "blocks[0].items[1]"),
+    ({"type": "table", "header": ["항목"], "rows": [["{{ unknown_fn(1) }}"]]}, "blocks[0].rows[0][0]"),
+])
+def test_unknown_or_malformed_computed_fields_are_refused_on_the_design_route(block: dict, path: str) -> None:
+    from hwpx_automation import server
+
+    report = validate_document_plan(_plan(block))
+    assert not report.ok
+    assert path in {issue.path for issue in report.issues}
+    assert server.validate_document_plan(_plan(block))["can_create"] is False
+    with pytest.raises(ValueError):
+        create_document_from_plan(_plan(block))
+
+
+def test_renderer_size_limits_are_reported_by_preflight() -> None:
+    from hwpx_automation import server
+
+    steps = {"type": "steps", "items": [{"label": f"단계 {i}", "detail": "가" * 240} for i in range(4)]}
+    plan = _plan({"type": "paragraph", "text": "서론"}, steps)
+    report = validate_document_plan(plan)
+    assert not report.ok
+    issue = next(issue for issue in report.issues if issue.code == "design_block_too_large")
+    assert issue.path == "blocks[1]"
+    assert issue.suggestion and "split" in issue.suggestion
+    checked = server.validate_document_plan(plan)
+    assert checked["can_create"] is False
+
+    tall_row = {"type": "table", "header": ["항목", "설명"], "rows": [["가", "나" * 300]],
+                "widths_mm": [158, 12]}
+    tall = validate_document_plan(_plan(tall_row))
+    assert ("design_block_too_large", "blocks[0]") in {(issue.code, issue.path) for issue in tall.issues}
+    # What preflight accepts, the renderer draws.
+    fitting = _plan({"type": "steps", "items": [{"label": "단계", "detail": "가" * 120} for _ in range(2)]})
+    assert validate_document_plan(fitting).ok
+    create_document_from_plan(fitting)
+
+
+def test_exported_schema_refuses_gyeolmun_with_design() -> None:
+    schema = get_document_plan_schema()
+    with pytest.raises(jsonschema.ValidationError):
+        jsonschema.validate(_plan() | {"gyeolmun": {"issuer": "가상기관장"}}, schema)
+
+
+def test_constructed_document_plan_expands_computed_fields() -> None:
+    from hwpx_automation.office.authoring import DocumentBlock, DocumentPlan
+
+    constructed = DocumentPlan(
+        title="실행 계획", design=DesignOptions(),
+        blocks=[DocumentBlock("paragraph", {"text": "Amount {{ commas(3000) }}"})],
+    )
+    text = create_document_from_plan(constructed).text.plain()
+    assert "Amount 3,000" in text and "{{" not in text
+    unknown = DocumentPlan(
+        title="실행 계획", design=DesignOptions(),
+        blocks=[DocumentBlock("paragraph", {"text": "{{ unknown_fn(1) }}"})],
+    )
+    with pytest.raises(ValueError, match="unknown"):
+        create_document_from_plan(unknown)

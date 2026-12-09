@@ -83,32 +83,60 @@ def test_caption_role_uses_smaller_type_without_losing_text():
     assert caption.runs[-1].font == "함초롬돋움"
 
 
-def test_paragraphs_that_hold_tables_or_shapes_do_not_use_fixed_line_spacing(tmp_path):
+def test_paragraphs_that_hold_tables_or_shapes_use_single_percent_line_spacing(tmp_path):
     """Hancom does not grow a FIXED line around an inline table or shape, so the
-    text after it is drawn over the object. The showcase plan uses every block."""
+    text after it is drawn over the object. Every object-hosting paragraph must
+    use 100% PERCENT spacing in both the HwpUnitChar case and the default branch
+    of its paraPr. The showcase plans use every block type."""
     import json
-    import re
     import zipfile
     from pathlib import Path
+    from xml.etree import ElementTree as ET
 
+    hp = "{http://www.hancom.co.kr/hwpml/2011/paragraph}"
+    hh = "{http://www.hancom.co.kr/hwpml/2011/head}"
     showcase = Path(__file__).resolve().parents[1] / "examples" / "design_showcase"
     for name in ("plan.json", "report.json"):
         path = tmp_path / name.replace(".json", ".hwpx")
         data = json.loads((showcase / name).read_text(encoding="utf-8"))
         assert create_document_from_plan(data).save(path).ok
         with zipfile.ZipFile(path) as archive:
-            header = archive.read("Contents/header.xml").decode("utf-8")
-            sections = [archive.read(n).decode("utf-8") for n in archive.namelist()
-                        if re.fullmatch(r"Contents/section\d+\.xml", n)]
-        spacing = {
-            match.group(1): set(re.findall(r'<hh:lineSpacing type="(\w+)"', match.group(2)))
-            for match in re.finditer(r'<hh:paraPr id="(\d+)"(.*?)</hh:paraPr>', header, re.DOTALL)
+            header = ET.fromstring(archive.read("Contents/header.xml"))
+            sections = [ET.fromstring(archive.read(n)) for n in archive.namelist()
+                        if n.startswith("Contents/section") and n.endswith(".xml")]
+        para_prs = {node.get("id"): node for node in header.iter(f"{hh}paraPr")}
+        hosts = {
+            paragraph.get("paraPrIDRef")
+            for section in sections
+            for paragraph in section.iter(f"{hp}p")
+            # The paragraph's own runs carry the object (nested cell text is a separate hp:p).
+            if any(run.find(f"{hp}{kind}") is not None
+                   for run in paragraph.findall(f"{hp}run") for kind in ("tbl", "rect", "line"))
         }
-        hosts = set()
-        for xml in sections:
-            # A host paragraph's own runs (before any nested sub-list) carry the object.
-            for match in re.finditer(r'<hp:p [^>]*paraPrIDRef="(\d+)"[^>]*><hp:run[^>]*>(?:<hp:t/>|</hp:run><hp:run[^>]*>)*'
-                                     r'(?:<hp:t/></hp:run><hp:run[^>]*>)?<hp:(tbl|rect|line)\b', xml):
-                hosts.add(match.group(1))
         assert hosts, name
-        assert all("FIXED" not in spacing[host] for host in hosts), (name, {h: spacing[h] for h in hosts})
+        for host in hosts:
+            switch = para_prs[host].find(f"{hp}switch")
+            assert switch is not None, (name, host)
+            for branch in ("case", "default"):
+                spacing = switch.find(f"{hp}{branch}/{hh}lineSpacing")
+                assert spacing is not None, (name, host, branch)
+                assert (spacing.get("type"), spacing.get("value")) == ("PERCENT", "100"), (name, host, branch)
+
+
+@pytest.mark.parametrize("blocks, expected", [
+    pytest.param(["p", "break"], 1, id="trailing"),
+    pytest.param(["p", "break", "break", "p"], 2, id="consecutive"),
+    pytest.param(["p", "break", "p", "break", "break"], 3, id="consecutive-trailing"),
+    pytest.param(["break", "p"], 1, id="leading"),
+])
+def test_every_requested_page_break_is_a_page_break_paragraph(tmp_path, blocks, expected):
+    from hwpx_automation.office.authoring import inspect_document_authoring_quality
+
+    data = plan(*({"type": "page_break"} if kind == "break" else {"type": "paragraph", "text": "본문"}
+                  for kind in blocks))
+    path = tmp_path / "breaks.hwpx"
+    assert create_document_from_plan(data).save(path).ok
+    with HwpxDocument.open(path) as document:
+        assert sum(1 for paragraph in document.paragraphs if paragraph.page_break) == expected
+        quality = inspect_document_authoring_quality(document, plan=data)
+    assert not any("page_break" in gap for gap in quality["gaps"]), quality["gaps"]

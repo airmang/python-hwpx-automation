@@ -3,10 +3,14 @@
   "fictional_data": true,
   "native_hancom_verified": true,
   "python_hwpx": "7.2.1",
-  "automation": "8.2.0 + unreleased design preset changes",
+  "automation": "8.2.0 + unreleased design preset changes (PR #323)",
   "source_base": {
     "python-hwpx": "1afc28d940104c079971aa5d9ad09719e1d2516e",
-    "python-hwpx-automation": "9dacc7363b186ec4129da444180c4776c99b9b66"
+    "python-hwpx-automation": "9dacc7363b186ec4129da444180c4776c99b9b66 + PR #323 design preset changes (line-spacing fix and option rename included)"
+  },
+  "render_source_base": {
+    "python-hwpx": "1afc28d940104c079971aa5d9ad09719e1d2516e",
+    "python-hwpx-automation": "9dacc7363b186ec4129da444180c4776c99b9b66 + the host-paragraph line-spacing fix, before the option rename"
   },
   "renderer": {
     "application": "Hancom Office HWP (한컴오피스 한글) for macOS",
@@ -18,7 +22,9 @@
   },
   "fonts": "No substitution. The PDFs embed the fonts the documents name (HCRBatang = 함초롬바탕, HCRDotum = 함초롬돋움), per pdffonts.",
   "composition": "Actual Hancom page renders resized and assembled on a neutral background by examples/design_showcase/compose_gallery.py; document contents were not retouched. Font comparison is a body crop.",
-  "render_history": "The first Hancom render of these presets showed tables and boxes overlapping the following text: their host paragraphs used a 1 pt FIXED line spacing that Hancom does not grow around inline objects (the earlier rhwp preview did). designed_report.py now gives object-hosting paragraphs 100% PERCENT spacing; the images here are from the fixed build.",
+  "render_history": "The first Hancom render of these presets showed tables and boxes overlapping the following text: their host paragraphs used a 1 pt FIXED line spacing that Hancom does not grow around inline objects (the earlier rhwp preview did). designed_report.py now gives object-hosting paragraphs 100% PERCENT spacing; the PNGs are renders of the fixed build.",
+  "option_rename": "After the Hancom renders, design options were renamed: layout institutional/policy -> standard/brief and font_pack hancom_formal -> hancom_serif. Option names feed the plan-derived id seed, so the rebuilt files have new ids and hashes. For the two committed samples (annual_plan, results_report) the pre- and post-rename files were compared: header.xml and all text are identical and section0.xml differs only in ids; the other seven pre-rename files were not kept, and the body and formatting of those files are stated to be the same, not compared. The page PNGs are the earlier Hancom Office 12.30.0 (build 6446) renders of the pre-rename files listed under rendered_from; they were not re-rendered after the rename. The four gallery images were recomposed from those same PNGs with the new option labels by compose_gallery.py.",
+  "hash_verification": "Each documents[].sha256 is the file examples/design_showcase/build.py builds from source_base. The bytes reproduce exactly when rebuilt with SOURCE_DATE_EPOCH set to documents[].source_date_epoch (the save time of the original build); without it the save time differs and so does the hash. Verified 2026-12-09 for all nine files, including after the PR #323 review fixes, which leave these documents unchanged. rendered_from records the pre-rename files whose Hancom renders appear in the PNGs.",
   "documents": [
     {
       "file": "annual_plan.hwpx",
@@ -32,7 +38,12 @@
       "pngs": [
         "annual_plan/page-001.png",
         "annual_plan/page-002.png"
-      ]
+      ],
+      "source_date_epoch": 1796774159,
+      "rendered_from": {
+        "file": "annual_plan.hwpx",
+        "sha256": "88cf3004feb93cadd24de30d82b6fe880130f1f3dc4bc9a1831f17a0b8883f08"
+      }
     },
     {
       "file": "results_report.hwpx",
@@ -47,7 +58,12 @@
       "pngs": [
         "results_report/page-001.png",
         "results_report/page-002.png"
-      ]
+      ],
+      "source_date_epoch": 1796774160,
+      "rendered_from": {
+        "file": "results_report.hwpx",
+        "sha256": "dd491f5558ad94ea0fc54943c2bc5dd2bfd272f1d0e3a0d108593753eb56ac20"
+      }
     },
     {
       "file": "baseline_standard.hwpx",
@@ -60,7 +76,12 @@
       ],
       "pngs": [
         "baseline_standard/page-001.png"
-      ]
+      ],
+      "source_date_epoch": 1796774160,
+      "rendered_from": {
+        "file": "baseline_institutional.hwpx",
+        "sha256": "3bf8729f25bfc9ae4ab097642a598c2564f92494228a0d36a9e53dae61d0f5e4"
+      }
     },
     {
       "file": "baseline_brief.hwpx",
@@ -74,7 +95,12 @@
       ],
       "pngs": [
         "baseline_brief/page-001.png"
-      ]
+      ],
+      "source_date_epoch": 1796774160,
+      "rendered_from": {
+        "file": "baseline_policy.hwpx",
+        "sha256": "63521da922f711306c115dd42434e0c5cd48311fc8a4ccb1f7cc20a4fb51e9d6"
+      }
     },
     {
       "file": "palette_ink_blue.hwpx",
@@ -87,7 +113,12 @@
       ],
       "pngs": [
         "palette_ink_blue/page-001.png"
-      ]
+      ],
+      "source_date_epoch": 1796774160,
+      "rendered_from": {
+        "file": "palette_ink_blue.hwpx",
+        "sha256": "3bf8729f25bfc9ae4ab097642a598c2564f92494228a0d36a9e53dae61d0f5e4"
+      }
     },
     {
       "file": "palette_teal.hwpx",
@@ -100,7 +131,12 @@
       ],
       "pngs": [
         "palette_teal/page-001.png"
-      ]
+      ],
+      "source_date_epoch": 1796774160,
+      "rendered_from": {
+        "file": "palette_teal.hwpx",
+        "sha256": "4b533b438e207db697749855215b58f717c3080918236bdae24abf4fbdbbf78a"
+      }
     },
     {
       "file": "palette_mono.hwpx",
@@ -113,7 +149,12 @@
       ],
       "pngs": [
         "palette_mono/page-001.png"
-      ]
+      ],
+      "source_date_epoch": 1796774160,
+      "rendered_from": {
+        "file": "palette_mono.hwpx",
+        "sha256": "a7d91ab8d238f00b6a56544cab27c75fb5558ad5de90df2f08372029b1270877"
+      }
     },
     {
       "file": "fonts_hancom_serif.hwpx",
@@ -126,7 +167,12 @@
       ],
       "pngs": [
         "fonts_hancom_serif/page-001.png"
-      ]
+      ],
+      "source_date_epoch": 1796774160,
+      "rendered_from": {
+        "file": "fonts_hancom_formal.hwpx",
+        "sha256": "3bf8729f25bfc9ae4ab097642a598c2564f92494228a0d36a9e53dae61d0f5e4"
+      }
     },
     {
       "file": "fonts_hancom_sans.hwpx",
@@ -138,7 +184,12 @@
       ],
       "pngs": [
         "fonts_hancom_sans/page-001.png"
-      ]
+      ],
+      "source_date_epoch": 1796774161,
+      "rendered_from": {
+        "file": "fonts_hancom_sans.hwpx",
+        "sha256": "3a6987f640150578d6b047890b4905bb89a9a03193b7ef2ccfea5944ebb04577"
+      }
     }
   ],
   "gallery_files": [
@@ -158,6 +209,5 @@
       "file": "design-showcase.png",
       "sha256": "41796a523bc5040895dec3a1ed050764f61c4b51bf2533d294ab13d62a3d8b3f"
     }
-  ],
-  "source_changes": "Built from the source base plus the uncommitted host-paragraph line spacing fix in src/hwpx_automation/office/authoring/designed_report.py that ships with these images."
+  ]
 }

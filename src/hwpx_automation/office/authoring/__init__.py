@@ -495,6 +495,32 @@ def _computed_field_issues(text: Any, *, path: str) -> list[PlanValidationIssue]
     return issues
 
 
+def _design_computed_field_issues(value: Any, *, path: str) -> list[PlanValidationIssue]:
+    """Computed-field problems in every string of designed blocks (block ``type`` excluded)."""
+    if isinstance(value, str):
+        return _computed_field_issues(value, path=path)
+    issues: list[PlanValidationIssue] = []
+    if isinstance(value, list):
+        for index, item in enumerate(value):
+            issues.extend(_design_computed_field_issues(item, path=f"{path}[{index}]"))
+    elif isinstance(value, Mapping):
+        for key, item in value.items():
+            if key != "type":
+                issues.extend(_design_computed_field_issues(item, path=f"{path}.{key}"))
+    return issues
+
+
+def _expand_design_text(value: Any) -> Any:
+    """A detached copy of designed blocks with computed fields replaced, as v1 text is."""
+    if isinstance(value, str):
+        return replace_computed_fields(value)
+    if isinstance(value, list):
+        return [_expand_design_text(item) for item in value]
+    if isinstance(value, Mapping):
+        return {key: item if key == "type" else _expand_design_text(item) for key, item in value.items()}
+    return value
+
+
 def _report_plan_issues(report: PlanValidationReport) -> tuple[PlanValidationIssue, ...]:
     if report.issues:
         return report.issues
@@ -585,7 +611,7 @@ def get_document_plan_schema() -> dict[str, Any]:
                 "stylePreset": {"const": DEFAULT_STYLE_PRESET},
                 "blocks": designed,
             },
-            "not": {"anyOf": [{"required": [name]} for name in ("look", "designProfile", "preset", "sections")]},
+            "not": {"anyOf": [{"required": [name]} for name in ("look", "designProfile", "preset", "sections", "gyeolmun")]},
         },
         "else": {
             "properties": {"blocks": {"items": {"properties": {
@@ -649,10 +675,16 @@ def validate_document_plan(plan: Mapping[str, Any]) -> PlanValidationReport:
 
     schema_version = str(plan.get("schemaVersion") or "").strip()
     if "design" in plan:
+        # Block text takes the same {{ ... }} computed fields as the v1 route. Lengths
+        # and sizes are checked on the expanded text, the text that is written.
+        computed = _design_computed_field_issues(plan.get("blocks"), path="blocks")
+        issues.extend(computed)
+        checked = plan if computed else {**plan, "blocks": _expand_design_text(plan.get("blocks"))}
         issues.extend(
             _plan_issue(problem.code, problem.path, problem.message, suggestion=problem.suggestion)
-            for problem in validate_design_plan(plan)
+            for problem in validate_design_plan(checked)
         )
+        issues.extend(_design_routed_form_issues(plan))
         issues.extend(_validate_plan_envelope(plan))
         return _plan_validation_report(issues, schema_version=schema_version or None)
     if schema_version not in {DOCUMENT_PLAN_SCHEMA_VERSION, DOCUMENT_PLAN_V2_SCHEMA_VERSION}:
@@ -749,7 +781,7 @@ def normalize_document_plan(plan: Mapping[str, Any] | DocumentPlan) -> DocumentP
             subtitle=str(plan.get("subtitle") or "").strip(),
             metadata=_string_mapping(plan.get("metadata") or {}),
             blocks=[DocumentBlock(block["type"], {key: value for key, value in block.items() if key != "type"})
-                    for block in normalize_design_blocks(plan["blocks"])],
+                    for block in normalize_design_blocks(_expand_design_text(plan["blocks"]))],
             # Keep caller choices only: the quality evaluator supplies its
             # defaults. Injected defaults (minTableCount=0, requiredText=[])
             # are not valid explicit requests in the legacy input contract.
@@ -1367,6 +1399,34 @@ def _plan_document_type(plan: Any) -> str:
 _REPORT_LOOK_DOCTYPES = frozenset({"보고서", "report"})
 
 
+#: Profiles a document_type routes to whose 두문·결문 the opt-in ``design`` report does not write.
+_DESIGN_UNSUPPORTED_FORMS = {"official_notice": "공문", "home_notice": "가정통신문"}
+
+
+def _design_routed_form_issues(plan: Mapping[str, Any]) -> list[PlanValidationIssue]:
+    """Refuse ``design`` with a document_type that would otherwise select the 공문/가정통신문 form."""
+
+    metadata = plan.get("metadata")
+    metadata = metadata if isinstance(metadata, Mapping) else {}
+    # Same precedence as _plan_document_type: metadata first, then the top level, per key.
+    for key in _DOCTYPE_METADATA_KEYS:
+        source, path = (metadata, f"metadata.{key}") if metadata.get(key) else (plan, key)
+        if source.get(key):
+            document_type = str(source[key]).strip()
+            break
+    else:
+        return []
+    form = _DESIGN_UNSUPPORTED_FORMS.get(_DOCTYPE_TO_PROFILE.get(document_type, ""))
+    if form is None:
+        return []
+    return [_plan_issue(
+        "conflicting_design_options",
+        path,
+        f"document_type {document_type!r} selects the {form} form (with its 두문·결문), which design does not write",
+        suggestion=f"Omit design to write a {form}, or give the designed report another document_type label.",
+    )]
+
+
 def _resolve_design_profile(plan: Any) -> str | None:
     """The committed design profile the plan is composed from, or None.
 
@@ -1663,6 +1723,8 @@ def _create_validated_designed_report(
     report = validate_document_plan(payload)
     if not report.ok:
         raise ValueError("; ".join(report.errors))
+    # A JSON plan arrives expanded; a constructed DocumentPlan may still hold {{ ... }}.
+    payload["blocks"] = _expand_design_text(payload["blocks"])
     from .designed_report import create_designed_report
 
     assert normalized.design is not None

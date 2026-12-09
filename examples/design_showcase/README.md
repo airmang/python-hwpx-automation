@@ -35,17 +35,17 @@ python-hwpx-automation에서 선택합니다.
 
 ## 실행
 
-변경이 포함된 개발 체크아웃을 설치한 환경에서 저장소 루트 기준으로 실행합니다.
-처음 시작한다면 Python 가상 환경에서 두 저장소를 나란히 받아 설치합니다.
+`main` 브랜치 개발 체크아웃을 설치한 환경에서 저장소 루트 기준으로 실행합니다.
+처음 시작한다면 Python 가상 환경에서 두 저장소의 `main`을 나란히 받아 설치합니다.
 
 ```bash
 git clone https://github.com/airmang/python-hwpx.git
-git clone --branch feat/report-design-presets https://github.com/airmang/python-hwpx-automation.git
+git clone https://github.com/airmang/python-hwpx-automation.git
 cd python-hwpx-automation
 python -m pip install -e ../python-hwpx -e .
 ```
 
-엔진도 체크아웃에서 설치하므로 공개 PyPI 배포 시점과 관계없이 이 개발 조합을 사용할 수
+엔진도 체크아웃에서 설치하므로 다음 공개 PyPI 배포 전에도 `main`의 디자인 옵션을 사용할 수
 있습니다. Python 3.12 개발 환경과 추가 검사 방법은 [기여 안내](../../CONTRIBUTING.md)를 참고하세요.
 
 ```bash
@@ -117,8 +117,8 @@ HWPX에서 글자와 표를 직접 고칠 수 있습니다. 표·도형으로 �
 
 ## 갤러리 이미지 만들기
 
-README의 갤러리는 위 명령이 만든 HWPX 9개를 한컴오피스 한글 12.30.0(macOS)으로 렌더한
-쪽입니다. 문서에 지정한 함초롬바탕·함초롬돋움이 PDF에 그대로 들어갔고 대체 글꼴은 쓰지
+README의 갤러리는 위 명령이 만드는 HWPX 9개와 본문·서식이 같은 문서를 한컴오피스 한글
+12.30.0(macOS)으로 렌더한 쪽입니다. 문서에 지정한 함초롬바탕·함초롬돋움이 PDF에 그대로 들어갔고 대체 글꼴은 쓰지
 않았습니다. 한컴이 있는 Mac에서 같은 이미지를 다시 만들려면 문서마다 렌더한 뒤 모읍니다.
 
 ```bash
@@ -133,7 +133,10 @@ python examples/design_showcase/compose_gallery.py out/render --out docs/assets
 Pillow와 한글 UI 글꼴(Noto Sans KR 또는 Apple SD Gothic Neo)이 필요합니다.
 
 파일별 해시·쪽 수와 렌더 환경은 [갤러리 생성 기록](../../docs/assets/design-provenance.json)에
-기록했습니다. 글꼴 비교 이미지는 본문 일부를 잘라 나란히 배치하며, 문서의 내용은 수정하지 않습니다.
+기록했습니다. 쪽 그림은 옵션 이름을 `standard`·`brief`·`hancom_serif`로 바꾸기 전에 만든
+파일을 렌더한 것이고, 갤러리 이미지는 그 그림을 새 옵션 이름으로 다시 모은 것입니다.
+기록의 HWPX 해시는 현재 소스로 다시 만든 파일과 일치합니다(원래 저장 시각을
+`SOURCE_DATE_EPOCH`로 지정할 때). 글꼴 비교 이미지는 본문 일부를 잘라 나란히 배치하며, 문서의 내용은 수정하지 않습니다.
 
 한컴 환경에서 확인하는 방법은 [PDF 렌더 안내](../../docs/render-pdf.md)에 있습니다.
 새로 만든 자료는 실제 제출 환경에서 쪽 수, 글꼴, 표 줄바꿈을 다시 확인하세요.

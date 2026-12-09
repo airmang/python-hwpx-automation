@@ -11,13 +11,16 @@ from __future__ import annotations
 from decimal import Decimal
 import math
 from typing import Any, Mapping
-import unicodedata
 
 from hwpx.document import HwpxDocument
 from hwpx.objects import CellMargins, LineSpacing, LineSpacingType
 
 from ...upstream import date_new_document, request_seed
-from .report_design import DesignOptions, get_font_pack, get_palette
+from .report_design import (
+    REPORT_WIDTH_MM, STEPS_GAP_MM, STEPS_MAX_HEIGHT_MM, STEPS_TOO_LONG, TABLE_MAX_ROW_HEIGHT_MM,
+    TABLE_ROW_TOO_TALL, DesignOptions, estimate_lines as _lines, get_font_pack, get_palette,
+    steps_geometry, table_column_widths, table_row_heights,
+)
 
 __all__ = ["create_designed_report"]
 
@@ -31,19 +34,8 @@ def _number(value: Any) -> str:
     return f"{number:,.0f}" if number == number.to_integral_value() else f"{number:,f}".rstrip("0").rstrip(".")
 
 
-def _lines(text: str, width_mm: float, size_pt: float) -> int:
-    """Conservative row-height estimate, not a claim of font-exact layout."""
-    capacity = max(width_mm * 72 / 25.4 / size_pt, 1)
-    count = 0
-    for line in str(text).split("\n"):
-        units = sum(1.05 if unicodedata.east_asian_width(c) in {"W", "F"}
-                    else 0.32 if c.isspace() else 0.62 for c in line)
-        count += max(1, math.ceil(units / capacity))
-    return count
-
-
 class _Report:
-    WIDTH = 170.0
+    WIDTH = REPORT_WIDTH_MM
 
     def __init__(self, plan: Mapping[str, Any], design: DesignOptions):
         self.plan = plan
@@ -117,6 +109,11 @@ class _Report:
             p.page_break = True
             self._pending_break = False
         return p
+
+    def break_paragraph(self):
+        """An empty body paragraph that carries the pending page break."""
+        assert self._pending_break
+        self.text("", size=1, leading=1)
 
     def space(self, mm):
         self.text("", size=1, leading=mm * 72 / 25.4)
@@ -255,14 +252,10 @@ class _Report:
 
     def table(self, block):
         header, rows = block["header"], block["rows"]
-        widths = block.get("widths_mm") or [self.WIDTH / len(header)] * len(header)
-        widths = [float(w) for w in widths]
-        heights = [8.0]
-        for row in rows:
-            heights.append(max(8.5, 3.5 + max(_lines(str(value), widths[i] - 4, 9.5)
-                                                  for i, value in enumerate(row)) * 4.8))
-        if max(heights) > 225:
-            raise ValueError("table row is taller than one page; shorten the cell text or widen its column")
+        widths = table_column_widths(header, block.get("widths_mm"))
+        heights = table_row_heights(header, rows, block.get("widths_mm"))
+        if max(heights) > TABLE_MAX_ROW_HEIGHT_MM:
+            raise ValueError(TABLE_ROW_TOO_TALL)
         table = self.grid(widths, heights, repeat=True)
         for i, label in enumerate(header):
             self.cell(table.cell(0, i), label, size=9.3, bold=True,
@@ -278,13 +271,11 @@ class _Report:
 
     def steps(self, block):
         items = block["items"]
-        gap = 6.0
-        width = (self.WIDTH - gap * (len(items) - 1)) / len(items)
+        gap = STEPS_GAP_MM
         # All text determines the height before shapes are drawn.
-        height = max(26, max(10 + _lines(item["label"], width - 6, 10) * 5.4
-                                 + _lines(item["detail"], width - 6, 9) * 4.7 for item in items))
-        if height > 65:
-            raise ValueError("steps text is too long for this layout; split the block")
+        width, height = steps_geometry(items)
+        if height > STEPS_MAX_HEIGHT_MM:
+            raise ValueError(STEPS_TOO_LONG)
         widths = []
         for index in range(len(items)):
             if index:
@@ -433,6 +424,10 @@ class _Report:
         for block in self.plan["blocks"]:
             kind = block["type"]
             if kind == "page_break":
+                # A break already waiting (consecutive breaks) gets its own empty
+                # paragraph, so each requested break is a page-break paragraph.
+                if self._pending_break:
+                    self.break_paragraph()
                 self._pending_break = True
                 self._page += 1
             elif kind == "heading":
@@ -449,6 +444,8 @@ class _Report:
                               left_mm=4, hanging_mm=4)
             else:
                 getattr(self, kind)(block)
+        if self._pending_break:  # a final break still starts the (empty) next page
+            self.break_paragraph()
         self.footer()
         return self.doc
 

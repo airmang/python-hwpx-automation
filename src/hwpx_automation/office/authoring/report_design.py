@@ -8,7 +8,9 @@ Plans without ``design`` continue through the existing authoring routes.
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass
-from typing import Annotated, Any, Literal, Mapping, Union
+import math
+from typing import Annotated, Any, Literal, Mapping, Sequence, Union
+import unicodedata
 
 from pydantic import (
     BaseModel, ConfigDict, Field, StrictFloat, StrictInt, StringConstraints,
@@ -118,7 +120,12 @@ def design_catalog() -> dict[str, Any]:
 def design_options_schema() -> dict[str, Any]:
     return {
         "type": "object", "additionalProperties": False,
-        "description": "Opt in to native designed reports. Font packs name fonts; they do not embed them.",
+        "description": (
+            "Opt in to native designed reports. Font packs name fonts; they do not embed them. "
+            "Block text accepts the v1 computed fields such as {{ commas(3000) }}. A designed report "
+            "has no 결문: gyeolmun, and a document_type that selects the 공문 or 가정통신문 form, "
+            "are refused; omit design to write those documents."
+        ),
         "properties": {
             "layout": {"type": "string", "enum": list(DESIGN_LAYOUTS), "default": "standard"},
             "palette": {"type": "string", "enum": list(DESIGN_PALETTES), "default": "ink_blue"},
@@ -303,9 +310,85 @@ def _field_path(base: str, location: tuple[Any, ...]) -> str:
     return base
 
 
+# Size estimates shared by the validator and the renderer, so a plan that passes
+# validation is never refused later for its dimensions. Lengths are millimetres.
+REPORT_WIDTH_MM = 170.0
+STEPS_GAP_MM = 6.0
+STEPS_MAX_HEIGHT_MM = 65.0
+TABLE_MAX_ROW_HEIGHT_MM = 225.0
+
+
+def estimate_lines(text: str, width_mm: float, size_pt: float) -> int:
+    """Conservative row-height estimate, not a claim of font-exact layout."""
+    capacity = max(width_mm * 72 / 25.4 / size_pt, 1)
+    count = 0
+    for line in str(text).split("\n"):
+        units = sum(1.05 if unicodedata.east_asian_width(c) in {"W", "F"}
+                    else 0.32 if c.isspace() else 0.62 for c in line)
+        count += max(1, math.ceil(units / capacity))
+    return count
+
+
+def steps_geometry(items: Sequence[Mapping[str, Any]]) -> tuple[float, float]:
+    """Return (box width, box height) in mm for a ``steps`` block."""
+    width = (REPORT_WIDTH_MM - STEPS_GAP_MM * (len(items) - 1)) / len(items)
+    height = max(26.0, max(10 + estimate_lines(item["label"], width - 6, 10) * 5.4
+                           + estimate_lines(item["detail"], width - 6, 9) * 4.7 for item in items))
+    return width, height
+
+
+def table_column_widths(header: Sequence[Any], widths_mm: Sequence[Any] | None) -> list[float]:
+    widths = widths_mm or [REPORT_WIDTH_MM / len(header)] * len(header)
+    return [float(width) for width in widths]
+
+
+def table_row_heights(header: Sequence[Any], rows: Sequence[Sequence[Any]],
+                      widths_mm: Sequence[Any] | None) -> list[float]:
+    """Return the header and body row heights in mm for a ``table`` block."""
+    widths = table_column_widths(header, widths_mm)
+    heights = [8.0]
+    for row in rows:
+        heights.append(max(8.5, 3.5 + max(estimate_lines(str(value), widths[i] - 4, 9.5)
+                                          for i, value in enumerate(row)) * 4.8))
+    return heights
+
+
+STEPS_TOO_LONG = "steps text is too long for this layout; split the block"
+TABLE_ROW_TOO_TALL = "table row is taller than one page; shorten the cell text or widen its column"
+
+
+def design_block_size_problem(block: Mapping[str, Any]) -> str | None:
+    """The renderer's dimension refusal for a validated block, or None when it fits."""
+    kind = block.get("type")
+    if kind == "steps" and steps_geometry(block["items"])[1] > STEPS_MAX_HEIGHT_MM:
+        return STEPS_TOO_LONG
+    if kind == "table" and max(
+        table_row_heights(block["header"], block["rows"], block.get("widths_mm"))
+    ) > TABLE_MAX_ROW_HEIGHT_MM:
+        return TABLE_ROW_TOO_TALL
+    return None
+
+
+_SIZE_SUGGESTIONS = {
+    "steps": "Shorten each step's detail or split the steps into two blocks with fewer items.",
+    "table": "Shorten the long cell text, widen its column with widths_mm, or split the row.",
+}
+
+
 def validate_design_plan(plan: Mapping[str, Any]) -> tuple[DesignProblem, ...]:
-    """Validate opt-in designed v1 plans without opening or changing a document."""
+    """Validate opt-in designed v1 plans without opening or changing a document.
+
+    A document_type that routes to the 공문/가정통신문 form is refused by the
+    package's plan validator, which owns that routing table.
+    """
     problems: list[DesignProblem] = []
+    if "gyeolmun" in plan:
+        problems.append(DesignProblem(
+            "conflicting_design_options", "gyeolmun",
+            "gyeolmun (발신명의·생산등록번호·시행일·공개구분) cannot be combined with design; "
+            "a designed report has no 결문 and would drop it",
+            suggestion="Omit design to write an official document with its 결문, or remove gyeolmun.",
+        ))
     if plan.get("schemaVersion") != "hwpx.document_plan.v1":
         problems.append(DesignProblem("design_schema_version", "schemaVersion",
                                       "design currently supports hwpx.document_plan.v1 only"))
@@ -334,7 +417,13 @@ def _validate_design_blocks(blocks: Any) -> tuple[DesignProblem, ...]:
     else:
         for index, block in enumerate(blocks):
             try:
-                _BLOCK_ADAPTER.validate_python(block)
+                checked = _BLOCK_ADAPTER.validate_python(block).model_dump(exclude_none=True)
+                too_large = design_block_size_problem(checked)
+                if too_large is not None:
+                    problems.append(DesignProblem(
+                        "design_block_too_large", f"blocks[{index}]", f"blocks[{index}]: {too_large}",
+                        suggestion=_SIZE_SUGGESTIONS[checked["type"]],
+                    ))
             except ValidationError as exc:
                 kind = block.get("type") if isinstance(block, Mapping) else None
                 for error in exc.errors(include_url=False):

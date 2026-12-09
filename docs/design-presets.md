@@ -107,6 +107,9 @@ create_document_from_plan(plan).save("annual_plan_teal.hwpx")
 `design`을 생략한 기존 호출은 기존 생성 경로를 사용합니다. 새 `design` 옵션과
 `look`, `designProfile`, 사용자 지정 스타일 프리셋을 한 문서에서 혼합하는 호출은
 지원하지 않습니다. 어떤 설정을 적용할지 모호해지는 조합은 오류로 알려 줍니다.
+디자인 보고서에는 결문이 없으므로 `gyeolmun`이나, 공문·가정통신문 서식을 고르는
+`document_type`(`공문`, `공문서`, `가정통신문` 등)을 함께 주면 결문을 버리지 않고 오류로
+알려 줍니다. 공문은 `design` 없이 만드세요.
 
 이 옵션이 기존 템플릿 조합, builder, `from_markdown()` 호출에도 자동으로 전달되는 것은
 아닙니다. 이 가이드의 새 프리셋은 위 문서-plan 경로로 사용하세요.
@@ -122,17 +125,22 @@ create_document_from_plan(plan).save("annual_plan_teal.hwpx")
 | `paragraph` | `text`, 선택 `role` | 2,000자까지. `role`은 기본 `body`, 출처·가상 예시 안내는 작은 글자의 `caption` |
 | `bullets` | `items` | 문자열 목록 1~20개. 항목당 500자까지 |
 | `table` | `header`, `rows`, 선택 `widths_mm` | 머리글 1~6열, 본문 1~20행. 각 행의 열 수는 머리글과 같아야 함 |
-| `page_break` | 없음 | 다음 본문 블록을 새 쪽에서 시작 |
+| `page_break` | 없음 | 다음 본문 블록을 새 쪽에서 시작. 연속·마지막 쪽 나눔도 요청한 수만큼 문서에 남음 |
 | `summary` | `text`, 선택 `title` | 요지. 기관형은 옅은 배경과 강조선, 정책형은 본문 위계로 구분 |
 | `metrics` | `items`의 `label`, `value`, 선택 `unit`, `note` | 지표 1~4개. `value`는 숫자 또는 짧은 문자열 |
-| `steps` | `items`의 `label`, `detail` | 업무 단계 1~4개. 편집 가능한 도형 안에 단계명과 설명을 표시 |
+| `steps` | `items`의 `label`, `detail` | 업무 단계 1~4개. 편집 가능한 도형 안에 단계명과 설명을 표시. 도형 높이가 65mm를 넘는 긴 설명은 검증 단계에서 오류 |
 | `gantt` | `year`, `rows`, 선택 `title` | 12개월 일정. 과제 1~10개, 연속된 기간과 점검 시점 표시 |
 | `budget` | `items`, 선택 `title` | 예산 1~12항목. 합계와, 집행액을 주면 집행률·잔액 계산 |
 | `comparison` | `items`, `unit`, 선택 `title`, `target_label`, `actual_label` | 지표 1~6개. 두 값을 공통 눈금의 막대로 비교 |
 
 `table.widths_mm`는 열별 실제 너비입니다. 열마다 12mm 이상, 전체 합계 170mm 이하여야
 합니다. 생략하면 170mm를 열 수에 맞춰 균등하게 나눕니다. 이 경로의 표 입력은
-기존 기본 생성 경로의 `columns`·행 객체 문법과 다릅니다.
+기존 기본 생성 경로의 `columns`·행 객체 문법과 다릅니다. 한 행이 한 쪽보다 높아지는
+긴 셀 내용은 문서를 만들기 전 검증 단계에서 오류로 알려 줍니다.
+
+블록의 글자에는 기존 v1 계산식(`{{ commas(3000) }}` → `3,000` 등)을 그대로 쓸 수 있습니다.
+글자 수 제한은 계산식을 펼친 결과에 적용하며, 알 수 없는 함수나 짝이 맞지 않는 `{{ }}`는
+오류입니다.
 
 가상 예시 표시나 출처처럼 보조 설명으로 보여 줄 문단에는 `role: "caption"`을 사용합니다.
 
