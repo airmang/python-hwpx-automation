@@ -6,7 +6,7 @@
   "plugins": [
     {
       "name": "hwpx-plugin",
-      "version": "8.2.0",
+      "version": "8.3.0",
       "source": {
         "source": "git-subdir",
         "url": "https://github.com/airmang/python-hwpx-automation.git",
