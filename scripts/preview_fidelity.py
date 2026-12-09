@@ -96,9 +96,27 @@ def _columns(hwpx: Path) -> dict[int, list[float]]:
     return starts
 
 
-def pdf_lines(path: Path, columns: dict[int, list[float]] | None = None) -> tuple[int, list[Line]]:
+def _natural_spaces(span: dict) -> bool:
+    """Whether *span* is spaces alone at their own width (half an em each): a piece of its line (see
+    :func:`_word_end`)."""
+    text = span["text"]
+    width = span["bbox"][2] - span["bbox"][0]
+    return bool(text) and not text.strip() and 0 < width <= len(text) * span["size"] * 0.55 + 0.5
+
+
+def _word_end(group: list[tuple]) -> float:
+    """Where the text of a line's pieces ends: a space set apart at its own width does not move it on, so the
+    gap a stretched space leaves is measured from the word before it, as in Hancom's PDF (spaces that touch the
+    pieces on both sides join them, however wide they are, as spaces inside a piece do)."""
+    words = [piece[2] for piece in group if _norm(piece[4])]
+    return max(words) if words else group[-1][2]
+
+
+def pdf_lines(path: Path, columns: dict[int, list[float]] | None = None, *, spaces: bool = False
+              ) -> tuple[int, list[Line]]:
     """The text lines of a PDF: pieces standing on one baseline in one column are one line (a justified
-    line's stretched spaces split it into pieces in Hancom's PDF)."""
+    line's stretched spaces split it into pieces in Hancom's PDF). With *spaces*, a span of spaces alone is a
+    piece too (the preview sets its spaces in a font of their own, and Chromium writes them as spans)."""
     import pymupdf
 
     lines: list[Line] = []
@@ -108,7 +126,7 @@ def pdf_lines(path: Path, columns: dict[int, list[float]] | None = None) -> tupl
             for block in page.get_text("dict")["blocks"]:
                 for line in block.get("lines", ()):
                     for span in line["spans"]:
-                        if _norm(span["text"]):
+                        if _norm(span["text"]) or spaces and _natural_spaces(span):
                             x0, _, x1, _ = span["bbox"]
                             baseline = span["origin"][1]
                             top = span["bbox"][1]
@@ -126,12 +144,15 @@ def pdf_lines(path: Path, columns: dict[int, list[float]] | None = None) -> tupl
             for piece in sorted(pieces, key=lambda p: (column(p), round(p[0], 0), p[1])):
                 last = groups[-1][-1] if groups else None
                 if (last is not None and column(last) == column(piece) and abs(last[0] - piece[0]) < 0.8
-                        and piece[1] - last[2] < _JOIN_GAP_MM):
+                        and (piece[1] - _word_end(groups[-1]) < _JOIN_GAP_MM
+                             or piece[1] - last[2] < 0.3 and not (_norm(last[4]) and _norm(piece[4])))):
                     groups[-1].append(piece)
                 else:
                     groups.append([piece])
             for group in groups:
-                group.sort(key=lambda p: p[1])
+                group = sorted((p for p in group if _norm(p[4])), key=lambda p: p[1])
+                if not group:
+                    continue
                 text = " ".join(p[4] for p in group)
                 lines.append(Line(number, text, group[0][1], min(p[3] for p in group)))
         return document.page_count, lines
@@ -210,7 +231,7 @@ def main(argv: list[str] | None = None) -> int:
             preview_pages = preview_pdf(hwpx, out, browser)
             columns = _columns(hwpx)
             hancom_pages, hancom = pdf_lines(pdf, columns)
-            _, preview = pdf_lines(out, columns)
+            _, preview = pdf_lines(out, columns, spaces=True)
             if not args.keep:
                 out.unlink()
             reports.append(compare(hwpx.stem, hancom, hancom_pages, preview, preview_pages))

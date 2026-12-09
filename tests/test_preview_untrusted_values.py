@@ -78,7 +78,7 @@ def test_preview_style_attributes_carry_no_document_supplied_css(tmp_path: Path)
     html = render_layout_preview(_rewrite_member(path, "Contents/header.xml", inject)).html
 
     assert "MARK" not in html
-    assert "url(" not in html
+    assert "url(" not in html.replace(layout_preview._METRICS_FONT_FACE, "")  # the preview's own font only
     assert "position:fixed" not in html.replace(" ", "")
 
 

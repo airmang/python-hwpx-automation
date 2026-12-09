@@ -5,6 +5,7 @@ test_export_text_boxes.py)."""
 
 from __future__ import annotations
 
+import re
 import io
 import json
 from pathlib import Path
@@ -152,7 +153,7 @@ def test_a_text_box_in_a_table_cell_shows_once_in_the_preview() -> None:
     html = render_layout_preview(document.to_bytes()).html
 
     assert html.count("칸상자글") == 1
-    assert html.count("칸 글") == 1
+    assert re.sub(r'<span class="hwpx-m">([^<]*)</span>', r"\1", html).count("칸 글") == 1
 
 
 def test_the_approximate_preview_writes_the_box_text_next_to_the_shape_marker(monkeypatch) -> None:
