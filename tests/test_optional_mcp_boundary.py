@@ -55,8 +55,11 @@ def test_public_module_manifest_freezes_the_complete_shipped_source_surface() ->
     # 212: tool_paths (which arguments name a path; the dispatch checks them first).
     # 214: explicit report design choices and the native report renderer.
     # 215: the preview's metrics font (Hancom's advances for spaces and form symbols).
-    assert manifest["basePublicModuleCount"] == len(base_modules) == 215
-    assert manifest["mcpAdapterModuleCount"] == len(adapter_modules) == 6
+    # 217: the tool bindings and the quality/render handlers import without the
+    # MCP SDK (a browser runtime lists and runs the tools); render_preview still
+    # needs it for the content blocks it returns.
+    assert manifest["basePublicModuleCount"] == len(base_modules) == 217
+    assert manifest["mcpAdapterModuleCount"] == len(adapter_modules) == 4
     assert manifest["frameworkAdapterModuleCount"] == len(framework_modules) == 2
     assert manifest["moduleCount"] == len(all_modules) == 223
     assert manifest["basePublicModuleSha256"] == _digest(base_modules)
@@ -66,11 +69,9 @@ def test_public_module_manifest_freezes_the_complete_shipped_source_surface() ->
     assert all_modules == _source_modules()
     assert adapter_modules == [
         "hwpx_automation.fastmcp_adapter",
-        "hwpx_automation.handlers.quality_render",
         "hwpx_automation.minimal_profile",
         "hwpx_automation.runtime",
         "hwpx_automation.server",
-        "hwpx_automation.tool_bindings",
     ]
     assert [(item["module"], item["extra"]) for item in framework_rows] == [
         ("hwpx_automation.integrations.langchain", "langchain"),
@@ -103,7 +104,7 @@ modules = manifest["basePublicModules"]
 digest = hashlib.sha256(
     ("\n".join(sorted(modules)) + "\n").encode()
 ).hexdigest()
-assert len(modules) == manifest["basePublicModuleCount"] == 215
+assert len(modules) == manifest["basePublicModuleCount"] == 217
 assert digest == manifest["basePublicModuleSha256"]
 for module in modules:
     importlib.import_module(module)

@@ -11,7 +11,6 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Annotated, Any
 
-import mcp.types as mcp_types
 from hwpx import (
     doc_diff as build_hwpx_doc_diff,
 )
@@ -22,7 +21,6 @@ from ..core.document import open_doc
 from ..core.locations import PARAGRAPH_PLACES, PLACE_LABELS
 from .read_export import mask_read_result
 from ..identity import product_identity
-from ..fastmcp_adapter import snapshot_runtime_tools
 from ..office.authoring import (
     inspect_operating_plan_quality as inspect_operating_plan_document_quality,
 )
@@ -37,6 +35,11 @@ from ..office.compliance import (
 )
 from ..preview_output_models import RenderPreviewOutput
 from ..runtime_services import RUNTIME_SERVICES
+
+try:  # the protocol content blocks the render tool returns come with the mcp extra
+    import mcp.types as mcp_types
+except ImportError:  # importing the handlers (and the tool bindings) needs no MCP SDK
+    mcp_types = None
 from ..tool_contract import (
     contract_hash as tool_contract_hash,
 )
@@ -71,6 +74,8 @@ _DEFAULT_FETCH_TIMEOUT_SECONDS = 20.0
 
 def _fastmcp_tool_names() -> list[str]:
     """Return names observed through the isolated FastMCP adapter seam."""
+
+    from ..fastmcp_adapter import snapshot_runtime_tools  # the adapter needs the mcp extra
 
     return list(snapshot_runtime_tools(RUNTIME_SERVICES.require_mcp()))
 
@@ -299,6 +304,10 @@ def render_preview(
     쓰세요. viewer.equationRendering 은 MathML/latex/script 폴백 개수로 충실도
     티어를 정직하게 표면화합니다.
     """
+    if mcp_types is None:
+        raise RuntimeError(
+            "render_preview returns MCP content blocks: install python-hwpx-automation[mcp]"
+        )
     manifest = RUNTIME_SERVICES.ops.render_preview(
         path=filename,
         output_dir=output_dir,
