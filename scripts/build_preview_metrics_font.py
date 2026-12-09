@@ -2,7 +2,8 @@
 
 Hancom lays a space (and a no-break space) out half an em wide unless the character shape asks for the font's
 own space, and the geometric symbols a school form fills its blanks with (○, □, △ ...) a whole em, as
-python-hwpx's estimate counts them. A browser draws the face's own, narrower ones, so a spaced title comes out
+python-hwpx's estimate counts them. An underscore (a blank to write in) is half an em here; the preview moves
+each one to the advance Hancom gives the run's face with letter-spacing. A browser draws the face's own, narrower ones, so a spaced title comes out
 squeezed and a ○ small. This font holds just those characters at Hancom's advances; it stands first in a run's
 ``font-family`` so the other characters still come from the run's own faces.
 
@@ -70,7 +71,14 @@ def _ring(pen):
     _poly(pen, _circle(R * 0.55 - STROKE, clockwise=False))
 
 
+def _underscore(pen):
+    # A low bar a little wider than its advance, so that underscores the preview sets closer or farther
+    # apart (at the advance Hancom gives the run's face, by letter-spacing) still join into one rule.
+    _poly(pen, [(-40, -150), (-40, -95), (580, -95), (580, -150)])
+
+
 SYMBOLS = {
+    "_": _underscore,
     "○": lambda pen: (_poly(pen, _circle(R)), _poly(pen, _circle(R - STROKE, clockwise=False))),
     "●": lambda pen: _poly(pen, _circle(R)),
     "◎": _ring,
@@ -99,7 +107,8 @@ def build() -> bytes:
         draw(pen)
         glyphs[f"uni{ord(ch):04X}"] = pen.glyph()
     fb.setupGlyf(glyphs)
-    metrics = {name: (EM if name.startswith("uni") else EM // 2, 0) for name in names}
+    half = {"space", "nbspace", "uni005F"}
+    metrics = {name: (EM // 2 if name in half else EM, 0) for name in names}
     fb.setupHorizontalMetrics(metrics)
     fb.setupHorizontalHeader(ascent=850, descent=-150)
     fb.setupNameTable({"familyName": "HWPX Preview Metrics", "styleName": "Regular"})

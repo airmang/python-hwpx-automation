@@ -508,3 +508,22 @@ def test_a_highlighter_marks_its_stretch_of_a_line_across_runs() -> None:
 
 def _mm(hwp: int) -> str:
     return f"{hwp * 25.4 / 7200:.2f}mm"
+
+
+def test_a_blank_of_underscores_takes_the_advance_hancom_gives_its_face() -> None:
+    if not hasattr(experimental, "estimate_layout"):
+        pytest.skip("needs the core placement API")
+    measure = pytest.importorskip("hwpx.form_fit.measure")
+    document = HwpxDocument.new()
+    document.add_paragraph("빈칸 ________ 채우기")
+    payload = document.to_bytes()
+    header = etree.fromstring(ZipFile(io.BytesIO(payload)).read("Contents/header.xml"))
+    latin = header.find(f".//{HH}charPr[@id='0']/{HH}fontRef").get("latin")
+    face = header.find(f".//{HH}fontface[@lang='LATIN']/{HH}font[@id='{latin}']").get("face")
+    advance = measure.glyph_advance_em(face, "_") or 0.5
+
+    line, = html.fromstring(render_layout_preview(payload).page_fragments[0]).xpath("//div[@data-text-start]")
+
+    blank, = line.xpath(".//span[@class='hwpx-m'][starts-with(text(), '_')]")
+    assert blank.text == "________"
+    assert f"letter-spacing: {advance - 0.5:.4f}em" in blank.get("style")
