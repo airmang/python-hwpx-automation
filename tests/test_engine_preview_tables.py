@@ -101,15 +101,15 @@ def test_a_table_late_in_a_split_cell_is_drawn_on_the_page_the_engine_sets_it() 
 
     preview = render_layout_preview(payload)
 
-    for row in placed.rows:
+    for row in placed.rows:  # the page drawn at the engine's places: the inner table set apart where it stands
         page = html.fromstring(preview.page_fragments[row.page])
-        cell_markup, = page.xpath(".//table[@data-engine-table='0']/tbody/tr/td")
+        cell_markup, = page.xpath(".//div[@data-engine-table='0']/div[@class='hwpx-engine-cell']")
         engine_lines = row.cells[0].lines_with_tables
         assert [line.text_content() for line in _lines_of(cell_markup)] == [
             line.text for line in engine_lines if not line.tables
         ]
         tables_here = sum(1 for line in engine_lines if line.tables)
-        assert len(cell_markup.xpath(".//table")) == tables_here
+        assert len(page.xpath(".//div[@data-engine-table='1']")) == tables_here
         assert page.text_content().count("안쪽 표의 칸") == tables_here
     assert sum(fragment.count("안쪽 표의 칸") for fragment in preview.page_fragments) == 1
 
@@ -320,25 +320,27 @@ def test_the_later_part_of_a_split_merged_cell_shows_its_own_lines_only() -> Non
     payload = _split_table().to_bytes()
     table, = experimental.estimate_layout(payload).tables
     parts = [
-        (row.page, cell) for row in table.rows for cell in row.cells
+        (row.page, row.row, cell) for row in table.rows for cell in row.cells
         if cell.column == 2 and cell.row_span > 1 and cell.lines
     ]
-    assert len(parts) == 2 and parts[0][1].line_end == parts[1][1].line_start > 0  # one cell, on two pages
+    assert len(parts) == 2 and parts[0][2].line_end == parts[1][2].line_start > 0  # one cell, on two pages
 
     preview = render_layout_preview(payload)
 
     shown = []
-    for page, placed in parts:
-        cell, = html.fromstring(preview.page_fragments[page]).xpath(".//td[@rowspan][.//div[@data-text-start]]")
-        lines = [line.text_content() for line in _lines_of(cell)]
-        assert lines == [line.text for line in placed.lines]
-        shown += lines
-        assert _css(cell, "vertical-align") == ("top" if placed.line_start else "middle")
+    for page, row, placed in parts:  # each part's lines stand where the engine sets them in it (core 7.3.1)
+        cell, = html.fromstring(preview.page_fragments[page]).xpath(
+            f".//div[@class='hwpx-engine-cell'][@data-engine-column='2'][@data-engine-row='{row}']")
+        lines = _lines_of(cell)
+        assert [line.text_content() for line in lines] == [line.text for line in placed.lines]
+        tops = [int(line.get("data-engine-top")) for line in lines]
+        assert tops == sorted(tops) and len(set(tops)) == len(tops)
+        shown += [line.text_content() for line in lines]
     assert shown == [f"합친 칸의 {index + 1}째 줄" for index in range(40)]  # every line once, in order
     for page, fragment in enumerate(preview.page_fragments):
-        rows = html.fromstring(fragment).xpath(".//tr[@data-engine-row]")
-        assert [(int(row.get("data-engine-row")), row.get("data-engine-repeated")) for row in rows] == [
+        cells = html.fromstring(fragment).xpath(".//div[@class='hwpx-engine-cell'][@data-engine-row]")
+        assert {(int(cell.get("data-engine-row")), cell.get("data-engine-repeated")) for cell in cells} == {
             (row.row, str(int(row.repeated))) for row in table.rows if row.page == page
-        ]
+        }
     assert any(row.repeated for row in table.rows)  # the header row comes again on the second page, marked
     assert not any("이어지는" in fragment for fragment in preview.page_fragments)
