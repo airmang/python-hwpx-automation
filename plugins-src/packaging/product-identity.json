@@ -6,10 +6,10 @@
     "candidate": {
       "pythonHwpx": "7.3.1",
       "canonicalDistribution": "python-hwpx-automation",
-      "canonicalAutomation": "8.3.0",
+      "canonicalAutomation": "8.3.1",
       "compatibilityDistribution": "hwpx-mcp-server",
-      "compatibility": "8.3.0",
-      "plugin": "8.3.0",
+      "compatibility": "8.3.1",
+      "plugin": "8.3.1",
       "contractHash": "4e596c1766fce332"
     },
     "currentPublic": {
@@ -66,7 +66,7 @@
       "hostConfigKey": "hwpx",
       "hostConfigKeyKind": "local-alias",
       "launcherPath": "scripts/hwpx-automation-mcp",
-      "currentVersion": "8.3.0",
+      "currentVersion": "8.3.1",
       "minimumCompatibleVersion": "7.2.0",
       "maturity": "not-declared",
       "mcpExtra": "mcp",
@@ -81,7 +81,7 @@
       "repository": "hwpx-plugins",
       "installedPluginId": "hwpx-plugin",
       "installedSkillName": "hwpx",
-      "currentVersion": "8.3.0",
+      "currentVersion": "8.3.1",
       "minimumCompatibleVersion": "2.0.0",
       "maturity": "not-declared"
     }
@@ -108,13 +108,13 @@
   ],
   "verifiedStack": {
     "pythonHwpx": "7.3.1",
-    "automation": "8.3.0",
-    "plugin": "8.3.0",
+    "automation": "8.3.1",
+    "plugin": "8.3.1",
     "contractHash": "4e596c1766fce332",
     "verifiedAt": "2026-09-28"
   },
   "installConstraint": {
     "core": "python-hwpx[preview]>=7.3.1,<8",
-    "automation": "python-hwpx-automation[mcp,oracle,preview]>=8.3.0,<9"
+    "automation": "python-hwpx-automation[mcp,oracle,preview]>=8.3.1,<9"
   }
 }
