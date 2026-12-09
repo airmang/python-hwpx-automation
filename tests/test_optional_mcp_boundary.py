@@ -54,10 +54,11 @@ def test_public_module_manifest_freezes_the_complete_shipped_source_surface() ->
     # 211: masking (whether a call is served masked; the one way a text is cut for output).
     # 212: tool_paths (which arguments name a path; the dispatch checks them first).
     # 214: explicit report design choices and the native report renderer.
-    assert manifest["basePublicModuleCount"] == len(base_modules) == 214
+    # 215: the preview's metrics font (Hancom's advances for spaces and form symbols).
+    assert manifest["basePublicModuleCount"] == len(base_modules) == 215
     assert manifest["mcpAdapterModuleCount"] == len(adapter_modules) == 6
     assert manifest["frameworkAdapterModuleCount"] == len(framework_modules) == 2
-    assert manifest["moduleCount"] == len(all_modules) == 222
+    assert manifest["moduleCount"] == len(all_modules) == 223
     assert manifest["basePublicModuleSha256"] == _digest(base_modules)
     assert manifest["mcpAdapterModuleSha256"] == _digest(adapter_modules)
     assert manifest["frameworkAdapterModuleSha256"] == _digest(framework_modules)
@@ -102,7 +103,7 @@ modules = manifest["basePublicModules"]
 digest = hashlib.sha256(
     ("\n".join(sorted(modules)) + "\n").encode()
 ).hexdigest()
-assert len(modules) == manifest["basePublicModuleCount"] == 214
+assert len(modules) == manifest["basePublicModuleCount"] == 215
 assert digest == manifest["basePublicModuleSha256"]
 for module in modules:
     importlib.import_module(module)
