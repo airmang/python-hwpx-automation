@@ -406,9 +406,15 @@ def _collect_style_maps(header: ET.Element | None) -> dict[str, dict[str, Any]]:
 
     for node in header.findall(f".//{_HH}paraPr"):
         para[node.get("id", "")] = _parse_para_style(node)
+    faces = _font_faces(header)
     for node in header.findall(f".//{_HH}charPr"):
         underline = node.find(f"{_HH}underline")
+        font_ref = node.find(f"{_HH}fontRef")
         chars[node.get("id", "")] = {
+            "font_family": _font_family(
+                faces.get("HANGUL", {}).get(font_ref.get("hangul", "")) if font_ref is not None else None,
+                faces.get("LATIN", {}).get(font_ref.get("latin", "")) if font_ref is not None else None,
+            ),
             "font_size_pt": _char_height_to_pt(node.get("height")),
             "color": _css_color(node.get("textColor")),
             "bold": node.find(f"{_HH}bold") is not None,
@@ -419,6 +425,45 @@ def _collect_style_maps(header: ET.Element | None) -> dict[str, dict[str, Any]]:
     for node in header.findall(f".//{_HH}borderFill"):
         borders[node.get("id", "")] = _parse_border_fill(node)
     return {"para": para, "char": chars, "border": borders}
+
+
+#: Fallbacks after a run's own faces, by the look of its Hangul face: Hancom's own fonts first (installed with
+#: 한/글), then the common system and web fonts of the same kind.
+_SERIF_FALLBACK = ("'HCR Batang', '함초롬바탕', 'Noto Serif KR', 'Nanum Myeongjo', 'AppleMyungjo', "
+                   "'Batang', serif")
+_SANS_FALLBACK = ("'HCR Dotum', '함초롬돋움', 'Malgun Gothic', 'Apple SD Gothic Neo', 'Noto Sans KR', "
+                  "'Nanum Gothic', sans-serif")
+_SERIF_HINTS = ("바탕", "명조", "궁서", "batang", "myeongjo", "myungjo", "gungsuh", "serif", "times", "georgia")
+_FONT_NAME_UNSAFE = re.compile(r"""['"\\;:<>{}()\[\]/\x00-\x1f\x7f]""")
+
+
+def _font_faces(header: ET.Element) -> dict[str, dict[str, str]]:
+    """The faces of each language's font list (``hh:fontface@lang``): font ``id`` -> face name."""
+    faces: dict[str, dict[str, str]] = {}
+    for fontface in header.findall(f".//{_HH}fontface"):
+        names = faces.setdefault(fontface.get("lang", ""), {})
+        for font in fontface.findall(f"{_HH}font"):
+            face = font.get("face")
+            if face:
+                names[font.get("id", "")] = face
+    return faces
+
+
+def _safe_font_name(face: str | None) -> str | None:
+    """A face name fit to stand quoted in CSS: what could end the string or the declaration is dropped."""
+    if not face:
+        return None
+    cleaned = _FONT_NAME_UNSAFE.sub("", face).strip()[:64]
+    return cleaned or None
+
+
+def _font_family(hangul: str | None, latin: str | None) -> str | None:
+    """The CSS ``font-family`` of a run: its Hangul face, its Latin face, then fonts of the same kind."""
+    names = [name for name in dict.fromkeys((_safe_font_name(hangul), _safe_font_name(latin))) if name]
+    if not names:
+        return None
+    serif = any(hint in names[0].lower() for hint in _SERIF_HINTS)
+    return ", ".join([f"'{name}'" for name in names] + [_SERIF_FALLBACK if serif else _SANS_FALLBACK])
 
 
 def _parse_para_style(node: ET.Element) -> dict[str, Any]:
@@ -451,6 +496,16 @@ def _parse_para_style(node: ET.Element) -> dict[str, Any]:
     }
 
 
+#: The CSS line a border side's ``type`` is drawn as (the nearest CSS has); another kind is drawn solid.
+_BORDER_LINE_STYLES = {
+    "SOLID": "solid", "DOT": "dotted", "CIRCLE": "dotted", "DASH": "dashed", "LONG_DASH": "dashed",
+    "DASH_DOT": "dashed", "DASH_DOT_DOT": "dashed", "DOUBLE_SLIM": "double", "SLIM_THICK": "double",
+    "THICK_SLIM": "double", "SLIM_THICK_SLIM": "double", "DOUBLE_WAVE": "double",
+}
+#: The narrowest a doubled border is drawn (mm): at less a browser draws one line.
+_DOUBLE_MIN_MM = 0.8
+
+
 def _parse_border_fill(node: ET.Element) -> dict[str, Any]:
     sides: dict[str, str] = {}
     for side, tag in {
@@ -463,9 +518,13 @@ def _parse_border_fill(node: ET.Element) -> dict[str, Any]:
         if border is None or (border.get("type") or "NONE").upper() == "NONE":
             sides[side] = "none"
             continue
+        kind = (border.get("type") or "SOLID").upper()
         width = _css_border_width(border.get("width"))
         color = _css_color(border.get("color"))
-        sides[side] = f"{width} solid {color}"
+        style = _BORDER_LINE_STYLES.get(kind, "solid")
+        if style == "double":  # two lines and the room between them: a browser draws them from 3px up
+            width = f"{max(float(width[:-2]), _DOUBLE_MIN_MM):.2f}mm"
+        sides[side] = f"{width} {style} {color}"
 
     fill = "transparent"
     win_brush = node.find(f".//{_HC}winBrush")
@@ -657,11 +716,65 @@ def _render_shape(shape: ET.Element, *, captions: bool = True) -> str:
     return _render_object_marker("도형") + (f'<span class="hwpx-shape-text">{text}</span>' if lines else "")
 
 
+#: The pictures of the document being drawn (``binaryItemIDRef`` -> (MIME type, bytes)), for what is drawn the
+#: approximate way (a header or footer drawn whole, a paragraph without engine lines): a picture there shows
+#: its own image, as Hancom does, instead of a marker.
+_PICTURES: ContextVar[Mapping[str, tuple[str, bytes]] | None] = ContextVar("_PICTURES", default=None)
+_FLOATING_WRAPS = frozenset({"IN_FRONT_OF_TEXT", "BEHIND_TEXT"})
+
+
+def _signed_hwp(value: str | None) -> int:
+    """An HWPUNIT offset as written (an unsigned 32-bit number standing for a negative one past 2**31)."""
+    number = _safe_int(value)
+    return number - 2**32 if number >= 2**31 else number
+
+
+def _picture_size(picture: ET.Element) -> tuple[int, int] | None:
+    """A picture's drawn width and height (HWPUNIT): ``hp:curSz``, else ``hp:sz``."""
+    for name in ("curSz", "sz"):
+        node = picture.find(f"{_HP}{name}")
+        if node is not None:
+            width, height = _safe_int(node.get("width")), _safe_int(node.get("height"))
+            if width > 0 and height > 0:
+                return width, height
+    return None
+
+
+def _inline_picture(picture: ET.Element, label: str) -> str | None:
+    """A picture drawn as its own image at its size, or ``None`` when its bytes or size are not at hand.
+
+    One set as a character stands in the text; one in front of or behind the text stands at its offset
+    from where its holder is drawn (an approximate place), taking no room."""
+    images = _PICTURES.get()
+    image = picture.find(f".//{_HC}img")
+    asset = images.get(image.get("binaryItemIDRef", "")) if images and image is not None else None
+    size = _picture_size(picture)
+    if asset is None or size is None:
+        return None
+    position = picture.find(f"{_HP}pos")
+    floating = (position is not None and position.get("treatAsChar") != "1"
+                and picture.get("textWrap") in _FLOATING_WRAPS)
+    css: dict[str, str | None] = {"width": _fmt_mm(_hwp_to_mm(size[0])), "height": _fmt_mm(_hwp_to_mm(size[1]))}
+    if floating and position is not None:
+        css.update({
+            "position": "absolute",
+            "left": _fmt_mm(_hwp_to_mm(_signed_hwp(position.get("horzOffset")))),
+            "top": _fmt_mm(_hwp_to_mm(_signed_hwp(position.get("vertOffset")))),
+            "z-index": "-1" if picture.get("textWrap") == "BEHIND_TEXT" else None,
+        })
+    else:
+        css["vertical-align"] = "bottom"
+    encoded = base64.b64encode(asset[1]).decode("ascii")
+    return (f'<img class="hwpx-inline-picture" alt="{html.escape(label)}" style="{_style_attr(css)}" '
+            f'src="data:{asset[0]};base64,{encoded}">')
+
+
 def _render_inline_object(child: ET.Element, counter: _ObjectCounter) -> str:
     if child.tag == _EQUATION_TAG:
         return _render_equation_element(child)
     if child.tag == _PICTURE_TAG:
-        return _render_object_marker(f"그림 {counter.next_picture()}")
+        label = f"그림 {counter.next_picture()}"
+        return _inline_picture(child, label) or _render_object_marker(label)
     if child.tag == _OLE_TAG:
         return _render_object_marker("개체")
     if child.tag in _SHAPE_TAGS:
@@ -994,6 +1107,7 @@ def _render_inline_runs(
 
 def _character_css(char: Mapping[str, Any], *, extended: bool) -> str:
     return _style_attr({
+        "font-family": char.get("font_family"),
         "font-size": _fmt_pt(char.get("font_size_pt", 10.0)),
         "color": char.get("color", "#000000"),
         "font-weight": "bold" if extended and char.get("bold") else None,
@@ -3943,11 +4057,127 @@ def _render_engine_preview(
     labels = _Labels.of(document, styles["char"])
     token = _LABELS.set(labels)
     tabs = _TAB_ISSUES.set(Counter())
+    pictures = _PICTURES.set(None)
     try:
         return _draw_engine_preview(document, layout, mode, title, styles, warnings, parts, labels)
     finally:
+        _PICTURES.reset(pictures)
         _TAB_ISSUES.reset(tabs)
         _LABELS.reset(token)
+
+
+#: How many places an inline control (a table, a picture, a section or column definition, a field mark) or a tab
+#: takes in Hancom's line text positions (``LinePlacement.text_start``/``text_end``).
+_CONTROL_PLACES = 8
+#: Marks in a run's text that take no text position (a highlight's start and end).
+_NO_PLACE_MARKS = frozenset({"markpenBegin", "markpenEnd"})
+_SEATED_INLINE_TABLE = ("table", "table set as a character stands on its engine line: its place in the line is derived")
+_UNMEASURED_INLINE = frozenset({"inline table origin not measured"})
+
+
+def _local_name(tag: Any) -> str:
+    return tag.rsplit("}", 1)[-1] if isinstance(tag, str) else ""
+
+
+def _text_places(node: ET.Element) -> int:
+    """The text positions an ``hp:t`` takes: a character one (past the Basic Multilingual Plane two), a tab eight."""
+    count = 0
+    for text in (node.text,):
+        count += sum(2 if ord(ch) > 0xFFFF else 1 for ch in text or "")
+    for child in node:
+        name = _local_name(child.tag)
+        if name == "tab":
+            count += _CONTROL_PLACES
+        elif name not in _NO_PLACE_MARKS:
+            count += 1
+        count += sum(2 if ord(ch) > 0xFFFF else 1 for ch in child.tail or "")
+    return count
+
+
+def _inline_places(paragraph: ET.Element) -> dict[Any, int]:
+    """Where each object or table a paragraph's runs hold starts in Hancom's line text positions, by ``id``.
+
+    Text takes a position a character, a tab eight; every control (a section or column definition, a header,
+    a field mark, a table, a picture, a drawing) eight, as Hancom counts them in ``hp:lineseg@textpos``. Keyed
+    by the element itself (an lxml proxy keeps its identity only while it is referenced)."""
+    places: dict[Any, int] = {}
+    place = 0
+    for run in paragraph.findall(f"{_HP}run"):
+        for child in run:
+            name = _local_name(child.tag)
+            if name == "t":
+                place += _text_places(child)
+            elif name == "ctrl":
+                place += _CONTROL_PLACES * max(1, len(child))
+            else:
+                if child.tag in _OBJECT_TAGS or child.tag in (f"{_HP}tbl", f"{_HP}switch"):
+                    places[child] = place
+                for inner in child.iter():
+                    if inner is not child and (inner.tag in _OBJECT_TAGS or inner.tag == f"{_HP}tbl"):
+                        places.setdefault(inner, place)
+                place += _CONTROL_PLACES
+    return places
+
+
+def _unmeasured_edge(reason: str) -> bool:
+    return reason in _UNMEASURED_INLINE or reason.startswith("table left edge not measured")
+
+
+def _seated_inline_table(table: ET.Element, placed: Any, lines: tuple[Any, ...], places: Mapping[Any, int],
+                         styles: Mapping[str, Any], paragraph: ET.Element) -> Any:
+    """An inline table's placement with the row tops and left edges the engine leaves out, taken from its line.
+
+    A table set as a character (``hp:pos@treatAsChar``) alone on a line is that line: the engine gives the
+    line's top and height, and the rows' heights. Where the engine leaves out the rows' tops, the table stands
+    on the line's foot (its bottom outer margin above it). Its left edge is where the paragraph's alignment
+    puts it across the line; a table wider than its line with its outer margins starts at the line's left
+    edge after its left margin whatever the alignment, as Hancom sets it (seen in its PDFs). A line without
+    a left edge of its own starts at the column's. Anything else (text or another object on its line, rows on
+    two pages, rows the engine places) keeps the engine's placement as it is."""
+    if not placed.rows or not any(_unmeasured_edge(reason) for reason in placed.unavailable):
+        return placed
+    if any(row.x is not None for row in placed.rows):
+        return placed
+    given_tops = all(row.top is not None for row in placed.rows)
+    if not given_tops and any(row.top is not None for row in placed.rows):
+        return placed
+    place = places.get(table)
+    if place is None:
+        return placed
+    bounded = [line for line in lines if None not in (line.text_start, line.text_end)]
+    if bounded:
+        line = next((line for line in bounded if line.text_start <= place < line.text_end), None)
+        if line is None or line.text != "" or None in (line.top, line.height):
+            return placed
+        if sum(1 for other in places.values() if line.text_start <= other < line.text_end) != 1:
+            return placed
+    else:  # a paragraph holding only the table (and controls): its line is the one its rows start on
+        if not given_tops or sum(1 for run in paragraph.findall(f"{_HP}run") for child in run
+                                 if child.tag in _OBJECT_TAGS or child.tag in (f"{_HP}tbl", f"{_HP}switch")) != 1:
+            return placed
+        first = min(row.top for row in placed.rows)
+        line = next((line for line in lines if None not in (line.top, line.height)
+                     and line.top <= first < line.top + line.height), None)
+        if line is None:
+            return placed
+    if any(row.page != line.position.page or row.column != line.position.column for row in placed.rows):
+        return placed
+    margin = table.find(f"{_HP}outMargin")
+    margins = {side: _safe_int(margin.get(side) if margin is not None else None) for side in
+               ("left", "right", "top", "bottom")}
+    size = table.find(f"{_HP}sz")
+    height = max(row.table_offset + row.height for row in placed.rows)
+    width = _safe_int(size.get("width") if size is not None else None) or max(
+        (cell.x + cell.width for row in placed.rows for cell in row.cells
+         if cell.x is not None and cell.width is not None), default=0)
+    top = max(line.top, line.top + line.height - margins["bottom"] - height)
+    align = styles["para"].get(paragraph.get("paraPrIDRef") or "0", {}).get("align", "left")
+    room = (line.width - width - margins["left"] - margins["right"]) if line.width is not None else 0
+    shift = room / 2 if align == "center" else room if align == "right" else 0
+    x = int((line.x or 0) + margins["left"] + max(0, shift))
+    rows = tuple(replace(row, top=row.top if given_tops else top + row.table_offset, x=x) for row in placed.rows)
+    unavailable = tuple(reason for reason in placed.unavailable if not _unmeasured_edge(reason))
+    return replace(placed, rows=rows, unavailable=unavailable + (_SEATED_INLINE_TABLE[1],))
 
 
 def _draw_engine_preview(
@@ -3974,8 +4204,8 @@ def _draw_engine_preview(
     areas_by_paragraph: dict[tuple[int, int], dict[int, list[Any]]] = {}
     for area in getattr(layout, "areas", ()):
         areas_by_paragraph.setdefault((area.section, area.paragraph), {}).setdefault(area.area, []).append(area)
-    fill_pictures = any(border["fill_picture"] is not None for border in styles["border"].values())
-    images = _picture_sources(document, parts) if objects_by_paragraph or fill_pictures else {}
+    images = _picture_sources(document, parts)
+    _PICTURES.set(images)
     section_starts: dict[int, int] = {}
     for page in layout.pages:
         section_starts.setdefault(page.section, page.page)
@@ -4003,9 +4233,10 @@ def _draw_engine_preview(
             first_on.setdefault(line.position.page, line)
         home = placed.lines[0].position.page if placed.lines else section_starts[key[0]]
         table_results = tables_by_paragraph.get(key, {})
+        places = _inline_places(paragraph)
         table_placements = {
-            table: table_results[index] for index, table in enumerate(paragraph.iter(f"{_HP}tbl"))
-            if index in table_results
+            table: _seated_inline_table(table, table_results[index], tuple(visible), places, styles, paragraph)
+            for index, table in enumerate(paragraph.iter(f"{_HP}tbl")) if index in table_results
         }
         objects = objects_by_paragraph.get(key, {})
         areas = areas_by_paragraph.get(key, {})
@@ -4024,13 +4255,15 @@ def _draw_engine_preview(
             area_margins[key[0]],
             numbering,
         )
-        without_text_range = [line for line in visible if line.text is None]
+        text = _paragraph_text(paragraph)
+        # A paragraph with no text (its objects and controls only) has nothing to draw on its lines: a line
+        # the engine gives no text range is then only room its objects take.
+        without_text_range = [line for line in visible if line.text is None] if text else []
         missing_pages = {line.position.page for line in without_text_range}
         flow_pages.update(missing_pages)
-        text = _paragraph_text(paragraph)
         uncovered = bool(
             placed.lines and not without_text_range
-            and _characters(text) - _characters("".join(line.text for line in visible))
+            and _characters(text) - _characters("".join(line.text or "" for line in visible))
         )
         fallback = (without_text_range or not placed.lines or uncovered) and text
         shown: list[_PlacedLine] = []
