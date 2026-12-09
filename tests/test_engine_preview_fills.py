@@ -106,7 +106,7 @@ def test_pattern_gradient_and_picture_cell_fills_are_reduced_and_counted(monkeyp
     fills = [_fill(cell) for cell in _cells(preview.page_fragments[0], drawn)]
     # the pattern's face colour, the mean of the gradient's two stops, nothing for a picture or a bare pattern
     assert fills == ["#203050", "#203858", "#203858", "transparent", "transparent"]
-    assert "url(" not in preview.html
+    assert "url(" not in preview.html.replace(layout_preview._METRICS_FONT_FACE, "")
     limitations = _limitations(preview)
     assert limitations["table-cell", "cell fill pattern or gradient is drawn as one colour"] == 3
     assert limitations["table-cell", "cell fill picture is not drawn"] == 1

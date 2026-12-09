@@ -111,7 +111,7 @@ def test_a_table_late_in_a_split_cell_is_drawn_on_the_page_the_engine_sets_it() 
         tables_here = sum(1 for line in engine_lines if line.tables)
         assert len(page.xpath(".//div[@data-engine-table='1']")) == tables_here
         assert page.text_content().count("안쪽 표의 칸") == tables_here
-    assert sum(fragment.count("안쪽 표의 칸") for fragment in preview.page_fragments) == 1
+    assert sum(html.fromstring(fragment).text_content().count("안쪽 표의 칸") for fragment in preview.page_fragments) == 1
 
 
 # --- b) cells of placed rows: alignment, row height, lines that never overlap

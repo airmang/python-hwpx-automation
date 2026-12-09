@@ -271,7 +271,7 @@ def test_engine_line_renders_each_original_run_style() -> None:
     page = html.fromstring(preview.page_fragments[0])
     line, = [item for item in page.xpath(".//div[@class='hwpx-engine-line']") if item.text_content()]
     plain, styled, tail = line.findall("span")
-    assert [plain.text, styled.text, tail.text] == ["기본 🙂", "강조", "마침"]
+    assert [plain.text_content(), styled.text_content(), tail.text_content()] == ["기본 🙂", "강조", "마침"]
     assert all(piece in styled.get("style") for piece in (
         "font-size: 18.00pt", "color: #CC0000", "font-weight: bold",
         "font-style: italic", "text-decoration-line: underline",
@@ -324,7 +324,7 @@ def test_the_preview_reads_the_parts_python_hwpx_opened(tmp_path, monkeypatch) -
     for source, text in ((hwp, "한글 5.0 형식"), (hwp.read_bytes(), "한글 5.0 형식"), (document.to_bytes(), "꾸러미로")):
         preview = render_layout_preview(source)
         assert preview.fidelity_tier == "engine-estimated-pagination" and len(preview.pages) == 1
-        assert text in preview.html
+        assert text in re.sub(r'<span class="hwpx-m">([^<]*)</span>', r"\1", preview.html)  # spaces stand in spans of their own
 
 
 def test_what_an_hwp_source_lost_in_conversion_is_named(tmp_path, monkeypatch) -> None:
@@ -418,3 +418,93 @@ def test_a_declined_document_shows_a_table_set_right_in_its_section(mode: str, m
     monkeypatch.setattr(layout_preview, "_render_table", lambda *args, **kwargs: "")
     without = render_layout_preview(payload, mode=mode).page_fragments[0]
     assert re.sub(r'<table class="hwpx-table".*?</tbody></table>', "", page, flags=re.S) == without
+
+
+def test_broken_lines_of_a_justified_paragraph_spread_but_its_last_line_does_not() -> None:
+    if not hasattr(experimental, "estimate_layout"):
+        pytest.skip("needs the core placement API")
+    document = HwpxDocument.new()
+    document.add_paragraph("양쪽 정렬 문단이 여러 줄로 나뉘는지 봅니다. " * 6)
+
+    preview = render_layout_preview(document.to_bytes())
+
+    lines = html.fromstring(preview.page_fragments[0]).xpath("//div[@data-text-start]")
+    assert len(lines) > 1
+    assert all("text-align: justify" in line.get("style") for line in lines)
+    assert ["text-align-last: justify" in line.get("style") for line in lines] == [True] * (len(lines) - 1) + [False]
+
+
+def test_spaces_and_form_symbols_take_hancoms_advances_and_spacing_its_share_of_the_em() -> None:
+    if not hasattr(experimental, "estimate_layout"):
+        pytest.skip("needs the core placement API")
+    document = HwpxDocument.new()
+    document.add_paragraph("가 정 ○○ □")
+    payload = document.to_bytes()
+    header = etree.fromstring(ZipFile(io.BytesIO(payload)).read("Contents/header.xml"))
+    spacing = header.find(f".//{HH}charPr[@id='0']/{HH}spacing")
+    output = io.BytesIO()
+    with ZipFile(io.BytesIO(payload)) as source, ZipFile(output, "w") as target:
+        for member in source.namelist():
+            data = source.read(member)
+            if member == "Contents/header.xml" and spacing is not None:
+                spacing.set("hangul", "10")
+                data = etree.tostring(header, xml_declaration=True, encoding="UTF-8")
+            target.writestr(member, data)
+
+    preview = render_layout_preview(output.getvalue())
+
+    assert "@font-face { font-family: 'HWPX Preview Metrics'" in preview.html
+    line = html.fromstring(preview.page_fragments[0]).xpath("//div[@data-text-start]")[0]
+    assert "".join(line.itertext()).startswith("가 정 ○○ □")
+    marked = "".join(span.text for span in line.xpath(".//span[@class='hwpx-m']"))
+    assert marked.replace(" ", "") == "○○□" and marked.count(" ") == 3
+    if spacing is not None:
+        assert "letter-spacing: 0.1em" in preview.page_fragments[0]
+
+
+def test_an_object_set_as_a_character_keeps_its_room_in_the_line_and_its_text_stands_inside_it() -> None:
+    if not hasattr(experimental, "estimate_layout"):
+        pytest.skip("needs the core placement API")
+    document = HwpxDocument.new()
+    paragraph = document.add_paragraph("")
+    document.shapes.add_ellipse(1700, 1700, fill_color="#3B5B8A", paragraph=paragraph).set_draw_text("1")
+    paragraph.add_run(" 제목 글자")
+    payload = document.to_bytes()
+    placed, = experimental.estimate_layout(payload).objects
+
+    page = html.fromstring(render_layout_preview(payload).page_fragments[0])
+
+    line, = [item for item in page.xpath("//div[@class='hwpx-engine-line']") if item.text_content().strip()]
+    room, = line.xpath(".//span[@class='hwpx-inline-room']")
+    assert f"width: {_mm(placed.width)}" in room.get("style")
+    assert line.text_content() == " 제목 글자"  # the room holds no text: it stands before the text it precedes
+    box, = page.xpath("//div[@class='hwpx-box-text']")
+    assert "justify-content: flex-start" in box.get("style") or "justify-content: center" in box.get("style")
+    assert box.text_content() == "1"
+
+
+def test_a_highlighter_marks_its_stretch_of_a_line_across_runs() -> None:
+    if not hasattr(experimental, "estimate_layout"):
+        pytest.skip("needs the core placement API")
+    document = HwpxDocument.new()
+    paragraph = document.add_paragraph("앞 강조")
+    paragraph.add_run("함 뒤")
+    output = io.BytesIO()
+    with ZipFile(io.BytesIO(document.to_bytes())) as source, ZipFile(output, "w") as target:
+        for member in source.namelist():
+            data = source.read(member)
+            if member == "Contents/section0.xml":
+                data = (data.decode().replace("<hp:t>앞 강조</hp:t>", '<hp:t>앞 <hp:markpenBegin color="#CFE0F3"/>강조</hp:t>')
+                        .replace("<hp:t>함 뒤</hp:t>", "<hp:t>함<hp:markpenEnd/> 뒤</hp:t>").encode())
+            target.writestr(member, data)
+
+    page = html.fromstring(render_layout_preview(output.getvalue()).page_fragments[0])
+
+    line, = [item for item in page.xpath("//div[@class='hwpx-engine-line']") if item.text_content().strip()]
+    marked = "".join(span.text_content() for span in line.xpath("./span[contains(@style, 'background-color: #CFE0F3')]"))
+    assert marked == "강조함"
+    assert line.text_content() == "앞 강조함 뒤"
+
+
+def _mm(hwp: int) -> str:
+    return f"{hwp * 25.4 / 7200:.2f}mm"
