@@ -1,10 +1,10 @@
 {
   "schemaVersion": "python-hwpx-automation.public-modules/v1",
-  "scope": "All Python modules shipped by the canonical distribution. Base-public modules must import without the optional MCP SDK; the six adapter modules require the mcp extra by design, and the two framework adapters require their framework's extra (langchain, llamaindex).",
+  "scope": "All Python modules shipped by the canonical distribution. Base-public modules must import without the optional MCP SDK; the four adapter modules require the mcp extra by design, and the two framework adapters require their framework's extra (langchain, llamaindex).",
   "moduleCount": 223,
   "moduleSha256": "b0e5f888ec3d517c432cc9cbdfa0d4122d0b8d1ec8beee414c4c2d3cc8ad2ca9",
-  "basePublicModuleCount": 215,
-  "basePublicModuleSha256": "591cecfdd72f1122d76c3d7a6eb9b6ec314ae6889a64b63a4268421ab5da7239",
+  "basePublicModuleCount": 217,
+  "basePublicModuleSha256": "ecc933da755fa0a52173b2291d6ba62ba6541e61d65a4aba4b83181eb90f83b7",
   "basePublicModules": [
     "hwpx_automation",
     "hwpx_automation.__main__",
@@ -44,6 +44,7 @@
     "hwpx_automation.handlers.content_edit",
     "hwpx_automation.handlers.form_fill",
     "hwpx_automation.handlers.layout_style",
+    "hwpx_automation.handlers.quality_render",
     "hwpx_automation.handlers.read_export",
     "hwpx_automation.handlers.specialized",
     "hwpx_automation.handlers.tracked_changes",
@@ -198,6 +199,7 @@
     "hwpx_automation.runtime_services",
     "hwpx_automation.save_dates",
     "hwpx_automation.storage",
+    "hwpx_automation.tool_bindings",
     "hwpx_automation.tool_contract",
     "hwpx_automation.tool_paths",
     "hwpx_automation.upstream",
@@ -222,16 +224,12 @@
     "hwpx_automation.workflow.store",
     "hwpx_automation.workspace"
   ],
-  "mcpAdapterModuleCount": 6,
-  "mcpAdapterModuleSha256": "e5bdf1f895f4a7169842405ec65f02d5751f467baa95c4f1da4a2055a4b88c45",
+  "mcpAdapterModuleCount": 4,
+  "mcpAdapterModuleSha256": "55f0b6756bf0d3eb0f5c37fad5b9eebbb00d3fcd0c5572958f0fc529c1c162e3",
   "mcpAdapterModules": [
     {
       "module": "hwpx_automation.fastmcp_adapter",
       "reason": "Imports FastMCP protocol types and implements the adapter boundary."
-    },
-    {
-      "module": "hwpx_automation.handlers.quality_render",
-      "reason": "Returns MCP protocol content blocks from adapter-facing quality handlers."
     },
     {
       "module": "hwpx_automation.minimal_profile",
@@ -244,10 +242,6 @@
     {
       "module": "hwpx_automation.server",
       "reason": "Starts the optional MCP transport."
-    },
-    {
-      "module": "hwpx_automation.tool_bindings",
-      "reason": "Binds pure ToolSpec data to FastMCP runtime handlers."
     }
   ],
   "frameworkAdapterModuleCount": 2,

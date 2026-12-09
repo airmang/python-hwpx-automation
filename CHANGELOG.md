@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+### Changed
+
+- `hwpx_automation.tool_bindings`와 `handlers.quality_render`를 MCP SDK 없이 import할 수 있다(공개 모듈 목록에서 MCP 어댑터 6개 →
+  4개, 기본 공개 모듈 215 → 217). 브라우저(Pyodide)처럼 mcp가 없는 곳에서도 도구 목록(`TOOL_SPECS`)과 도구 실행 바인딩을 읽는다.
+  `render_preview` 도구만은 MCP 콘텐츠 블록을 돌려주므로 mcp가 없으면 설치 안내와 함께 거절한다.
+
 ### Fixed
 
 - 레이아웃 미리보기: 빈칸 밑줄(`_`)을 그 글자의 영문 글꼴에서 한/글이 쓰는 폭(python-hwpx 글자 폭 표, 장평·자간 반영)으로 그린다.
