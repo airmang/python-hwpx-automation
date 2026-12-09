@@ -99,6 +99,12 @@ def test_paragraphs_that_hold_tables_or_shapes_use_single_percent_line_spacing(t
     for name in ("plan.json", "report.json"):
         path = tmp_path / name.replace(".json", ".hwpx")
         data = json.loads((showcase / name).read_text(encoding="utf-8"))
+        if name == "report.json":  # its budget totals are {budget.*} marks that the example's build.py fills
+            import importlib.util
+            spec = importlib.util.spec_from_file_location("design_showcase_build", showcase / "build.py")
+            build = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(build)
+            data = build.fill_budget_figures(data)
         assert create_document_from_plan(data).save(path).ok
         with zipfile.ZipFile(path) as archive:
             header = ET.fromstring(archive.read("Contents/header.xml"))

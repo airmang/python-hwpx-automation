@@ -36,7 +36,7 @@
         {
           "label": "예산 집행",
           "value": "{budget.rate}",
-          "unit": "%",
+          "unit": "{budget.rate_unit}",
           "note": "{budget.planned}만 원 중 {budget.spent}만 원"
         }
       ]
