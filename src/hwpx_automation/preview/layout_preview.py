@@ -4119,23 +4119,33 @@ def _inline_places(paragraph: ET.Element) -> dict[Any, int]:
     return places
 
 
+def _unmeasured_edge(reason: str) -> bool:
+    return reason in _UNMEASURED_INLINE or reason.startswith("table left edge not measured")
+
+
 def _seated_inline_table(table: ET.Element, placed: Any, lines: tuple[Any, ...], places: Mapping[Any, int],
                          styles: Mapping[str, Any], paragraph: ET.Element) -> Any:
     """An inline table's placement with the row tops and left edges the engine leaves out, taken from its line.
 
     A table set as a character (``hp:pos@treatAsChar``) alone on a line is that line: the engine gives the
-    line's top, height, left edge and width, and the rows' heights. The table stands on the line's foot (its
-    bottom outer margin above it) and where the paragraph's alignment puts it across the line. Anything else
-    (text or another object on its line, rows on two pages) keeps the engine's placement as it is."""
-    if not placed.rows or not _UNMEASURED_INLINE & set(placed.unavailable):
+    line's top and height, and the rows' heights. Where the engine leaves out the rows' tops, the table stands
+    on the line's foot (its bottom outer margin above it). Its left edge is where the paragraph's alignment
+    puts it across the line; a table wider than its line with its outer margins starts at the line's left
+    edge after its left margin whatever the alignment, as Hancom sets it (seen in its PDFs). A line without
+    a left edge of its own starts at the column's. Anything else (text or another object on its line, rows on
+    two pages, rows the engine places) keeps the engine's placement as it is."""
+    if not placed.rows or not any(_unmeasured_edge(reason) for reason in placed.unavailable):
         return placed
-    if any(row.top is not None for row in placed.rows):
+    if any(row.x is not None for row in placed.rows):
+        return placed
+    given_tops = all(row.top is not None for row in placed.rows)
+    if not given_tops and any(row.top is not None for row in placed.rows):
         return placed
     place = places.get(table)
     if place is None:
         return placed
     line = next((line for line in lines if line.text_start <= place < line.text_end), None)
-    if line is None or line.text != "" or None in (line.top, line.height, line.x, line.width):
+    if line is None or line.text != "" or None in (line.top, line.height):
         return placed
     if sum(1 for other in places.values() if line.text_start <= other < line.text_end) != 1:
         return placed
@@ -4151,12 +4161,11 @@ def _seated_inline_table(table: ET.Element, placed: Any, lines: tuple[Any, ...],
          if cell.x is not None and cell.width is not None), default=0)
     top = max(line.top, line.top + line.height - margins["bottom"] - height)
     align = styles["para"].get(paragraph.get("paraPrIDRef") or "0", {}).get("align", "left")
-    room = line.width - width - margins["left"] - margins["right"]
+    room = (line.width - width - margins["left"] - margins["right"]) if line.width is not None else 0
     shift = room / 2 if align == "center" else room if align == "right" else 0
-    x = int(line.x + margins["left"] + max(0, shift))
-    rows = tuple(replace(row, top=top + row.table_offset, x=x) for row in placed.rows)
-    unavailable = tuple(reason for reason in placed.unavailable
-                        if reason not in _UNMEASURED_INLINE and not reason.startswith("table left edge not measured"))
+    x = int((line.x or 0) + margins["left"] + max(0, shift))
+    rows = tuple(replace(row, top=row.top if given_tops else top + row.table_offset, x=x) for row in placed.rows)
+    unavailable = tuple(reason for reason in placed.unavailable if not _unmeasured_edge(reason))
     return replace(placed, rows=rows, unavailable=unavailable + (_SEATED_INLINE_TABLE[1],))
 
 

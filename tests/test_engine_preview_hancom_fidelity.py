@@ -176,3 +176,29 @@ def test_a_border_side_is_drawn_in_its_line_kind(kind: str, style: str) -> None:
     assert left.split()[1] == style
     if style == "double":  # wide enough for a browser to draw both lines
         assert float(left.split()[0][:-2]) >= 0.8
+
+
+def test_a_centred_table_wider_than_its_line_starts_at_the_line_left_edge_after_its_margin() -> None:
+    """Hancom's PDF of a minutes form: the title table (with 1 mm outer margins, wider than the body with
+    them) in a centred paragraph starts 1 mm right of the body's left edge, not centred across the line."""
+    document = HwpxDocument.new()
+    column = experimental.estimate_layout(document.to_bytes()).pages[0].column_areas[0].widths[0]
+    document.add_paragraph("머리 글")
+    paragraph = document.add_paragraph("")
+    paragraph.alignment = "CENTER"
+    table = paragraph.add_table(1, 1, width=column - 100, treat_as_char=True)
+    table.cell(0, 0).text = "회의록"
+    margin = table.element.find(f"{HP}outMargin")
+    for side in ("left", "right", "top", "bottom"):
+        margin.set(side, "283")
+    document.add_paragraph("다음 글")
+    payload = document.to_bytes()
+    layout = experimental.estimate_layout(payload)
+    assert layout.tables[0].rows[0].x is None and layout.tables[0].rows[0].top is not None
+    preview = render_layout_preview(payload)
+    assert _limitations(preview).get(SEATED) == 1
+    first = html.fromstring(preview.page_fragments[0])
+    assert "hwpx-engine-flow-page" not in first.get("class")
+    drawn = first.xpath('.//div[contains(@class, "hwpx-engine-table")]')[0]
+    assert _mm(drawn, "left") == pytest.approx((layout.pages[0].body[0] + 283) / MM, abs=0.02)
+    assert _mm(drawn, "top") == pytest.approx(layout.tables[0].rows[0].top / MM, abs=0.02)
