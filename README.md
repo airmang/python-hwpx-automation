@@ -107,7 +107,7 @@ codex plugin add hwpx-plugin@hwpx
   hwpx-plugin을 추가합니다. 웹 채팅에서는 MCP 서버 대신 플러그인에 함께 든 엔진으로 문서를 다룹니다.
 - **ChatGPT**: [ChatGPT 플러그인 Release](https://github.com/airmang/hwpx-plugins/releases?q=chatgpt-plugin)에서
   가장 새 ZIP을 받아 Plugins → Upload plugin으로 올립니다. 압축은 풀지 않습니다.
-- **Gemini Canvas · 브라우저([hwpx-web](https://github.com/airmang/hwpx-web))**: 학교 PC나 교육청 Google 계정처럼 프로그램을 설치할 수 없는 환경에서 브라우저 안(Pyodide)으로 이 패키지를 바로 실행합니다. [학교 문서 도우미 사용 안내](https://airmang.github.io/hwpx-web/landing/)에서 시작 문구만 복사해 Gemini Canvas에 붙여 넣거나, [브라우저 놀이터](https://airmang.github.io/hwpx-web/apps/playground/)에서 로그인 없이 체험할 수 있습니다.
+- **Gemini Canvas · 브라우저([hwpx-web](https://github.com/airmang/hwpx-web))**: 학교 PC나 교육청 Google 계정처럼 프로그램을 설치할 수 없는 환경에서 브라우저 안(Pyodide)으로 이 패키지를 바로 실행합니다. [학교 문서 도우미 사용 안내](https://airmang.github.io/hwpx-web/landing/)에서 시작 문구만 복사해 Gemini Canvas에 붙여 넣거나, [브라우저 놀이터](https://hwpx-playground.pages.dev/)에서 로그인 없이 체험할 수 있습니다.
 - **Antigravity**(Gemini CLI의 후속):
 
   ```bash
