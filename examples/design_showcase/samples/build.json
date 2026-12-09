@@ -1,0 +1,204 @@
+{
+  "python_hwpx": "7.2.1",
+  "automation": "8.2.0",
+  "automation_status": "working tree with design preset changes; not a published release",
+  "fictional_data": true,
+  "hancom_verified": false,
+  "verification": "Save, reopen, structural validation. Visual rendering is separate.",
+  "catalog": {
+    "layouts": [
+      "standard",
+      "brief"
+    ],
+    "palettes": {
+      "ink_blue": {
+        "primary": "#17365D",
+        "accent": "#2F6D9C",
+        "text": "#263544",
+        "muted": "#617181",
+        "line": "#D5DEE7",
+        "surface": "#F0F4F8",
+        "series": [
+          "#2F6D9C",
+          "#8CB1D1",
+          "#C8D8E7"
+        ]
+      },
+      "teal": {
+        "primary": "#164D48",
+        "accent": "#2D7064",
+        "text": "#203735",
+        "muted": "#536460",
+        "line": "#CAD6D1",
+        "surface": "#EEF5F2",
+        "series": [
+          "#2D7064",
+          "#7EB3A3",
+          "#C5E1D7"
+        ]
+      },
+      "mono": {
+        "primary": "#242B31",
+        "accent": "#4E5963",
+        "text": "#222A31",
+        "muted": "#68737C",
+        "line": "#D4DADF",
+        "surface": "#F2F4F5",
+        "series": [
+          "#414B53",
+          "#84919A",
+          "#BCC5CB"
+        ]
+      }
+    },
+    "font_packs": {
+      "hancom_serif": {
+        "title": "함초롬돋움",
+        "body": "함초롬바탕",
+        "table": "함초롬돋움",
+        "numbers": "함초롬돋움",
+        "caption": "함초롬돋움"
+      },
+      "hancom_sans": {
+        "title": "함초롬돋움",
+        "body": "함초롬돋움",
+        "table": "함초롬돋움",
+        "numbers": "함초롬돋움",
+        "caption": "함초롬돋움"
+      }
+    },
+    "defaults": {
+      "layout": "standard",
+      "palette": "ink_blue",
+      "font_pack": "hancom_serif"
+    }
+  },
+  "documents": [
+    {
+      "file": "annual_plan.hwpx",
+      "sha256": "b9cb11d8b2d41ec3881c28ae27fa45dd942645113b5d497def70dc0135ebf0b8",
+      "design": {
+        "layout": "standard",
+        "palette": "ink_blue",
+        "font_pack": "hancom_serif"
+      },
+      "save_ok": true,
+      "reopened": true,
+      "validation_errors": 0,
+      "validation_warnings": 0,
+      "issues": []
+    },
+    {
+      "file": "results_report.hwpx",
+      "sha256": "c3672614e4dc6966e109ca0bf5b66c41c732d040be5fcad690412a92b707e0ee",
+      "design": {
+        "layout": "brief",
+        "palette": "teal",
+        "font_pack": "hancom_serif"
+      },
+      "save_ok": true,
+      "reopened": true,
+      "validation_errors": 0,
+      "validation_warnings": 0,
+      "issues": []
+    },
+    {
+      "file": "baseline_standard.hwpx",
+      "sha256": "5b48c7e4458bb378099f7fbd0de85d8076da3a916e89be2209802cbd75de0898",
+      "design": {
+        "layout": "standard",
+        "palette": "ink_blue",
+        "font_pack": "hancom_serif"
+      },
+      "save_ok": true,
+      "reopened": true,
+      "validation_errors": 0,
+      "validation_warnings": 0,
+      "issues": []
+    },
+    {
+      "file": "baseline_brief.hwpx",
+      "sha256": "b052ec9c95e398255a68133ef704fb8afc78bf91bd867000cbef6061284d5964",
+      "design": {
+        "layout": "brief",
+        "palette": "ink_blue",
+        "font_pack": "hancom_serif"
+      },
+      "save_ok": true,
+      "reopened": true,
+      "validation_errors": 0,
+      "validation_warnings": 0,
+      "issues": []
+    },
+    {
+      "file": "palette_ink_blue.hwpx",
+      "sha256": "5b48c7e4458bb378099f7fbd0de85d8076da3a916e89be2209802cbd75de0898",
+      "design": {
+        "layout": "standard",
+        "palette": "ink_blue",
+        "font_pack": "hancom_serif"
+      },
+      "save_ok": true,
+      "reopened": true,
+      "validation_errors": 0,
+      "validation_warnings": 0,
+      "issues": []
+    },
+    {
+      "file": "palette_teal.hwpx",
+      "sha256": "0abe8948c919ca425e00f03ea1776fd1bcfca082baa9f0792c13a5f0ae1e43cc",
+      "design": {
+        "layout": "standard",
+        "palette": "teal",
+        "font_pack": "hancom_serif"
+      },
+      "save_ok": true,
+      "reopened": true,
+      "validation_errors": 0,
+      "validation_warnings": 0,
+      "issues": []
+    },
+    {
+      "file": "palette_mono.hwpx",
+      "sha256": "417e9b5f143d1e20471df6f0f25c349583c95ab426ad1e0147003acdd2a982d4",
+      "design": {
+        "layout": "standard",
+        "palette": "mono",
+        "font_pack": "hancom_serif"
+      },
+      "save_ok": true,
+      "reopened": true,
+      "validation_errors": 0,
+      "validation_warnings": 0,
+      "issues": []
+    },
+    {
+      "file": "fonts_hancom_serif.hwpx",
+      "sha256": "5b48c7e4458bb378099f7fbd0de85d8076da3a916e89be2209802cbd75de0898",
+      "design": {
+        "layout": "standard",
+        "palette": "ink_blue",
+        "font_pack": "hancom_serif"
+      },
+      "save_ok": true,
+      "reopened": true,
+      "validation_errors": 0,
+      "validation_warnings": 0,
+      "issues": []
+    },
+    {
+      "file": "fonts_hancom_sans.hwpx",
+      "sha256": "901e9506b804d0e5fe33e8e777537ea681361e9313eec65dddfd6626cefd6bd9",
+      "design": {
+        "layout": "standard",
+        "palette": "ink_blue",
+        "font_pack": "hancom_sans"
+      },
+      "save_ok": true,
+      "reopened": true,
+      "validation_errors": 0,
+      "validation_warnings": 0,
+      "issues": []
+    }
+  ]
+}

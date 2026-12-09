@@ -79,6 +79,15 @@ from .builder import (
 )
 from .builder.core import NativeToc as BuilderNativeToc
 from .builder.core import Toc as BuilderToc
+from .report_design import (
+    DESIGN_BLOCK_TYPES,
+    DesignOptions,
+    design_options_schema,
+    designed_blocks_schema,
+    normalize_design_blocks,
+    resolve_design_options,
+    validate_design_plan,
+)
 
 DOCUMENT_PLAN_SCHEMA_VERSION = "hwpx.document_plan.v1"
 DOCUMENT_PLAN_V2_SCHEMA_VERSION = "hwpx.document_plan.v2"
@@ -137,11 +146,12 @@ class DocumentPlan:
     quality_gates: dict[str, Any] = field(default_factory=dict)
     schema_version: str = DOCUMENT_PLAN_SCHEMA_VERSION
     builder_document: BuilderDocument | None = None
+    design: DesignOptions | None = None
 
     def to_dict(self) -> dict[str, Any]:
         """Return a JSON-serializable representation of this plan."""
 
-        return {
+        result: dict[str, Any] = {
             "schemaVersion": self.schema_version,
             "title": self.title,
             "subtitle": self.subtitle,
@@ -153,6 +163,9 @@ class DocumentPlan:
             ],
             "qualityGates": dict(self.quality_gates),
         }
+        if self.design is not None:
+            result["design"] = self.design.to_dict()
+        return result
 
 
 @dataclass(frozen=True, slots=True)
@@ -482,6 +495,32 @@ def _computed_field_issues(text: Any, *, path: str) -> list[PlanValidationIssue]
     return issues
 
 
+def _design_computed_field_issues(value: Any, *, path: str) -> list[PlanValidationIssue]:
+    """Computed-field problems in every string of designed blocks (block ``type`` excluded)."""
+    if isinstance(value, str):
+        return _computed_field_issues(value, path=path)
+    issues: list[PlanValidationIssue] = []
+    if isinstance(value, list):
+        for index, item in enumerate(value):
+            issues.extend(_design_computed_field_issues(item, path=f"{path}[{index}]"))
+    elif isinstance(value, Mapping):
+        for key, item in value.items():
+            if key != "type":
+                issues.extend(_design_computed_field_issues(item, path=f"{path}.{key}"))
+    return issues
+
+
+def _expand_design_text(value: Any) -> Any:
+    """A detached copy of designed blocks with computed fields replaced, as v1 text is."""
+    if isinstance(value, str):
+        return replace_computed_fields(value)
+    if isinstance(value, list):
+        return [_expand_design_text(item) for item in value]
+    if isinstance(value, Mapping):
+        return {key: item if key == "type" else _expand_design_text(item) for key, item in value.items()}
+    return value
+
+
 def _report_plan_issues(report: PlanValidationReport) -> tuple[PlanValidationIssue, ...]:
     if report.issues:
         return report.issues
@@ -526,7 +565,7 @@ def get_document_plan_schema() -> dict[str, Any]:
     leaving block bodies open (``additionalProperties``) for forward-compat.
     """
 
-    return {
+    schema: dict[str, Any] = {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "$id": DOCUMENT_PLAN_SCHEMA_ID,
         "title": "HWPX Document Plan",
@@ -541,6 +580,7 @@ def get_document_plan_schema() -> dict[str, Any]:
             },
             "title": {"type": "string"},
             "metadata": {"type": "object"},
+            "design": design_options_schema(),
             "blocks": {
                 "type": "array",
                 "minItems": 1,
@@ -551,7 +591,7 @@ def get_document_plan_schema() -> dict[str, Any]:
                     "properties": {
                         "type": {
                             "type": "string",
-                            "enum": sorted(_SUPPORTED_BLOCK_TYPES),
+                            "enum": sorted(_SUPPORTED_BLOCK_TYPES | set(DESIGN_BLOCK_TYPES)),
                             "description": "Block kind. Body fields depend on the type.",
                         }
                     },
@@ -559,6 +599,57 @@ def get_document_plan_schema() -> dict[str, Any]:
             },
         },
     }
+    designed = designed_blocks_schema()
+    schema["$defs"] = designed.pop("$defs")
+    schema["allOf"] = [{
+        "if": {"required": ["design"]},
+        "then": {
+            "properties": {
+                "schemaVersion": {"const": DOCUMENT_PLAN_SCHEMA_VERSION},
+                "title": {"type": "string", "maxLength": 80},
+                "subtitle": {"type": "string", "maxLength": 160},
+                "stylePreset": {"const": DEFAULT_STYLE_PRESET},
+                "blocks": designed,
+            },
+            "not": {"anyOf": [{"required": [name]} for name in ("look", "designProfile", "preset", "sections", "gyeolmun")]},
+        },
+        "else": {
+            "properties": {"blocks": {"items": {"properties": {
+                "type": {"enum": sorted(_SUPPORTED_BLOCK_TYPES)},
+            }}}},
+        },
+    }]
+    return schema
+
+
+def _validate_plan_envelope(plan: Mapping[str, Any]) -> list[PlanValidationIssue]:
+    """Shared metadata and quality-gate checks for legacy and designed plans."""
+    issues: list[PlanValidationIssue] = []
+    metadata = plan.get("metadata", {})
+    if metadata is not None and not isinstance(metadata, Mapping):
+        issues.append(
+            _plan_issue(
+                "invalid_metadata",
+                "metadata",
+                "metadata must be a mapping when provided",
+                suggestion="Use an object such as {'organization': '...', 'date': '...'} or omit metadata.",
+            )
+        )
+
+    quality_gates = plan.get("qualityGates", {})
+    if quality_gates is not None and not isinstance(quality_gates, Mapping):
+        issues.append(
+            _plan_issue(
+                "invalid_quality_gates",
+                "qualityGates",
+                "qualityGates must be a mapping when provided",
+                suggestion="Use a JSON object with boolean quality gates, or omit qualityGates.",
+            )
+        )
+    elif isinstance(quality_gates, Mapping):
+        issues.extend(_validate_quality_gates(quality_gates))
+
+    return issues
 
 
 def validate_document_plan(plan: Mapping[str, Any]) -> PlanValidationReport:
@@ -583,6 +674,19 @@ def validate_document_plan(plan: Mapping[str, Any]) -> PlanValidationReport:
         )
 
     schema_version = str(plan.get("schemaVersion") or "").strip()
+    if "design" in plan:
+        # Block text takes the same {{ ... }} computed fields as the v1 route. Lengths
+        # and sizes are checked on the expanded text, the text that is written.
+        computed = _design_computed_field_issues(plan.get("blocks"), path="blocks")
+        issues.extend(computed)
+        checked = plan if computed else {**plan, "blocks": _expand_design_text(plan.get("blocks"))}
+        issues.extend(
+            _plan_issue(problem.code, problem.path, problem.message, suggestion=problem.suggestion)
+            for problem in validate_design_plan(checked)
+        )
+        issues.extend(_design_routed_form_issues(plan))
+        issues.extend(_validate_plan_envelope(plan))
+        return _plan_validation_report(issues, schema_version=schema_version or None)
     if schema_version not in {DOCUMENT_PLAN_SCHEMA_VERSION, DOCUMENT_PLAN_V2_SCHEMA_VERSION}:
         if _is_forward_plan_version(schema_version):
             # Forward-compat: a newer same-family version warns and validates as
@@ -652,29 +756,7 @@ def validate_document_plan(plan: Mapping[str, Any]) -> PlanValidationReport:
         for index, raw_block in enumerate(blocks):
             issues.extend(_validate_block(raw_block, index=index))
 
-    metadata = plan.get("metadata", {})
-    if metadata is not None and not isinstance(metadata, Mapping):
-        issues.append(
-            _plan_issue(
-                "invalid_metadata",
-                "metadata",
-                "metadata must be a mapping when provided",
-                suggestion="Use an object such as {'organization': '...', 'date': '...'} or omit metadata.",
-            )
-        )
-
-    quality_gates = plan.get("qualityGates", {})
-    if quality_gates is not None and not isinstance(quality_gates, Mapping):
-        issues.append(
-            _plan_issue(
-                "invalid_quality_gates",
-                "qualityGates",
-                "qualityGates must be a mapping when provided",
-                suggestion="Use a JSON object with boolean quality gates, or omit qualityGates.",
-            )
-        )
-    elif isinstance(quality_gates, Mapping):
-        issues.extend(_validate_quality_gates(quality_gates))
+    issues.extend(_validate_plan_envelope(plan))
 
     return _plan_validation_report(issues, schema_version=schema_version or None)
 
@@ -693,6 +775,19 @@ def normalize_document_plan(plan: Mapping[str, Any] | DocumentPlan) -> DocumentP
         raise ValueError("; ".join(report.errors))
 
     schema_version = str(plan.get("schemaVersion") or "").strip()
+    if "design" in plan:
+        return DocumentPlan(
+            title=str(plan.get("title") or "").strip(),
+            subtitle=str(plan.get("subtitle") or "").strip(),
+            metadata=_string_mapping(plan.get("metadata") or {}),
+            blocks=[DocumentBlock(block["type"], {key: value for key, value in block.items() if key != "type"})
+                    for block in normalize_design_blocks(_expand_design_text(plan["blocks"]))],
+            # Keep caller choices only: the quality evaluator supplies its
+            # defaults. Injected defaults (minTableCount=0, requiredText=[])
+            # are not valid explicit requests in the legacy input contract.
+            quality_gates=dict(plan.get("qualityGates") or {}),
+            design=resolve_design_options(plan["design"]),
+        )
     if schema_version == DOCUMENT_PLAN_V2_SCHEMA_VERSION:
         return DocumentPlan(
             schema_version=DOCUMENT_PLAN_V2_SCHEMA_VERSION,
@@ -1304,6 +1399,34 @@ def _plan_document_type(plan: Any) -> str:
 _REPORT_LOOK_DOCTYPES = frozenset({"보고서", "report"})
 
 
+#: Profiles a document_type routes to whose 두문·결문 the opt-in ``design`` report does not write.
+_DESIGN_UNSUPPORTED_FORMS = {"official_notice": "공문", "home_notice": "가정통신문"}
+
+
+def _design_routed_form_issues(plan: Mapping[str, Any]) -> list[PlanValidationIssue]:
+    """Refuse ``design`` with a document_type that would otherwise select the 공문/가정통신문 form."""
+
+    metadata = plan.get("metadata")
+    metadata = metadata if isinstance(metadata, Mapping) else {}
+    # Same precedence as _plan_document_type: metadata first, then the top level, per key.
+    for key in _DOCTYPE_METADATA_KEYS:
+        source, path = (metadata, f"metadata.{key}") if metadata.get(key) else (plan, key)
+        if source.get(key):
+            document_type = str(source[key]).strip()
+            break
+    else:
+        return []
+    form = _DESIGN_UNSUPPORTED_FORMS.get(_DOCTYPE_TO_PROFILE.get(document_type, ""))
+    if form is None:
+        return []
+    return [_plan_issue(
+        "conflicting_design_options",
+        path,
+        f"document_type {document_type!r} selects the {form} form (with its 두문·결문), which design does not write",
+        suggestion=f"Omit design to write a {form}, or give the designed report another document_type label.",
+    )]
+
+
 def _resolve_design_profile(plan: Any) -> str | None:
     """The committed design profile the plan is composed from, or None.
 
@@ -1585,6 +1708,29 @@ def create_document_from_plan(
     return _create_document_from_plan(plan, preset=preset, notices=None)
 
 
+def _create_validated_designed_report(
+    plan: Mapping[str, Any] | DocumentPlan,
+    preset: str | DocumentStylePreset | None,
+) -> HwpxDocument:
+    # The existing MCP tool always supplies its neutral default. A named
+    # non-default preset is a conflicting choice, not that adapter default.
+    if preset not in (None, DEFAULT_STYLE_PRESET):
+        raise ValueError("preset cannot be combined with plan.design; choose one authoring route")
+    normalized = normalize_document_plan(plan)
+    # A caller may construct DocumentPlan directly; it gets the same checks
+    # as a JSON plan, rather than bypassing the designed input contract.
+    payload = normalized.to_dict()
+    report = validate_document_plan(payload)
+    if not report.ok:
+        raise ValueError("; ".join(report.errors))
+    # A JSON plan arrives expanded; a constructed DocumentPlan may still hold {{ ... }}.
+    payload["blocks"] = _expand_design_text(payload["blocks"])
+    from .designed_report import create_designed_report
+
+    assert normalized.design is not None
+    return create_designed_report(payload, design=normalized.design)
+
+
 def _create_document_from_plan(
     plan: Mapping[str, Any] | DocumentPlan,
     *,
@@ -1594,6 +1740,12 @@ def _create_document_from_plan(
     """:func:`create_document_from_plan`; *notices*, a list, receives what the document was made
     differently from the plan asked (a design profile with no fitting table fragment writes the
     table as a plain table). The MCP tool reports them as ``warnings``."""
+
+    has_design = (isinstance(plan, Mapping) and "design" in plan) or (
+        isinstance(plan, DocumentPlan) and plan.design is not None
+    )
+    if has_design:
+        return _create_validated_designed_report(plan, preset)
 
     if isinstance(plan, Mapping):
         profile_id = _resolve_design_profile(plan)

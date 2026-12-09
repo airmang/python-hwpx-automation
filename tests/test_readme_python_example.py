@@ -26,13 +26,11 @@ CANONICAL_STACK_TABLE = """\
 """
 
 
-def _readme_python_block() -> str:
+def _readme_python_blocks() -> list[str]:
     readme = (ROOT / "README.md").read_text(encoding="utf-8")
     blocks = PYTHON_FENCE.findall(readme)
-    assert len(blocks) == 1, (
-        "Every current README Python block must enter this installed-wheel gate"
-    )
-    return blocks[0]
+    assert blocks, "The README must keep an executable Python example"
+    return blocks
 
 
 def _matching_core_repo() -> Path:
@@ -219,7 +217,7 @@ def test_readme_python_example_runs_saves_and_reopens_from_base_wheel(
 
     case_root = tmp_path / "case"
     case_root.mkdir()
-    example = _readme_python_block()
+    examples = _readme_python_blocks()
     probe = "\n".join(
         (
             "from pathlib import Path",
@@ -244,13 +242,21 @@ def test_readme_python_example_runs_saves_and_reopens_from_base_wheel(
             "    pass",
             "else:",
             "    raise AssertionError('base install unexpectedly contains mcp')",
-            f"_code = {example!r}",
-            "exec(compile(_code, 'README.md#python-1', 'exec'), {'__name__': '__main__'})",
+            f"_examples = {examples!r}",
+            "for _index, _code in enumerate(_examples, 1):",
+            "    exec(compile(_code, f'README.md#python-{_index}', 'exec'), {'__name__': '__main__'})",
             "_output = Path('운영계획.hwpx')",
             "assert _output.is_file()",
             "with HwpxDocument.open(_output) as _reopened:",
             "    _text = _reopened.text.plain()",
             "    assert '추진 배경' in _text and '3월 ~ 6월' in _text",
+            "_designed_output = Path('my_plan.hwpx')",
+            "assert _designed_output.is_file()",
+            "with HwpxDocument.open(_designed_output) as _reopened:",
+            "    assert _reopened.validate().ok",
+            "    _text = _reopened.text.plain()",
+            "    assert '2027 업무 추진계획' in _text and '시범 적용' in _text",
+            "    assert any(_table.column_count == 13 for _table in _reopened.tables)",
             "assert 'mcp' not in sys.modules",
         )
     )

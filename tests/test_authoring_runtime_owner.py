@@ -27,7 +27,9 @@ def test_canonical_authoring_inventory_and_profile_assets_are_complete() -> None
 
     # 17 since the 5.0 train: report_parser joined the owner it always belonged to.
     # 18 with design.marked: profiles harvested from placeholder-marked templates.
-    assert len(files) == 18
+    # 20 with the opt-in report design catalog and native report composer.
+    assert len(files) == 20
+    assert {"report_design.py", "designed_report.py"} <= {path.name for path in files}
     assert len(canonical.__all__) == 14
     assert sorted(path.name for path in profiles.iterdir()) == [
         "application_form",

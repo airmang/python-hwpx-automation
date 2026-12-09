@@ -27,6 +27,7 @@
  ],
  "approvedCoreImports": [
   "hwpx.document",
+  "hwpx.objects",
   "hwpx.opc.package",
   "hwpx.opc.relationships",
   "hwpx.oxml.namespaces",
