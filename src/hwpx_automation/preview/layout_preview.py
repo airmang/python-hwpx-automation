@@ -2323,16 +2323,16 @@ def _styled_segments(
     known = _MARKS.get()
     marks = known.get(id(line), ()) if known else ()
     if marks:  # a piece is cut where a highlighter starts or ends, its stretches drawn on its colour
-        cut: list[tuple[str, str, bool]] = []
+        marked_pieces: list[tuple[str, str, bool]] = []
         at = 0
         for reference, text, inserted in pieces:
             if inserted:
-                cut.append((reference, text, inserted))
+                marked_pieces.append((reference, text, inserted))
                 continue
             edges = sorted({0, len(text), *(min(max(edge - at, 0), len(text)) for a, b, _ in marks for edge in (a, b))})
-            cut.extend((reference, text[a:b], False) for a, b in zip(edges, edges[1:]) if b > a)
+            marked_pieces.extend((reference, text[a:b], False) for a, b in zip(edges, edges[1:]) if b > a)
             at += len(text)
-        pieces = cut
+        pieces = marked_pieces
     at = 0
     for reference, text, inserted in pieces:
         char = styles["char"].get(reference, {})
