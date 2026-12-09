@@ -77,7 +77,7 @@ Claude Code·Codex는 명령 두 줄, claude.ai·ChatGPT는 플러그인 추가 
 | 쓰는 방식 | 설치 |
 |---|---|
 | Claude Code·Codex 같은 에이전트 | 아래 [플러그인](#에이전트에서-쓰기-claude-codecodex). pip 설치는 필요 없습니다 |
-| claude.ai·ChatGPT 웹 채팅, Antigravity | 아래 [웹 채팅과 Antigravity](#웹-채팅과-antigravity) |
+| claude.ai·ChatGPT·Gemini Canvas 웹 채팅, Antigravity | 아래 [웹 채팅과 Antigravity](#웹-채팅과-antigravity) |
 | 파이썬 코드 | `pip install -U python-hwpx-automation` (python-hwpx 7.0도 함께 설치됩니다) |
 | 그 밖의 MCP 클라이언트 | `pip install -U "python-hwpx-automation[mcp]"` 후 [MCP 서버](#mcp-서버)로 등록 |
 
@@ -107,6 +107,7 @@ codex plugin add hwpx-plugin@hwpx
   hwpx-plugin을 추가합니다. 웹 채팅에서는 MCP 서버 대신 플러그인에 함께 든 엔진으로 문서를 다룹니다.
 - **ChatGPT**: [ChatGPT 플러그인 Release](https://github.com/airmang/hwpx-plugins/releases?q=chatgpt-plugin)에서
   가장 새 ZIP을 받아 Plugins → Upload plugin으로 올립니다. 압축은 풀지 않습니다.
+- **Gemini Canvas · 브라우저([hwpx-web](https://github.com/airmang/hwpx-web))**: 학교 PC나 교육청 Google 계정처럼 프로그램을 설치할 수 없는 환경에서 브라우저 안(Pyodide)으로 이 패키지를 바로 실행합니다. [학교 문서 도우미 사용 안내](https://airmang.github.io/hwpx-web/landing/)에서 시작 문구만 복사해 Gemini Canvas에 붙여 넣거나, [브라우저 놀이터](https://hwpx-playground.pages.dev/)에서 로그인 없이 체험할 수 있습니다.
 - **Antigravity**(Gemini CLI의 후속):
 
   ```bash
@@ -125,9 +126,6 @@ codex plugin add hwpx-plugin@hwpx
 - **전년도 문서와 비교** — `"작년_계획서.hwpx와 올해_계획서.hwpx에서 바뀐 곳을 표로 정리해 줘."`
 
 ## 파이썬에서 쓰기
-
-> 아래 첫 예제의 `design` 옵션은 `feat/report-design-presets` 브랜치의 기능이며, 아직 PyPI 배포판에는 없습니다
-> ([개발 체크아웃 설치](https://github.com/airmang/python-hwpx-automation/blob/main/examples/design_showcase/README.md#실행)).
 
 **데이터로 계획서 만들기.** 내용과 `design` 선택을 함께 넘깁니다. 별도 입력 파일 없이 실행됩니다.
 
