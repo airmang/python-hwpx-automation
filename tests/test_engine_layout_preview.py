@@ -209,7 +209,8 @@ def test_rows_take_the_engine_height_or_else_the_authored_cell_height(monkeypatc
         table.element.set("textWrap", wrap)
         for index, cell in enumerate(table.element.iter("{*}tc")):
             cell.find("{*}cellSz").set("height", "5000" if index < 2 else "2500")
-    payload = document.to_bytes()
+    document.add_paragraph("뒤 문단")  # text after it: a table in front of it keeps no rows (one framing the
+    payload = document.to_bytes()  # body's last paragraph alone is laid out, core 7.3.1)
     placed, unplaced = experimental.estimate_layout(payload).tables
     assert [row.height for row in placed.rows] == [5000, 2500, 2500] and not unplaced.rows
 

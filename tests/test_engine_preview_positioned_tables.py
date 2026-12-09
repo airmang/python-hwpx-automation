@@ -230,6 +230,7 @@ def test_a_table_with_coordinates_on_a_flow_page_flows_and_is_counted_once(monke
     floating.element.find("{*}pos").set("treatAsChar", "0")
     floating.element.set("textWrap", "IN_FRONT_OF_TEXT")
     floating.cell(0, 0).text = "떠 있는 표"
+    document.add_paragraph("뒤 문단")  # not the body's last paragraph alone (see core 7.3.1's framing table)
     payload = document.to_bytes()
     placed, unplaced = experimental.estimate_layout(payload).tables
     assert placed.rows and placed.rows[0].top is not None and not unplaced.rows

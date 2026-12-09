@@ -75,7 +75,8 @@ def test_fastmcp_dependency_stays_on_the_audited_minor_line() -> None:
     # 8.1.0: the tool results read core 7.1's receipts and warnings.
     # 7.2.0: every ZIP from outside is read through core's ArchiveReader.
     # 8.2.0: 7.2.1 rolls back refused writes and judges line caches at save.
-    assert "python-hwpx>=7.2.1,<8" in dependencies
+    # 8.3.0: 7.3.1 lays school forms out as Hancom does (the preview draws from it).
+    assert "python-hwpx>=7.3.1,<8" in dependencies
     # The imaging stack is declared here since the 5.0 boundary closed: core
     # stopped reading PDFs and images, so its `visual` extra is empty and
     # deferring to it would have installed nothing.

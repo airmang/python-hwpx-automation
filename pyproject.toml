@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "python-hwpx-automation"
-version = "8.2.0"
+version = "8.3.0"
 description = "Task-oriented HWPX document automation for Python, with an optional MCP adapter."
 readme = "README.md"
 authors = [{ name = "Kohkyuhyun" }]
@@ -40,7 +40,7 @@ dependencies = [
     # 7.1.0 is the floor of 8.1.0: the tool results read core 7.1's receipts,
     # warnings and conversion_report.damaged.
     # 7.2.0: every ZIP from outside is read through core's ArchiveReader.
-    "python-hwpx>=7.2.1,<8", # HWPX object model, OXML/OPC, format-native primitives
+    "python-hwpx>=7.3.1,<8", # HWPX object model, OXML/OPC, format-native primitives
 
     "pydantic>=2.11,<3",
     # cryptography (workflow store only) is the [workflow] extra and anyio is
