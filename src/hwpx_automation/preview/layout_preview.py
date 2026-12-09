@@ -496,6 +496,16 @@ def _parse_para_style(node: ET.Element) -> dict[str, Any]:
     }
 
 
+#: The CSS line a border side's ``type`` is drawn as (the nearest CSS has); another kind is drawn solid.
+_BORDER_LINE_STYLES = {
+    "SOLID": "solid", "DOT": "dotted", "CIRCLE": "dotted", "DASH": "dashed", "LONG_DASH": "dashed",
+    "DASH_DOT": "dashed", "DASH_DOT_DOT": "dashed", "DOUBLE_SLIM": "double", "SLIM_THICK": "double",
+    "THICK_SLIM": "double", "SLIM_THICK_SLIM": "double", "DOUBLE_WAVE": "double",
+}
+#: The narrowest a doubled border is drawn (mm): at less a browser draws one line.
+_DOUBLE_MIN_MM = 0.8
+
+
 def _parse_border_fill(node: ET.Element) -> dict[str, Any]:
     sides: dict[str, str] = {}
     for side, tag in {
@@ -508,9 +518,13 @@ def _parse_border_fill(node: ET.Element) -> dict[str, Any]:
         if border is None or (border.get("type") or "NONE").upper() == "NONE":
             sides[side] = "none"
             continue
+        kind = (border.get("type") or "SOLID").upper()
         width = _css_border_width(border.get("width"))
         color = _css_color(border.get("color"))
-        sides[side] = f"{width} solid {color}"
+        style = _BORDER_LINE_STYLES.get(kind, "solid")
+        if style == "double":  # two lines and the room between them: a browser draws them from 3px up
+            width = f"{max(float(width[:-2]), _DOUBLE_MIN_MM):.2f}mm"
+        sides[side] = f"{width} {style} {color}"
 
     fill = "transparent"
     win_brush = node.find(f".//{_HC}winBrush")

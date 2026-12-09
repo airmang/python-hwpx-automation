@@ -79,7 +79,8 @@ def _norm(text: str) -> str:
 
 
 def _columns(hwpx: Path) -> dict[int, list[float]]:
-    """The x (mm) where each column after the first starts, per page, from the engine's column areas."""
+    """The x (mm) where each column after the first starts, per page, from the engine's column areas; the
+    last two numbers of a page's list are its body's top and foot (mm): a header or footer has no columns."""
     from hwpx import experimental
 
     layout = experimental.estimate_layout(hwpx.read_bytes())
@@ -90,6 +91,8 @@ def _columns(hwpx: Path) -> dict[int, list[float]]:
             for width in area.widths[:-1]:
                 left += width + (area.gap or 0)
                 starts.setdefault(page.page, []).append(left / (7200 / 25.4))
+        if page.page in starts:
+            starts[page.page] += [page.body[1] / (7200 / 25.4), (page.body[1] + page.body[3]) / (7200 / 25.4)]
     return starts
 
 
@@ -111,15 +114,18 @@ def pdf_lines(path: Path, columns: dict[int, list[float]] | None = None) -> tupl
                             top = span["bbox"][1]
                             pieces.append((baseline / PT_PER_MM, x0 / PT_PER_MM, x1 / PT_PER_MM, top / PT_PER_MM,
                                            span["text"]))
-            edges = sorted((columns or {}).get(number, []))
+            given = (columns or {}).get(number, [])
+            edges, (top, foot) = (sorted(given[:-2]), given[-2:]) if given else ([], (0.0, 0.0))
 
-            def column(x: float) -> int:
-                return sum(1 for edge in edges if x >= edge - 1.0)
+            def column(piece: tuple) -> int:
+                if not top <= piece[0] <= foot:
+                    return 0
+                return sum(1 for edge in edges if piece[1] >= edge - 1.0)
 
             groups: list[list[tuple]] = []
-            for piece in sorted(pieces, key=lambda p: (column(p[1]), round(p[0], 0), p[1])):
+            for piece in sorted(pieces, key=lambda p: (column(p), round(p[0], 0), p[1])):
                 last = groups[-1][-1] if groups else None
-                if (last is not None and column(last[1]) == column(piece[1]) and abs(last[0] - piece[0]) < 0.8
+                if (last is not None and column(last) == column(piece) and abs(last[0] - piece[0]) < 0.8
                         and piece[1] - last[2] < _JOIN_GAP_MM):
                     groups[-1].append(piece)
                 else:

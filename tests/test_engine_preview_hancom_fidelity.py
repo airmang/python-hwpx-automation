@@ -162,3 +162,17 @@ def test_a_face_name_cannot_leave_its_style() -> None:
     assert "url(" not in family and "<" not in family and '"' not in family and ";" not in family
     assert family.startswith("'x background urlevilscript', ")
     assert layout_preview._font_family(None, None) is None
+
+
+@pytest.mark.parametrize(
+    ("kind", "style"), [("DOUBLE_SLIM", "double"), ("DASH", "dashed"), ("DOT", "dotted"), ("SOLID", "solid")],
+)
+def test_a_border_side_is_drawn_in_its_line_kind(kind: str, style: str) -> None:
+    node = ET.fromstring(
+        f'<hh:borderFill xmlns:hh="{HH[1:-1]}" id="9">'
+        f'<hh:leftBorder type="{kind}" width="0.5 mm" color="#000000"/></hh:borderFill>'
+    )
+    left = layout_preview._parse_border_fill(node)["sides"]["left"]
+    assert left.split()[1] == style
+    if style == "double":  # wide enough for a browser to draw both lines
+        assert float(left.split()[0][:-2]) >= 0.8
