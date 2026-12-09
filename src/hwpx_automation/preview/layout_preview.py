@@ -32,6 +32,11 @@ from hwpx.oxml.section_format import PAGE_PORTRAIT
 from hwpx.oxml.table_sizes import cell_margins_of
 from hwpx.tools.exporter import ListLabels
 
+try:  # the advances Hancom lays a face's glyphs out at (python-hwpx's measured table)
+    from hwpx.form_fit.measure import glyph_advance_em as _glyph_advance_em
+except ImportError:  # pragma: no cover - a core without the table
+    _glyph_advance_em = None
+
 from ._metrics_font import CHARACTERS as _METRIC_CHARACTERS, TTF_BASE64 as _METRICS_TTF
 from .equation_render import render_equation
 
@@ -414,12 +419,15 @@ def _collect_style_maps(header: ET.Element | None) -> dict[str, dict[str, Any]]:
         underline = node.find(f"{_HH}underline")
         font_ref = node.find(f"{_HH}fontRef")
         spacing = node.find(f"{_HH}spacing")
+        ratio = node.find(f"{_HH}ratio")
         chars[node.get("id", "")] = {
             "font_family": _font_family(
                 faces.get("HANGUL", {}).get(font_ref.get("hangul", "")) if font_ref is not None else None,
                 faces.get("LATIN", {}).get(font_ref.get("latin", "")) if font_ref is not None else None,
             ),
             "font_size_pt": _char_height_to_pt(node.get("height")),
+            "latin_face": faces.get("LATIN", {}).get(font_ref.get("latin", "")) if font_ref is not None else None,
+            "latin_ratio": _safe_int(ratio.get("latin") if ratio is not None else None, 100),
             "use_font_space": node.get("useFontSpace") in {"1", "true"},
             "letter_spacing": _safe_int(spacing.get("hangul") if spacing is not None else None, 0),
             "color": _css_color(node.get("textColor")),
@@ -455,13 +463,39 @@ _METRICS_FONT_FACE = (
 )
 
 
+_BLANK_SPLIT = re.compile("(_+)")
+
+
+def _blank_spacing(char: Mapping[str, Any] | None) -> str:
+    """The letter-spacing that moves each underscore of the metrics font (half an em) to the advance Hancom
+    lays one out at in the run's Latin face (python-hwpx's glyph table; half an em where it lists none),
+    widened or narrowed by the run's 장평 and spaced by its 자간."""
+    char = char or {}
+    advance = None
+    face = char.get("latin_face")
+    if face and _glyph_advance_em is not None:
+        try:
+            advance = _glyph_advance_em(face, "_")
+        except Exception:  # a face the table cannot read: the metrics font's own half em
+            advance = None
+    ratio = max(50, min(200, int(char.get("latin_ratio") or 100))) / 100
+    spacing = max(-50, min(50, int(char.get("letter_spacing") or 0))) / 100
+    return f"{(advance or 0.5) * ratio - 0.5 + spacing:.4f}em"
+
+
 def _metric_text(text: str, char: Mapping[str, Any] | None = None) -> str:
     """*text* escaped, its spaces and form symbols set at Hancom's advances (see :data:`_METRIC_RUN`)."""
     pattern = _METRIC_SYMBOL_RUN if char and char.get("use_font_space") else _METRIC_RUN
     out, at = [], 0
     for match in pattern.finditer(text):
         out.append(html.escape(text[at:match.start()]))
-        out.append(f'<span class="hwpx-m">{html.escape(match.group())}</span>')
+        for piece in _BLANK_SPLIT.split(match.group()):
+            if not piece:
+                continue
+            if piece[0] == "_":  # a blank: each underscore at the advance Hancom gives the run's Latin face
+                out.append(f'<span class="hwpx-m" style="letter-spacing: {_blank_spacing(char)}">{piece}</span>')
+            else:
+                out.append(f'<span class="hwpx-m">{html.escape(piece)}</span>')
         at = match.end()
     out.append(html.escape(text[at:]))
     return "".join(out)
