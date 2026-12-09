@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [8.3.2] - 2026-12-09
+
 ### Changed
 
 - `hwpx_automation.tool_bindings`와 `handlers.quality_render`를 MCP SDK 없이 import할 수 있다(공개 모듈 목록에서 MCP 어댑터 6개 →

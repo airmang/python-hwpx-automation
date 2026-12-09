@@ -17,9 +17,9 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PLUGIN_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
 
-VERIFIED_SERVER_PACKAGE="python-hwpx-automation[mcp,oracle,preview]==8.3.1"
+VERIFIED_SERVER_PACKAGE="python-hwpx-automation[mcp,oracle,preview]==8.3.2"
 VERIFIED_CORE_PACKAGE="python-hwpx[preview]==7.3.1"
-CONSTRAINT_SERVER_PACKAGE="python-hwpx-automation[mcp,oracle,preview]>=8.3.1,<9"
+CONSTRAINT_SERVER_PACKAGE="python-hwpx-automation[mcp,oracle,preview]>=8.3.2,<9"
 CONSTRAINT_CORE_PACKAGE="python-hwpx[preview]>=7.3.1,<8"
 
 STACK_CHANNEL="${HWPX_STACK_CHANNEL:-floor}"
@@ -71,7 +71,7 @@ _pinned_version() {
 }
 EXPECTED_SERVER_VERSION="${HWPX_AUTOMATION_VERSION:-${HWPX_MCP_SERVER_VERSION:-$(_pinned_version "${SERVER_PACKAGE}")}}"
 EXPECTED_CORE_VERSION="${HWPX_PYTHON_HWPX_VERSION:-$(_pinned_version "${CORE_PACKAGE}")}"
-export HWPX_SKILL_VERSION="${HWPX_SKILL_VERSION:-8.3.1}"
+export HWPX_SKILL_VERSION="${HWPX_SKILL_VERSION:-8.3.2}"
 if [ "${HWPX_LAUNCHER_EMBEDDED:-0}" != "1" ]; then
   export HWPX_PLUGIN_ROOT="${HWPX_PLUGIN_ROOT:-${PLUGIN_ROOT}}"
 fi
