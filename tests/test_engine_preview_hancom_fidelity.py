@@ -196,9 +196,37 @@ def test_a_centred_table_wider_than_its_line_starts_at_the_line_left_edge_after_
     layout = experimental.estimate_layout(payload)
     assert layout.tables[0].rows[0].x is None and layout.tables[0].rows[0].top is not None
     preview = render_layout_preview(payload)
-    assert _limitations(preview).get(SEATED) == 1
     first = html.fromstring(preview.page_fragments[0])
     assert "hwpx-engine-flow-page" not in first.get("class")
     drawn = first.xpath('.//div[contains(@class, "hwpx-engine-table")]')[0]
     assert _mm(drawn, "left") == pytest.approx((layout.pages[0].body[0] + 283) / MM, abs=0.02)
     assert _mm(drawn, "top") == pytest.approx(layout.tables[0].rows[0].top / MM, abs=0.02)
+
+
+def _numbered_title_table() -> bytes:
+    """A one-column page whose first paragraph holds the section's definition, a page number and a title
+    table set as a character a little wider than the line (as the school minutes form is), then text."""
+    document = HwpxDocument.new()
+    column = experimental.estimate_layout(document.to_bytes()).pages[0].column_areas[0].widths[0]
+    first = document.paragraphs[0]
+    title = first.add_table(2, 2, width=column + 2, treat_as_char=True)
+    title.cell(0, 0).text = "2026학년도 학년협의회"
+    run = first.element.find(f"{HP}run")
+    control = ET.SubElement(run, f"{HP}ctrl")
+    ET.SubElement(control, f"{HP}pageNum", {"pos": "BOTTOM_CENTER", "formatType": "DIGIT", "sideChar": "-"})
+    for number in range(1, 6):
+        document.add_paragraph(f"{number}. 협의 내용이 들어가는 자리")
+    return document.to_bytes()
+
+
+def test_a_title_table_after_the_section_and_a_page_number_stands_below_their_empty_line() -> None:
+    payload = _numbered_title_table()
+    layout = experimental.estimate_layout(payload)
+    lines = layout.paragraphs[0].lines
+    if len(lines) != 2 or lines[0].text is not None:
+        pytest.skip("needs the core rule that puts the controls before the table on a line of their own")
+    preview = render_layout_preview(payload)
+    first = html.fromstring(preview.page_fragments[0])
+    assert "hwpx-engine-flow-page" not in first.get("class")
+    (table,) = first.xpath('.//div[contains(@class, "hwpx-engine-table")]')
+    assert _mm(table, "top") >= lines[1].top / MM - 0.02

@@ -4144,11 +4144,22 @@ def _seated_inline_table(table: ET.Element, placed: Any, lines: tuple[Any, ...],
     place = places.get(table)
     if place is None:
         return placed
-    line = next((line for line in lines if line.text_start <= place < line.text_end), None)
-    if line is None or line.text != "" or None in (line.top, line.height):
-        return placed
-    if sum(1 for other in places.values() if line.text_start <= other < line.text_end) != 1:
-        return placed
+    bounded = [line for line in lines if None not in (line.text_start, line.text_end)]
+    if bounded:
+        line = next((line for line in bounded if line.text_start <= place < line.text_end), None)
+        if line is None or line.text != "" or None in (line.top, line.height):
+            return placed
+        if sum(1 for other in places.values() if line.text_start <= other < line.text_end) != 1:
+            return placed
+    else:  # a paragraph holding only the table (and controls): its line is the one its rows start on
+        if not given_tops or sum(1 for run in paragraph.findall(f"{_HP}run") for child in run
+                                 if child.tag in _OBJECT_TAGS or child.tag in (f"{_HP}tbl", f"{_HP}switch")) != 1:
+            return placed
+        first = min(row.top for row in placed.rows)
+        line = next((line for line in lines if None not in (line.top, line.height)
+                     and line.top <= first < line.top + line.height), None)
+        if line is None:
+            return placed
     if any(row.page != line.position.page or row.column != line.position.column for row in placed.rows):
         return placed
     margin = table.find(f"{_HP}outMargin")
@@ -4244,13 +4255,15 @@ def _draw_engine_preview(
             area_margins[key[0]],
             numbering,
         )
-        without_text_range = [line for line in visible if line.text is None]
+        text = _paragraph_text(paragraph)
+        # A paragraph with no text (its objects and controls only) has nothing to draw on its lines: a line
+        # the engine gives no text range is then only room its objects take.
+        without_text_range = [line for line in visible if line.text is None] if text else []
         missing_pages = {line.position.page for line in without_text_range}
         flow_pages.update(missing_pages)
-        text = _paragraph_text(paragraph)
         uncovered = bool(
             placed.lines and not without_text_range
-            and _characters(text) - _characters("".join(line.text for line in visible))
+            and _characters(text) - _characters("".join(line.text or "" for line in visible))
         )
         fallback = (without_text_range or not placed.lines or uncovered) and text
         shown: list[_PlacedLine] = []
