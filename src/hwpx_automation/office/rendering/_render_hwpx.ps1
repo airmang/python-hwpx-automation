@@ -240,7 +240,19 @@ function Start-PrivateHancom {
     # object in the running object table; ours is the one whose window belongs to
     # the process started here. Throws, with that process ended, when none shows.
     param([string] $Exe, [int[]] $Before, [string] $PidPath, [int] $Seconds = 30)
-    $process = Start-Process -FilePath $Exe -ArgumentList "-Automation" -PassThru
+    # Started through WMI with COM's own command line, not as a child of this
+    # script: a Hancom started with Start-Process inherits this script's
+    # environment, and its print to "Hancom PDF" then stops at a "save PDF as"
+    # dialog instead of writing the named file (Hangul 2024 13.0.0.653).
+    $created = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{
+        CommandLine = ('"' + $Exe + '" -Automation -Embedding')
+    } -ErrorAction Stop
+    if ($created.ReturnValue -ne 0 -or -not $created.ProcessId) {
+        throw "another program's automation Hancom is running and a separate Hancom could not be started"
+    }
+    $process = Get-Process -Id ([int]$created.ProcessId) -ErrorAction Stop
+    # Holding its handle keeps $process this very process, whatever its id later names.
+    $null = $process.Handle
     try {
         if ($PidPath) {
             try { Write-OwnHancom -Before $Before -Path $PidPath } catch {}
@@ -257,11 +269,26 @@ function Start-PrivateHancom {
                     try { [System.Runtime.InteropServices.Marshal]::ReleaseComObject($candidate) | Out-Null } catch {}
                 }
             }
-            if ($null -ne $mine) { return $mine }
+            if ($null -ne $mine) {
+                $script:PrivateHancom = $process
+                return $mine
+            }
         }
     } catch {}
     try { if (-not $process.HasExited) { Stop-Process -Id $process.Id -Force } } catch {}
     throw "another program's automation Hancom is running and a separate Hancom could not be started"
+}
+
+function Stop-PrivateHancom {
+    # End the Hancom Start-PrivateHancom started, after Quit(). Quit() closes its
+    # documents but that process usually keeps running, hidden (Hangul 2024
+    # 13.0.0.653), and COM could hand it to the next program that asks.
+    $process = $script:PrivateHancom
+    $script:PrivateHancom = $null
+    if ($null -eq $process) { return }
+    try {
+        if (-not $process.WaitForExit(2000)) { $process.Kill() }
+    } catch {}
 }
 
 function Register-FilePathCheck {
@@ -339,6 +366,7 @@ try {
         try { $hwp.Quit() | Out-Null } catch {}
         try { [System.Runtime.InteropServices.Marshal]::FinalReleaseComObject($hwp) | Out-Null } catch {}
     }
+    Stop-PrivateHancom
 }
 
 $json = $results | ConvertTo-Json -Depth 5

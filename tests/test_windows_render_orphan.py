@@ -129,7 +129,7 @@ _RENDERING = SCRIPT.parent
 _COM_SCRIPTS = sorted(
     path for path in _RENDERING.glob("*.ps1") if '"HWPFrame.HwpObject"' in path.read_text(encoding="utf-8")
 )
-_OWN_HANCOM_FUNCTIONS = ("Get-HancomProcessId", "New-OwnHancom", "Start-PrivateHancom")
+_OWN_HANCOM_FUNCTIONS = ("Get-HancomProcessId", "New-OwnHancom", "Start-PrivateHancom", "Stop-PrivateHancom")
 
 
 def _function(script: str, name: str) -> str:
@@ -156,7 +156,13 @@ def test_a_com_script_only_uses_a_hancom_it_started(path: Path) -> None:
     assert "FinalReleaseComObject($hwp)" in shared and ".Quit()" not in own
     assert "Start-PrivateHancom -Exe $exe" in shared
     private = _function(script, "Start-PrivateHancom")
-    assert 'Start-Process -FilePath $Exe -ArgumentList "-Automation"' in private
+    # Started through WMI, not as a child of the script: a child's print to
+    # "Hancom PDF" stops at a "save PDF as" dialog.
+    assert "Invoke-CimMethod -ClassName Win32_Process -MethodName Create" in private
+    assert "'\" -Automation -Embedding'" in private
+    assert "Start-Process -FilePath" not in private
+    # Quit() usually leaves a private Hancom running; it alone is then ended.
+    assert script.count("\n    Stop-PrivateHancom\n") == 1
     assert "(Get-HancomProcessId $candidate) -eq $process.Id" in private
 
 
