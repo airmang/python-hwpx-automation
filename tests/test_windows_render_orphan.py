@@ -123,3 +123,45 @@ def test_the_backend_names_only_an_automation_hancom_it_started() -> None:
     assert '-match "-Automation"' in script
     created = script.index('New-Object -ComObject "HWPFrame.HwpObject"')
     assert script.index("$before = @(Get-Process -Name Hwp") < created < script.index("Write-OwnHancom -Before")
+
+
+_RENDERING = SCRIPT.parent
+_COM_SCRIPTS = sorted(
+    path for path in _RENDERING.glob("*.ps1") if '"HWPFrame.HwpObject"' in path.read_text(encoding="utf-8")
+)
+_OWN_HANCOM_FUNCTIONS = ("Get-HancomProcessId", "New-OwnHancom", "Start-PrivateHancom")
+
+
+def _function(script: str, name: str) -> str:
+    start = script.index(f"function {name} {{")
+    return script[start:script.index("\n}\n", start)]
+
+
+@pytest.mark.parametrize("path", _COM_SCRIPTS, ids=lambda path: path.name)
+def test_a_com_script_only_uses_a_hancom_it_started(path: Path) -> None:
+    """Another program's automation Hancom is never opened into, cleared or quit (#335).
+
+    COM hands out an object inside an automation Hancom that already runs, so
+    every object comes from ``New-OwnHancom``, which keeps one only when its
+    window belongs to a process that was not there before.
+    """
+
+    script = path.read_text(encoding="utf-8")
+    own = _function(script, "New-OwnHancom")
+    assert script.count('New-Object -ComObject "HWPFrame.HwpObject"') == 1
+    assert 'New-Object -ComObject "HWPFrame.HwpObject"' in own
+    assert "$shared = $before -contains $owner" in own
+    # A shared object is released, never quit, and replaced by a private Hancom.
+    shared = own[own.index("if ($shared) {"):]
+    assert "FinalReleaseComObject($hwp)" in shared and ".Quit()" not in own
+    assert "Start-PrivateHancom -Exe $exe" in shared
+    private = _function(script, "Start-PrivateHancom")
+    assert 'Start-Process -FilePath $Exe -ArgumentList "-Automation"' in private
+    assert "(Get-HancomProcessId $candidate) -eq $process.Id" in private
+
+
+def test_the_com_scripts_share_one_own_hancom_definition() -> None:
+    assert len(_COM_SCRIPTS) >= 2
+    for name in _OWN_HANCOM_FUNCTIONS:
+        bodies = {_function(path.read_text(encoding="utf-8"), name) for path in _COM_SCRIPTS}
+        assert len(bodies) == 1, name
