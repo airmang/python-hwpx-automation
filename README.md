@@ -224,7 +224,7 @@ python-hwpx 7.0에서 이 패키지로 옮겨 온 기능은 아래에 있습니�
 | 메일 머지 | `hwpx_automation.mail_merge` |
 | 미리보기(HTML·PNG), 수식 그림 | `hwpx_automation.preview` |
 | 서식 규칙 검사(명령 `hwpx-check-format`) | `hwpx_automation.format_rules` |
-| 쪽 맞춤 점검(명령 `hwpx check-page-fit`, [안내](docs/page-fit.md)) | `hwpx_automation.page_fit` |
+| 쪽 맞춤 점검(명령 `hwpx check-page-fit`, [안내](https://github.com/airmang/python-hwpx-automation/blob/main/docs/page-fit.md)) | `hwpx_automation.page_fit` |
 | 다른 형식 가져오기, LangChain·LlamaIndex | `hwpx_automation.ingest`, `hwpx_automation.integrations` |
 | 표 정리·보고서 수치, 공문 표기·개인정보 검사 | `hwpx_automation.office.utilities`, `hwpx_automation.office.compliance` |
 
