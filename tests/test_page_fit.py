@@ -524,19 +524,11 @@ def test_table_findings_stay_and_say_they_are_estimates(tmp_path: Path) -> None:
     assert payload["oracle"] == {"mode": "required", "used": True, "backend": "_FakeHancom", "reason": None}
 
 
-def test_bytes_are_rendered_from_a_temporary_file(saved) -> None:
-    pytest.importorskip("pymupdf")
-    backend = _FakeHancom(3)
-
-    report = check_page_fit(Path(saved(3)).read_bytes(), oracle=backend)
-
-    assert report.basis == "hancom_oracle" and report.page_count == 1
-    assert len(backend.sources) == 1 and not Path(backend.sources[0]).exists()  # 임시 파일은 치운다
-
-
 def test_a_document_object_cannot_be_rendered_and_says_so() -> None:
     with pytest.raises(ValueError, match="save it first"):
         check_page_fit(_document(2), oracle="auto")
+    with pytest.raises(ValueError, match="save it first"):
+        check_page_fit(b"PK", oracle="required")
     with pytest.raises(ValueError, match="oracle must be"):
         check_page_fit(_document(2), oracle="always")
 

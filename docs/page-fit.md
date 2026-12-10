@@ -121,8 +121,8 @@ hwpx check-page-fit out.hwpx --max-pages 2 --oracle required --json
   `approximate`에 적습니다(그때 표·개체 항목의 쪽 번호는 어긋날 수 있습니다).
 - `oracle` 블록이 실측 여부를 말합니다: `used`, `backend`(`windows`·`mac`), 재지 못했으면
   `reason`. `auto`에서 한/글에 닿지 못하면 추정 결과 그대로이고 `oracle.used`가 `false`입니다.
-- 파이썬에서는 `check_page_fit(path, oracle="auto")`. 한/글로 재려면 문서를 경로나 바이트로
-  주어야 합니다(`HwpxDocument`는 먼저 저장하세요). 렌더 백엔드 객체를 직접 줄 수도 있습니다.
+- 파이썬에서는 `check_page_fit(path, oracle="auto")`. 한/글로 재려면 문서를 경로로
+  주어야 합니다(`HwpxDocument`나 바이트는 먼저 저장하세요). 렌더 백엔드 객체를 직접 줄 수도 있습니다.
 - 추정이 따라가지 못하는 문서도 한/글로 쪽 수는 잽니다. 다만 본문 자리를 추정에서 읽으므로
   그런 문서의 마지막 쪽 채움은 재지 못하고(`null`), 표·개체는 보지 않았다고 `approximate`에 적습니다.
 

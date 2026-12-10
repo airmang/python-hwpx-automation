@@ -220,7 +220,7 @@ def check_page_fit(
     마지막 쪽을 실측으로 바꾸고, 없으면 추정 결과에 그 까닭(``report.oracle.reason``)을 붙인다.
     ``"required"`` 는 한/글로 재지 못하면 ``unverified`` 다. 렌더 백엔드(``available()``·
     ``render_pdf(hwpx, pdf)``)를 직접 줄 수도 있다(``"required"`` 처럼 다룬다). 한/글로 재려면
-    *document* 가 경로나 바이트여야 한다.
+    *document* 가 경로여야 한다(한/글은 파일을 연다).
     """
 
     for name, value in (("max_pages", max_pages), ("expected_pages", expected_pages)):
@@ -232,9 +232,8 @@ def check_page_fit(
         raise ValueError("tail_ratio must be at least 0 and less than 1")
     if isinstance(oracle, str) and oracle not in ("off", "auto", "required"):
         raise ValueError("oracle must be 'off', 'auto', 'required' or a render backend")
-    by_file = isinstance(document, (str, os.PathLike, bytes, bytearray))
-    if oracle != "off" and not by_file:
-        raise ValueError("a Hancom render needs the document as a path or bytes: save it first")
+    if oracle != "off" and not isinstance(document, (str, os.PathLike)):
+        raise ValueError("a Hancom render needs the document as a path: save it first")
 
     from hwpx.experimental import estimate_layout
 
@@ -669,12 +668,7 @@ def _measure_with_hancom(
         return unused(f"no Hancom reachable ({type(error).__name__}: {error})")
     name = _backend_name(backend)
     with tempfile.TemporaryDirectory(prefix="hwpx-page-fit-") as folder:
-        if isinstance(document, (bytes, bytearray)):
-            source = os.path.join(folder, "document.hwpx")
-            with open(source, "wb") as handle:
-                handle.write(document)
-        else:
-            source = os.path.abspath(os.fspath(document))
+        source = os.path.abspath(os.fspath(document))
         target = os.path.join(folder, "render.pdf")
         try:
             rendered = _render(backend, source, target, lock=not injected)
