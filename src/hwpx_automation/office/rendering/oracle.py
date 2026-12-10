@@ -959,6 +959,11 @@ class WindowsComOracle(RenderBackend):
         try:
             jsonl_path = os.path.join(tmp, "checkpoint.jsonl")
             res_path = os.path.join(tmp, "result.json")
+            # The paths go in a file: "powershell -File" binds only the first
+            # value after -Path, and the next one to -MaxPages (#336).
+            list_path = os.path.join(tmp, "paths.json")
+            with open(list_path, "w", encoding="utf-8") as handle:
+                json.dump(abs_paths, handle)
             with _desktop_turn(run_timeout) as left, resources.as_file(
                 resources.files("hwpx_automation.office.rendering").joinpath(
                     _OPEN_RATE_SCRIPT
@@ -975,7 +980,7 @@ class WindowsComOracle(RenderBackend):
                     self._powershell, "-NoProfile", "-NonInteractive",
                     "-ExecutionPolicy", "Bypass", "-File", str(ps1),
                     "-OutJsonl", jsonl_path, "-OutJson", res_path,
-                    "-Path", *abs_paths,
+                    "-PathList", list_path,
                 ]
                 finished = _run_com_script(
                     cmd, pid_path=os.path.join(tmp, "hancom.json"), timeout=left, powershell=self._powershell

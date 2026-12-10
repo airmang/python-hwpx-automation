@@ -66,7 +66,13 @@
     real run happens on the .161 box.
 
 .PARAMETER Path
-    One or more .hwpx file paths to open-check.
+    One or more .hwpx file paths to open-check. Only one path reaches this
+    parameter through "powershell -File" (a second one would bind to -MaxPages),
+    so a caller with several paths passes -PathList.
+
+.PARAMETER PathList
+    A UTF-8 JSON file holding an array of .hwpx file paths to open-check, checked
+    after any -Path.
 
 .PARAMETER MaxPages
     Max pages to scan with GetPageText for the free "parsed" (textLength>0) signal.
@@ -93,8 +99,9 @@
     caller ends that process, and only it, when the run outlives its timeout.
 #>
 param(
-    [Parameter(Mandatory = $true)]
-    [string[]] $Path,
+    [string[]] $Path = @(),
+
+    [string] $PathList = "",
 
     [int] $MaxPages = 20,
 
@@ -197,16 +204,47 @@ public static class HwpxHancomNative {
     }
 }
 
+function Get-HancomExe {
+    # The Hwp.exe that COM starts for "HWPFrame.HwpObject", read from its
+    # registration; $null when it cannot be told.
+    try {
+        $clsid = [string](Get-Item -LiteralPath "Registry::HKEY_CLASSES_ROOT\HWPFrame.HwpObject\CLSID" -ErrorAction Stop).GetValue("")
+        if (-not $clsid) { return $null }
+        foreach ($root in @("Registry::HKEY_CLASSES_ROOT\CLSID", "Registry::HKEY_CLASSES_ROOT\WOW6432Node\CLSID")) {
+            try {
+                $command = [string](Get-Item -LiteralPath ($root + "\" + $clsid + "\LocalServer32") -ErrorAction Stop).GetValue("")
+            } catch { continue }
+            $command = [System.Environment]::ExpandEnvironmentVariables($command)
+            if ($command -match '^\s*"?([^"]+?\.exe)') {
+                $exe = $Matches[1]
+                if (Test-Path -LiteralPath $exe -PathType Leaf) { return $exe }
+            }
+        }
+    } catch {}
+    return $null
+}
+
 function New-OwnHancom {
     # A Hancom COM object in a process this script started, so that opening,
-    # clearing and Quit() act on nothing else. When another program already runs
-    # an automation Hancom, COM returns an object inside that process: its
-    # current document is that program's, and Open, Clear(1) and Quit() would
-    # replace, empty and close it unsaved. Such an object is let go untouched and
-    # a private Hancom is started instead; when that cannot be done this throws
-    # and nothing is rendered.
+    # clearing and Quit() act on nothing else. The script starts that process
+    # itself and records it at once (Start-PrivateHancom): asking COM for the
+    # object instead starts Hancom somewhere inside a call that takes seconds,
+    # and a run cut off during it left a hidden Hancom nobody had recorded.
+    # COM is asked only when Hancom's program cannot be found or started that
+    # way. When another program already runs an automation Hancom, COM returns
+    # an object inside that process: its current document is that program's,
+    # and Open, Clear(1) and Quit() would replace, empty and close it unsaved.
+    # Such an object is let go untouched and a private Hancom is started
+    # instead; when that cannot be done this throws and nothing is rendered.
     param([string] $PidPath)
     $before = @(Get-Process -Name Hwp -ErrorAction SilentlyContinue | ForEach-Object { $_.Id })
+    $own = Get-HancomExe
+    if ($own) {
+        $null = Get-HancomProcessId $null   # loads HwpxHancomNative
+        if ("HwpxHancomNative" -as [type]) {
+            try { return (Start-PrivateHancom -Exe $own -PidPath $PidPath) } catch {}
+        }
+    }
     $hwp = New-Object -ComObject "HWPFrame.HwpObject"
     $owner = Get-HancomProcessId $hwp
     if ($owner -gt 0) {
@@ -232,7 +270,7 @@ function New-OwnHancom {
         if (-not $exe -or -not ("HwpxHancomNative" -as [type])) {
             throw "another program's automation Hancom is running and a separate Hancom could not be started"
         }
-        return (Start-PrivateHancom -Exe $exe -Before $before -PidPath $PidPath)
+        return (Start-PrivateHancom -Exe $exe -PidPath $PidPath)
     }
     if ($PidPath) {
         try { Write-OwnHancom -Before $before -Path $PidPath } catch {}
@@ -247,7 +285,7 @@ function Start-PrivateHancom {
     # second Hwp.exe -Automation has started. Each automation Hancom lists its
     # object in the running object table; ours is the one whose window belongs to
     # the process started here. Throws, with that process ended, when none shows.
-    param([string] $Exe, [int[]] $Before, [string] $PidPath, [int] $Seconds = 30)
+    param([string] $Exe, [string] $PidPath, [int] $Seconds = 30)
     # Started through WMI with COM's own command line, not as a child of this
     # script: a Hancom started with Start-Process inherits this script's
     # environment, and its print to "Hancom PDF" then stops at a "save PDF as"
@@ -263,7 +301,15 @@ function Start-PrivateHancom {
     $null = $process.Handle
     try {
         if ($PidPath) {
-            try { Write-OwnHancom -Before $Before -Path $PidPath } catch {}
+            # Recorded before anything else is done with it, from the process
+            # itself: a run cut off from here on leaves a Hancom the caller can end.
+            try {
+                $record = [ordered]@{
+                    pid     = $process.Id
+                    started = $process.StartTime.ToUniversalTime().ToString("o")
+                }
+                Set-Content -LiteralPath $PidPath -Value ($record | ConvertTo-Json -Compress) -Encoding UTF8
+            } catch {}
         }
         $deadline = (Get-Date).AddSeconds($Seconds)
         while ((Get-Date) -lt $deadline) {
@@ -481,6 +527,16 @@ function Invoke-OpenCheck {
         isModifiedProbe = $isModifiedProbe
     }
 }
+
+if ($PathList) {
+    $listed = (Get-Content -LiteralPath $PathList -Raw -Encoding UTF8) | ConvertFrom-Json
+    $all = New-Object System.Collections.Generic.List[string]
+    foreach ($one in @($Path)) { if ($one) { $all.Add([string]$one) } }
+    # foreach walks a JSON array of any length, and a lone string once.
+    foreach ($one in $listed) { if ($one) { $all.Add([string]$one) } }
+    $Path = $all.ToArray()
+}
+if (@($Path).Count -eq 0) { throw "no input: pass -Path or -PathList" }
 
 # RESUME: load prior verdicts + the already-judged basename set. Do NOT truncate.
 $judged = Get-JudgedBasenames $OutJsonl

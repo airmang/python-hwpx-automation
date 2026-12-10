@@ -4,9 +4,9 @@
 Hancom runs as a COM server, not as a child of the PowerShell backend, so
 ending the backend at the timeout left ``Hwp.exe -Automation`` running, often
 with a dialog open, and every later timed-out render added one more (#151).
-The backend now records its own Hancom (PID and start time) right after it
-creates the COM object, and the oracle ends that process, and only while both
-still match, when the run times out.
+The backend now records its own Hancom (PID and start time) as soon as it
+starts it, and the oracle ends that process, and only while both still match,
+when the run times out.
 
 Nothing here starts or stops a process: ``subprocess.run`` is a fake.
 """
@@ -129,7 +129,9 @@ _RENDERING = SCRIPT.parent
 _COM_SCRIPTS = sorted(
     path for path in _RENDERING.glob("*.ps1") if '"HWPFrame.HwpObject"' in path.read_text(encoding="utf-8")
 )
-_OWN_HANCOM_FUNCTIONS = ("Get-HancomProcessId", "New-OwnHancom", "Start-PrivateHancom", "Stop-PrivateHancom")
+_OWN_HANCOM_FUNCTIONS = (
+    "Get-HancomProcessId", "Get-HancomExe", "New-OwnHancom", "Start-PrivateHancom", "Stop-PrivateHancom"
+)
 
 
 def _function(script: str, name: str) -> str:
@@ -166,8 +168,82 @@ def test_a_com_script_only_uses_a_hancom_it_started(path: Path) -> None:
     assert "(Get-HancomProcessId $candidate) -eq $process.Id" in private
 
 
+@pytest.mark.parametrize("path", _COM_SCRIPTS, ids=lambda path: path.name)
+def test_a_com_script_records_its_hancom_as_soon_as_it_starts_it(path: Path) -> None:
+    """A run cut off while Hancom starts leaves no unrecorded Hancom behind (#334).
+
+    Asking COM for the object starts Hancom inside a call that takes seconds, and
+    the process could only be recorded after it returned: a timeout in between
+    left a hidden ``Hwp.exe -Automation``. The script now starts the process
+    itself, before asking COM, and records that very process before it waits
+    for the COM object.
+    """
+
+    script = path.read_text(encoding="utf-8")
+    own = _function(script, "New-OwnHancom")
+    first = own.index("Start-PrivateHancom -Exe $own -PidPath $PidPath")
+    assert own.index("$own = Get-HancomExe") < first < own.index('New-Object -ComObject "HWPFrame.HwpObject"')
+    private = _function(script, "Start-PrivateHancom")
+    created = private.index("Invoke-CimMethod -ClassName Win32_Process -MethodName Create")
+    recorded = private.index("Set-Content -LiteralPath $PidPath")
+    assert created < recorded < private.index("RunningHancoms()")
+    # The record names the process that was started, not a guess from a process list.
+    assert "pid     = $process.Id" in private and "Write-OwnHancom" not in private
+    # Hancom's program comes from its COM registration, never from a search.
+    assert "HWPFrame.HwpObject\\CLSID" in _function(script, "Get-HancomExe")
+
+
 def test_the_com_scripts_share_one_own_hancom_definition() -> None:
     assert len(_COM_SCRIPTS) >= 2
     for name in _OWN_HANCOM_FUNCTIONS:
         bodies = {_function(path.read_text(encoding="utf-8"), name) for path in _COM_SCRIPTS}
         assert len(bodies) == 1, name
+
+
+# --------------------------------------------------------------------------- #
+# open_check_many: every path reaches the script (#336)
+# --------------------------------------------------------------------------- #
+
+_OPEN_RATE = _RENDERING / "_hancom_open_rate.ps1"
+
+
+def test_an_open_check_of_several_files_hands_every_path_to_the_script(
+    monkeypatch: pytest.MonkeyPatch, source: Path, tmp_path: Path
+) -> None:
+    """``powershell -File`` binds one value to ``-Path`` and the next to ``-MaxPages``.
+
+    With two or more paths the script failed to start and every file came back
+    unverified. The paths now travel in a JSON file named by ``-PathList``.
+    """
+
+    second = tmp_path / "한글 이름.hwpx"
+    second.write_bytes(b"x")
+    calls: list[list[str]] = []
+
+    def run(cmd: list[str], **_kwargs: Any) -> subprocess.CompletedProcess[bytes]:
+        calls.append(cmd)
+        listed = json.loads(Path(cmd[cmd.index("-PathList") + 1]).read_text(encoding="utf-8"))
+        records = [{"sourcePath": path, "opened": True, "textLength": 3, "error": None, "retried": False}
+                   for path in listed]
+        Path(cmd[cmd.index("-OutJson") + 1]).write_text(json.dumps(records), encoding="utf-8-sig")
+        return subprocess.CompletedProcess(cmd, 0, b"", b"")
+
+    monkeypatch.setattr(subprocess, "run", run)
+    entries = WindowsComOracle().open_check_many([str(source), str(second)])
+
+    (cmd,) = calls
+    assert "-Path" not in cmd
+    # Nothing follows the script's named arguments for PowerShell to bind by position.
+    assert [word for word in cmd[cmd.index("-File") + 2:] if word.startswith("-")] == [
+        "-OutJsonl", "-OutJson", "-PathList", "-PidPath"
+    ]
+    assert len(cmd[cmd.index("-File") + 2:]) == 8
+    assert [(entry["path"], entry["status"]) for entry in entries] == [(str(source), "ok"), (str(second), "ok")]
+
+
+def test_the_open_rate_script_reads_its_paths_from_a_list_file() -> None:
+    script = _OPEN_RATE.read_text(encoding="utf-8")
+    head = script[script.index("\nparam("):script.index("$ErrorActionPreference")]
+    assert '[string] $PathList = ""' in head and "Mandatory" not in head
+    assert "Get-Content -LiteralPath $PathList -Raw -Encoding UTF8) | ConvertFrom-Json" in script
+    assert 'throw "no input: pass -Path or -PathList"' in script
