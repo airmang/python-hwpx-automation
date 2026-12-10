@@ -79,6 +79,12 @@ def _reach_long_import_folders() -> list[str]:
                 _EXTENDED + item if any(_inside(item, folder) for folder in replaced) else item
                 for item in package.__path__
             ]
+            # Its version was read then too, from a METADATA file that may be past the
+            # limit: the package then holds no version and the server refuses to start.
+            resolve = getattr(package, "_resolve_version", None)
+            if resolve is not None:
+                with contextlib.suppress(Exception):
+                    setattr(package, "__version__", resolve() or getattr(package, "__version__", ""))
         importlib.invalidate_caches()
     return replaced
 

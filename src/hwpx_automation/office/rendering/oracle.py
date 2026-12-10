@@ -115,26 +115,50 @@ def _end_own_hancom(pid_path: str | Path, *, powershell: str) -> None:
     """End the Hancom a timed-out or aborted backend run started, if it still runs.
 
     The backend records its own automation process (PID and UTC start time)
-    right after creating the COM object. The process is ended only while both
-    still match, so a reused PID or a Hancom the user opened is never touched;
-    without a record nothing is ended.
+    as soon as it has started it. The process is ended only while both still
+    match, so a reused PID or a Hancom the user opened is never touched.
+
+    Just before starting it the backend records the time instead. A run cut
+    off between the two leaves only that time: then the one automation Hancom
+    that WMI started since, as the backend does and COM does not, is ended, and
+    nothing when there is none or more than one. Without a record nothing is
+    ended.
     """
 
     try:
         with open(pid_path, encoding="utf-8-sig") as handle:
             record = json.load(handle)
-        pid = int(record["pid"])
-        started = str(record["started"])
-    except (OSError, ValueError, KeyError, TypeError):
+    except (OSError, ValueError):
         return
-    if pid <= 0 or not _ISO_INSTANT.fullmatch(started):
+    if not isinstance(record, dict):
         return
-    script = (
-        f"$p = Get-Process -Id {pid} -ErrorAction SilentlyContinue; "
-        f"if ($p -and $p.ProcessName -eq 'Hwp' -and "
-        f"$p.StartTime.ToUniversalTime().ToString('o') -eq '{started}') "
-        f"{{ Stop-Process -Id {pid} -Force }}"
-    )
+    if "pid" in record:
+        try:
+            pid = int(record["pid"])
+            started = str(record["started"])
+        except (ValueError, KeyError, TypeError):
+            return
+        if pid <= 0 or not _ISO_INSTANT.fullmatch(started):
+            return
+        script = (
+            f"$p = Get-Process -Id {pid} -ErrorAction SilentlyContinue; "
+            f"if ($p -and $p.ProcessName -eq 'Hwp' -and "
+            f"$p.StartTime.ToUniversalTime().ToString('o') -eq '{started}') "
+            f"{{ Stop-Process -Id {pid} -Force }}"
+        )
+    else:
+        starting = record.get("starting")
+        if not isinstance(starting, str) or not _ISO_INSTANT.fullmatch(starting):
+            return
+        script = (
+            f"$since = [datetime]::Parse('{starting}', $null, 'RoundtripKind').ToUniversalTime(); "
+            "$mine = @(Get-CimInstance Win32_Process | Where-Object { "
+            "$_.Name -eq 'Hwp.exe' -and $_.CommandLine -match '-Automation -Embedding' -and "
+            "$_.CreationDate.ToUniversalTime() -ge $since -and "
+            "$(try { $parent = Get-Process -Id $_.ParentProcessId -ErrorAction Stop; "
+            "$parent.ProcessName -eq 'WmiPrvSE' -and $parent.StartTime -le $_.CreationDate } catch { $false }) }); "
+            "if ($mine.Count -eq 1) { Stop-Process -Id $mine[0].ProcessId -Force }"
+        )
     try:
         subprocess.run(
             [powershell, "-NoProfile", "-NonInteractive", "-Command", script],
@@ -961,9 +985,14 @@ class WindowsComOracle(RenderBackend):
             res_path = os.path.join(tmp, "result.json")
             # The paths go in a file: "powershell -File" binds only the first
             # value after -Path, and the next one to -MaxPages (#336).
+            # Only files that exist: the script stops at a path it cannot
+            # resolve, and every file after it would come back unverified.
             list_path = os.path.join(tmp, "paths.json")
+            listed = [path for path in abs_paths if os.path.isfile(path)]
+            if not listed:
+                return [self._unverified_entry(p) for p in paths]
             with open(list_path, "w", encoding="utf-8") as handle:
-                json.dump(abs_paths, handle)
+                json.dump(listed, handle)
             with _desktop_turn(run_timeout) as left, resources.as_file(
                 resources.files("hwpx_automation.office.rendering").joinpath(
                     _OPEN_RATE_SCRIPT

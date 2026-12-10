@@ -185,10 +185,11 @@ def test_a_com_script_records_its_hancom_as_soon_as_it_starts_it(path: Path) -> 
     assert own.index("$own = Get-HancomExe") < first < own.index('New-Object -ComObject "HWPFrame.HwpObject"')
     private = _function(script, "Start-PrivateHancom")
     created = private.index("Invoke-CimMethod -ClassName Win32_Process -MethodName Create")
-    recorded = private.index("Set-Content -LiteralPath $PidPath")
-    assert created < recorded < private.index("RunningHancoms()")
+    assert created < private.index("pid     = $process.Id") < private.index("RunningHancoms()")
+    # The time is recorded before the process exists, for a run cut off in between.
+    assert private.index("starting = (Get-Date).ToUniversalTime()") < created
     # The record names the process that was started, not a guess from a process list.
-    assert "pid     = $process.Id" in private and "Write-OwnHancom" not in private
+    assert "Write-OwnHancom" not in private
     # Hancom's program comes from its COM registration, never from a search.
     assert "HWPFrame.HwpObject\\CLSID" in _function(script, "Get-HancomExe")
 
@@ -239,6 +240,59 @@ def test_an_open_check_of_several_files_hands_every_path_to_the_script(
     ]
     assert len(cmd[cmd.index("-File") + 2:]) == 8
     assert [(entry["path"], entry["status"]) for entry in entries] == [(str(source), "ok"), (str(second), "ok")]
+
+
+def test_a_missing_file_does_not_cost_the_other_files_their_verdict(
+    monkeypatch: pytest.MonkeyPatch, source: Path, tmp_path: Path
+) -> None:
+    missing = tmp_path / "gone.hwpx"
+    listed: list[list[str]] = []
+
+    def run(cmd: list[str], **_kwargs: Any) -> subprocess.CompletedProcess[bytes]:
+        paths = json.loads(Path(cmd[cmd.index("-PathList") + 1]).read_text(encoding="utf-8"))
+        listed.append(paths)
+        records = [{"sourcePath": path, "opened": True, "textLength": 3, "error": None, "retried": False}
+                   for path in paths]
+        Path(cmd[cmd.index("-OutJson") + 1]).write_text(json.dumps(records), encoding="utf-8-sig")
+        return subprocess.CompletedProcess(cmd, 0, b"", b"")
+
+    monkeypatch.setattr(subprocess, "run", run)
+    entries = WindowsComOracle().open_check_many([str(missing), str(source)])
+
+    assert listed == [[str(source)]]
+    assert [(entry["path"], entry["status"]) for entry in entries] == [
+        (str(missing), "unverified"), (str(source), "ok")
+    ]
+
+
+def test_a_run_cut_off_while_hancom_starts_ends_the_one_hancom_started_since(
+    monkeypatch: pytest.MonkeyPatch, source: Path, tmp_path: Path
+) -> None:
+    """Between starting Hancom and recording its PID only the start time is on record (#334)."""
+
+    calls: list[list[str]] = []
+    monkeypatch.setattr(subprocess, "run", _backend(calls, record={"starting": _STARTED}))
+
+    assert WindowsComOracle().render_pdf(str(source), str(tmp_path / "out.pdf")) is None
+
+    _render, end = calls
+    script = end[end.index("-Command") + 1]
+    assert f"[datetime]::Parse('{_STARTED}'" in script
+    # Started by WMI, as the backend starts it; COM and a user start theirs otherwise.
+    assert "ProcessName -eq 'WmiPrvSE'" in script and "-match '-Automation -Embedding'" in script
+    assert "$_.CreationDate.ToUniversalTime() -ge $since" in script
+    # Exactly one, or nothing is ended.
+    assert "if ($mine.Count -eq 1) { Stop-Process -Id $mine[0].ProcessId -Force }" in script
+
+
+def test_an_odd_start_time_ends_nothing(
+    monkeypatch: pytest.MonkeyPatch, source: Path, tmp_path: Path
+) -> None:
+    calls: list[list[str]] = []
+    monkeypatch.setattr(subprocess, "run", _backend(calls, record={"starting": "x'; Remove-Item C:\\; '"}))
+
+    assert WindowsComOracle().render_pdf(str(source), str(tmp_path / "out.pdf")) is None
+    assert len(calls) == 1
 
 
 def test_the_open_rate_script_reads_its_paths_from_a_list_file() -> None:

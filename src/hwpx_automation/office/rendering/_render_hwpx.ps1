@@ -275,6 +275,15 @@ function Start-PrivateHancom {
     # script: a Hancom started with Start-Process inherits this script's
     # environment, and its print to "Hancom PDF" then stops at a "save PDF as"
     # dialog instead of writing the named file (Hangul 2024 13.0.0.653).
+    if ($PidPath) {
+        # Said before the process exists: a run cut off between its start and
+        # the record below leaves the time from which the caller looks for the
+        # one automation Hancom that WMI started.
+        try {
+            $starting = [ordered]@{ starting = (Get-Date).ToUniversalTime().ToString("o") }
+            Set-Content -LiteralPath $PidPath -Value ($starting | ConvertTo-Json -Compress) -Encoding UTF8
+        } catch {}
+    }
     $created = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{
         CommandLine = ('"' + $Exe + '" -Automation -Embedding')
     } -ErrorAction Stop
@@ -298,7 +307,7 @@ function Start-PrivateHancom {
         }
         $deadline = (Get-Date).AddSeconds($Seconds)
         while ((Get-Date) -lt $deadline) {
-            Start-Sleep -Milliseconds 250
+            Start-Sleep -Milliseconds 100
             if ($process.HasExited) { break }
             $mine = $null
             foreach ($candidate in [HwpxHancomNative]::RunningHancoms()) {
@@ -326,7 +335,9 @@ function Stop-PrivateHancom {
     $script:PrivateHancom = $null
     if ($null -eq $process) { return }
     try {
-        if (-not $process.WaitForExit(2000)) { $process.Kill() }
+        # Its documents are closed and its output is written: a short wait is
+        # enough, and a longer one added two seconds to most renders.
+        if (-not $process.WaitForExit(300)) { $process.Kill() }
     } catch {}
 }
 

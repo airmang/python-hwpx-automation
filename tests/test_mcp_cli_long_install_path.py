@@ -53,6 +53,20 @@ def test_an_import_folder_with_an_unreadable_file_is_read_in_its_extended_form(
     assert hwpx_automation.__path__ == [_EXTENDED + str(package), "/elsewhere/hwpx_automation"]
 
 
+def test_the_version_is_read_again_once_the_folder_can_be_read(
+    windows: None, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """The package read its version on import, from a METADATA file that may be past the limit."""
+
+    monkeypatch.setattr(sys, "path", [str(tmp_path)])
+    monkeypatch.setattr(mcp_cli, "_has_unreadable_file", lambda folder: True)
+    monkeypatch.setattr(hwpx_automation, "__version__", "")
+    monkeypatch.setattr(hwpx_automation, "_resolve_version", lambda: "9.9.9")
+
+    mcp_cli._reach_long_import_folders()
+    assert hwpx_automation.__version__ == "9.9.9"
+
+
 def test_a_readable_install_is_left_alone(windows: None, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(mcp_cli, "_has_unreadable_file", lambda folder: False)
     before = list(sys.path)
