@@ -23,7 +23,16 @@ from hwpx_automation.workspace import WORKSPACE_ROOTS_ENV
 
 #: 84 characters; cut at 80 the number reads ``010-1234-``.
 BOUNDARY_TEXT = "담당자 직통 연락처 안내 문구입니다: " + ("가" * 50) + "010-1234-5678"
-UNMASKED_PIECE = re.compile(r"1234|5678")
+#: A piece of the number as it is written (``-1234-``, ``-5678``). The same four digits inside a content
+#: hash (``document_revision``, ``contentHash``) are not a leak, and a hash holds them about once in 500 runs.
+UNMASKED_PIECE = re.compile(r"(?<![0-9a-f])(?:1234|5678)(?![0-9a-f])")
+
+
+def test_the_leak_pattern_reads_the_number_and_not_a_hash() -> None:
+    assert UNMASKED_PIECE.search("가가010-1234-")
+    assert UNMASKED_PIECE.search("010-1234-5678")
+    assert not UNMASKED_PIECE.search('"document_revision": "sha256:433111b5678be025c1a2"')
+    assert not UNMASKED_PIECE.search("010-****-****")
 
 
 def _handlers_taking_mask() -> list[tuple[str, object]]:
