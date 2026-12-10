@@ -581,6 +581,25 @@ def _run_mutation(
     return exit_code
 
 
+def _delegated_command(arguments: list[str], stdout: TextIO, stderr: TextIO) -> int | None:
+    """Run a command owned outside the agent runtime; ``None`` when *arguments* names none.
+
+    These are dispatched ahead of the parser, whose help and choice errors stay
+    byte-identical to the frozen core CLI. Each owner is imported only here, so
+    every other command stays free of the Hancom side and the layout estimate.
+    """
+
+    if arguments[:1] == ["render-pdf"]:
+        from ..rendering.cli import main as render_main
+
+        return render_main(arguments, prog="hwpx", stdout=stdout, stderr=stderr)
+    if arguments[:1] == ["check-page-fit"]:
+        from ...page_fit import main as page_fit_main
+
+        return page_fit_main(arguments, prog="hwpx", stdout=stdout, stderr=stderr)
+    return None
+
+
 def main(
     argv: Sequence[str] | None = None,
     *,
@@ -592,13 +611,9 @@ def main(
     stdout = cast(TextIO, stdout or sys.stdout)
     stderr = cast(TextIO, stderr or sys.stderr)
     arguments = list(argv) if argv is not None else sys.argv[1:]
-    # Dispatched ahead of the parser, whose help and choice errors stay
-    # byte-identical to the frozen core CLI. The rendering owner is imported
-    # only here, so every other command stays free of the Hancom side.
-    if arguments[:1] == ["render-pdf"]:
-        from ..rendering.cli import main as render_main
-
-        return render_main(arguments, prog="hwpx", stdout=stdout, stderr=stderr)
+    delegated = _delegated_command(arguments, stdout, stderr)
+    if delegated is not None:
+        return delegated
     parser = build_parser()
     try:
         with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
