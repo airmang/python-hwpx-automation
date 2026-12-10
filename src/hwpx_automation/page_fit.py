@@ -752,7 +752,7 @@ def _measured_tail(measured: _Measured, limits: _Limits) -> list[PageFitFinding]
 
     if measured.pages < 2 or measured.fill is None or measured.lines is None:
         return []
-    blank = measured.lines == 0 and not measured.blocks
+    blank = not measured.spill  # 본문에 아무것도 없다 (빈 표 행의 테두리만 넘어간 쪽은 빈 쪽이 아니다)
     is_tail = blank or measured.fill <= limits.tail_ratio or (not measured.blocks and measured.lines <= limits.tail_lines)
     if not is_tail:
         return []
@@ -764,7 +764,8 @@ def _measured_tail(measured: _Measured, limits: _Limits) -> list[PageFitFinding]
             basis="hancom_oracle",
         )]
     spill = _mm(measured.spill or 0)
-    what = f"글 {measured.lines}줄" if not measured.blocks else f"본문 높이의 {measured.fill:.0%}"
+    lines_only = measured.lines > 0 and not measured.blocks
+    what = f"글 {measured.lines}줄" if lines_only else f"본문 높이의 {measured.fill:.0%}"
     return [PageFitFinding(
         "orphan_tail", "warning", f"마지막 쪽({measured.pages}쪽)에 {what}만 넘어갑니다.",
         hint=f"앞쪽에서 약 {spill} mm 분량(줄 간격·문단 간격·여백·표 행 높이)을 줄이면 {measured.pages - 1}쪽에 들어옵니다.",

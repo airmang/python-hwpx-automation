@@ -495,6 +495,18 @@ def test_a_tall_figure_on_the_last_page_is_not_a_tail_of_lines(saved) -> None:
     assert check_page_fit(saved(10), oracle=_FakeHancom(30, 1, box_on_last=300), tail_ratio=0.6).status == "orphan_tail"
 
 
+def test_an_empty_table_row_alone_on_the_last_page_is_a_tail_but_not_a_blank_page(saved) -> None:
+    # 한/글 2024 실측(2026-12-10): 빈 표의 마지막 행(약 4.5 mm)만 넘어간 쪽에는 글 줄이 없고 테두리만 있다.
+    pytest.importorskip("pymupdf")
+
+    report = check_page_fit(saved(10), oracle=_FakeHancom(30, 0, box_on_last=12.8))
+
+    finding = report.findings[0]
+    assert finding.code == "orphan_tail" and finding.detail["blank"] is False
+    assert finding.detail["lines"] == 0 and finding.detail["spillMm"] > 0
+    assert "본문 높이의" in finding.message and "빈 쪽" not in finding.message
+
+
 def test_table_findings_stay_and_say_they_are_estimates(tmp_path: Path) -> None:
     pytest.importorskip("pymupdf")
     document = _document(2)
