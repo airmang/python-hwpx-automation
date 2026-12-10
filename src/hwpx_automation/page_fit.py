@@ -82,6 +82,7 @@ _SANE_PAPERS = 10
 #: PDF 에서 본문 안팎을 가르는 여유(pt)와, 표·그림으로 세는 그림 요소의 최소 높이(pt).
 _PDF_TOLERANCE = 2.0
 _PDF_BLOCK_HEIGHT = 20.0
+_PDF_NOISE = 0.01  # pt. 좌우 경계에서 봐주는 것은 좌표의 반올림 오차뿐이다
 #: 글 사이에 자리를 차지하지 않는 배치: 쪽 아래를 넘어도 본문을 밀지 않는다.
 _FLOATING_WRAPS = frozenset({"BEHIND_TEXT", "IN_FRONT_OF_TEXT"})
 _MAX_APPROXIMATE_REASONS = 20
@@ -698,9 +699,10 @@ def _measure_pdf(pdf_path: str, body: tuple[int, int, int, int] | None) -> _Meas
     """한/글이 낸 PDF 의 쪽 수와, *body* (HWPUNIT)를 알면 마지막 쪽 본문이 얼마나 찼는지.
 
     본문 안의 것만 센다: 글 줄과 그림은 세로 가운데가 본문 안에 있는 것, 그림 요소(선·도형)는
-    위아래가 본문 안에 드는 것이고, 셋 다 좌우로 본문에 걸쳐 있어야 한다. 그래서 머리말·꼬리말,
-    본문 밖으로 나간 쪽 테두리, 좌우 여백에만 놓인 장식·글은 빠진다(본문보다 넓어 여백으로 삐져나온
-    표는 본문에 걸쳐 있으니 센다). PDF 의 1pt 는 100 HWPUNIT 이다.
+    위아래가 본문 안에 드는 것이고, 셋 다 좌우로 본문 사각형과 조금이라도 겹쳐야 한다. 그래서
+    머리말·꼬리말, 본문 밖으로 나간 쪽 테두리, 좌우 여백에만 놓인 장식·글은 빠지고, 본문 경계 바로
+    안쪽의 가는 선이나 글자 하나는 센다(본문보다 넓어 여백으로 삐져나온 표도 겹치니 센다).
+    PDF 의 1pt 는 100 HWPUNIT 이다.
     """
 
     import pymupdf
@@ -716,9 +718,11 @@ def _measure_pdf(pdf_path: str, body: tuple[int, int, int, int] | None) -> _Meas
         left, right = body[0] / 100, (body[0] + body[2]) / 100
 
         def across(x0: float, x1: float) -> bool:
-            """좌우로 본문에 걸쳐 있는가 (여백에만 놓인 것은 아니다)."""
+            """좌우로 본문 사각형과 겹치는가 (여백에만 놓인 것은 아니다)."""
 
-            return x1 > left + _PDF_TOLERANCE and x0 < right - _PDF_TOLERANCE
+            if x1 - x0 <= _PDF_NOISE:  # 세로선: 본문 사각형 안이나 그 경계 위에 있으면 센다
+                return left - _PDF_NOISE <= x0 and x1 <= right + _PDF_NOISE
+            return x1 > left + _PDF_NOISE and x0 < right - _PDF_NOISE
 
         def centred(y0: float, y1: float) -> bool:
             return top - _PDF_TOLERANCE <= (y0 + y1) / 2 <= bottom + _PDF_TOLERANCE

@@ -392,7 +392,8 @@ class _FakeHancom:
 
     def __init__(self, *line_counts: int, reachable: bool = True, renders: bool = True,
                  footer: bool = False, box_on_last: float | None = None,
-                 margin_decoration: bool = False, box_x: tuple[float, float] = (85, 500)) -> None:
+                 margin_decoration: bool = False, box_x: tuple[float, float] = (85, 500),
+                 on_last=None) -> None:
         self.line_counts = line_counts
         self.reachable = reachable
         self.renders = renders
@@ -400,6 +401,7 @@ class _FakeHancom:
         self.box_on_last = box_on_last
         self.margin_decoration = margin_decoration
         self.box_x = box_x
+        self.on_last = on_last
         self.sources: list[str] = []
 
     def available(self) -> bool:
@@ -427,6 +429,8 @@ class _FakeHancom:
                 page.draw_rect(pymupdf.Rect(520, BODY_TOP_PT + 2, 590, BODY_BOTTOM_PT - 5))
                 page.insert_text((10, 600), "margin", fontsize=8)
                 page.insert_image(pymupdf.Rect(530, 300, 580, 700), stream=PNG, keep_proportion=False)
+            if self.on_last is not None and number == len(self.line_counts) - 1:
+                self.on_last(page)
         document.save(out_pdf)
         document.close()
         return out_pdf
@@ -506,6 +510,50 @@ def test_decoration_in_the_side_margins_does_not_change_the_last_page_verdict(sa
     assert decorated.last_page_lines == plain.last_page_lines == 1
     assert decorated.findings[0].detail == plain.findings[0].detail
     assert "글 1줄" in decorated.findings[0].message  # 여백의 도형·그림이 줄 수 기준을 끄지 않는다
+
+
+BODY_LEFT_PT, BODY_RIGHT_PT = 85.04, 510.24  # 기본 문서 본문(8504, 42520 HWPUNIT)의 왼쪽·오른쪽
+
+
+def _rule(x: float, width: float = 0.75):
+    def draw(page) -> None:
+        page.draw_line((x, BODY_TOP_PT + 5), (x, BODY_BOTTOM_PT - 20), width=width)
+
+    return draw
+
+
+@pytest.mark.parametrize("inset", [0.0, 0.25, 1.0, 1.9, 4.0])
+@pytest.mark.parametrize("side", ["left", "right"])
+def test_a_rule_just_inside_the_body_edge_is_content(saved, side: str, inset: float) -> None:
+    pytest.importorskip("pymupdf")
+    x = BODY_LEFT_PT + inset if side == "left" else BODY_RIGHT_PT - inset
+
+    report = check_page_fit(saved(10), oracle=_FakeHancom(30, 0, on_last=_rule(x)))
+
+    assert report.status == "fit"  # 본문 경계에서 얼마나 안쪽인지가 판정을 바꾸지 않는다
+    assert report.last_page_fill_ratio == pytest.approx(0.97, abs=0.01)
+
+
+@pytest.mark.parametrize("x", [BODY_LEFT_PT - 1.0, BODY_RIGHT_PT + 1.0])
+def test_a_rule_just_outside_the_body_edge_is_not_content(saved, x: float) -> None:
+    pytest.importorskip("pymupdf")
+
+    report = check_page_fit(saved(10), oracle=_FakeHancom(30, 0, on_last=_rule(x)))
+
+    assert report.status == "orphan_tail"
+    assert report.findings[0].detail["blank"] is True
+
+
+def test_one_narrow_letter_at_the_body_edge_is_a_line(saved) -> None:
+    pytest.importorskip("pymupdf")
+
+    def letter(page) -> None:
+        page.insert_text((BODY_LEFT_PT + 0.25, BODY_TOP_PT + 12), "I", fontsize=6)
+
+    report = check_page_fit(saved(10), oracle=_FakeHancom(30, 0, on_last=letter))
+
+    assert report.last_page_lines == 1
+    assert report.findings[0].detail["blank"] is False
 
 
 def test_a_figure_reaching_from_the_body_into_the_margin_still_counts(saved) -> None:
