@@ -697,8 +697,10 @@ def _render(backend: Any, source: str, target: str, *, lock: bool) -> str | None
 def _measure_pdf(pdf_path: str, body: tuple[int, int, int, int] | None) -> _Measured:
     """한/글이 낸 PDF 의 쪽 수와, *body* (HWPUNIT)를 알면 마지막 쪽 본문이 얼마나 찼는지.
 
-    본문 안의 것만 센다: 글 줄은 가운데가 본문 안에 있는 줄, 그림 요소는 위아래가 본문 안에 드는
-    것(쪽 테두리와 머리말·꼬리말은 본문 밖으로 나가 있어 빠진다). PDF 의 1pt 는 100 HWPUNIT 이다.
+    본문 안의 것만 센다: 글 줄과 그림은 세로 가운데가 본문 안에 있는 것, 그림 요소(선·도형)는
+    위아래가 본문 안에 드는 것이고, 셋 다 좌우로 본문에 걸쳐 있어야 한다. 그래서 머리말·꼬리말,
+    본문 밖으로 나간 쪽 테두리, 좌우 여백에만 놓인 장식·글은 빠진다(본문보다 넓어 여백으로 삐져나온
+    표는 본문에 걸쳐 있으니 센다). PDF 의 1pt 는 100 HWPUNIT 이다.
     """
 
     import pymupdf
@@ -711,26 +713,38 @@ def _measure_pdf(pdf_path: str, body: tuple[int, int, int, int] | None) -> _Meas
             return _Measured(pages)
         page = document[pages - 1]
         top, bottom = body[1] / 100, (body[1] + body[3]) / 100
+        left, right = body[0] / 100, (body[0] + body[2]) / 100
+
+        def across(x0: float, x1: float) -> bool:
+            """좌우로 본문에 걸쳐 있는가 (여백에만 놓인 것은 아니다)."""
+
+            return x1 > left + _PDF_TOLERANCE and x0 < right - _PDF_TOLERANCE
+
+        def centred(y0: float, y1: float) -> bool:
+            return top - _PDF_TOLERANCE <= (y0 + y1) / 2 <= bottom + _PDF_TOLERANCE
+
         bottoms: list[float] = []
         rows: set[int] = set()
         blocks = 0
         for block in page.get_text("dict").get("blocks", ()):
             if block.get("type") == 1:  # 그림
-                _, y0, _, y1 = block["bbox"]
-                if top - _PDF_TOLERANCE <= (y0 + y1) / 2 <= bottom + _PDF_TOLERANCE:
+                x0, y0, x1, y1 = block["bbox"]
+                if centred(y0, y1) and across(x0, x1):
                     blocks += 1
                     bottoms.append(y1)
                 continue
             for line in block.get("lines", ()):
-                _, y0, _, y1 = line["bbox"]
+                x0, y0, x1, y1 = line["bbox"]
                 text = "".join(span.get("text", "") for span in line.get("spans", ()))
-                if not text.strip() or not top - _PDF_TOLERANCE <= (y0 + y1) / 2 <= bottom + _PDF_TOLERANCE:
+                if not text.strip() or not centred(y0, y1) or not across(x0, x1):
                     continue
                 rows.add(round((y0 + y1) / 2 / _PDF_TOLERANCE))  # 한 줄의 조각들(셀, 탭)은 한 줄로
                 bottoms.append(y1)
         for drawing in page.get_drawings():
             rect = drawing.get("rect")
             if rect is None or rect.y0 < top - _PDF_TOLERANCE or rect.y1 > bottom + _PDF_TOLERANCE:
+                continue
+            if not across(rect.x0, rect.x1):
                 continue
             bottoms.append(rect.y1)
             if rect.y1 - rect.y0 >= _PDF_BLOCK_HEIGHT:

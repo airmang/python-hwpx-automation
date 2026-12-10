@@ -391,12 +391,15 @@ class _FakeHancom:
     timeout = 5.0
 
     def __init__(self, *line_counts: int, reachable: bool = True, renders: bool = True,
-                 footer: bool = False, box_on_last: float | None = None) -> None:
+                 footer: bool = False, box_on_last: float | None = None,
+                 margin_decoration: bool = False, box_x: tuple[float, float] = (85, 500)) -> None:
         self.line_counts = line_counts
         self.reachable = reachable
         self.renders = renders
         self.footer = footer
         self.box_on_last = box_on_last
+        self.margin_decoration = margin_decoration
+        self.box_x = box_x
         self.sources: list[str] = []
 
     def available(self) -> bool:
@@ -417,7 +420,13 @@ class _FakeHancom:
                 page.insert_text((290, 800), f"- {number + 1} -", fontsize=9)  # 꼬리말: 본문 밖
                 page.draw_rect(pymupdf.Rect(20, 20, 575, 822))  # 쪽 테두리: 본문 밖으로 나간다
             if self.box_on_last is not None and number == len(self.line_counts) - 1:
-                page.draw_rect(pymupdf.Rect(85, BODY_TOP_PT + 5, 500, BODY_TOP_PT + 5 + self.box_on_last))
+                page.draw_rect(pymupdf.Rect(self.box_x[0], BODY_TOP_PT + 5, self.box_x[1],
+                                            BODY_TOP_PT + 5 + self.box_on_last))
+            if self.margin_decoration:  # 좌우 여백에만 놓인 것: 본문 높이를 다 차지하는 도형, 글, 그림
+                page.draw_rect(pymupdf.Rect(5, BODY_TOP_PT + 2, 75.04, BODY_BOTTOM_PT - 5))
+                page.draw_rect(pymupdf.Rect(520, BODY_TOP_PT + 2, 590, BODY_BOTTOM_PT - 5))
+                page.insert_text((10, 600), "margin", fontsize=8)
+                page.insert_image(pymupdf.Rect(530, 300, 580, 700), stream=PNG, keep_proportion=False)
         document.save(out_pdf)
         document.close()
         return out_pdf
@@ -483,6 +492,29 @@ def test_headers_footers_and_page_borders_are_not_last_page_content(saved) -> No
     assert blank.findings[0].detail == {"lines": 0, "fillRatio": 0.0, "blank": True}
     assert "빈 쪽" in blank.findings[0].message
     assert two_lines.last_page_lines == 2 and (two_lines.last_page_fill_ratio or 0) < 0.1
+
+
+def test_decoration_in_the_side_margins_does_not_change_the_last_page_verdict(saved) -> None:
+    pytest.importorskip("pymupdf")
+    path = saved(10)
+
+    plain = check_page_fit(path, oracle=_FakeHancom(30, 1))
+    decorated = check_page_fit(path, oracle=_FakeHancom(30, 1, margin_decoration=True))
+
+    assert plain.status == decorated.status == "orphan_tail"
+    assert decorated.last_page_fill_ratio == plain.last_page_fill_ratio
+    assert decorated.last_page_lines == plain.last_page_lines == 1
+    assert decorated.findings[0].detail == plain.findings[0].detail
+    assert "글 1줄" in decorated.findings[0].message  # 여백의 도형·그림이 줄 수 기준을 끄지 않는다
+
+
+def test_a_figure_reaching_from_the_body_into_the_margin_still_counts(saved) -> None:
+    pytest.importorskip("pymupdf")
+
+    report = check_page_fit(saved(10), oracle=_FakeHancom(30, 1, box_on_last=300, box_x=(60, 560)))
+
+    assert report.status == "fit"  # 본문보다 넓은 표·그림은 본문에 걸쳐 있다
+    assert report.last_page_fill_ratio == pytest.approx(305 / (BODY_BOTTOM_PT - BODY_TOP_PT), abs=0.01)
 
 
 def test_a_tall_figure_on_the_last_page_is_not_a_tail_of_lines(saved) -> None:
