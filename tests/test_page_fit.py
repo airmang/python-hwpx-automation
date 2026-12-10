@@ -377,3 +377,231 @@ def test_cli_input_and_usage_errors_exit_2(tmp_path: Path) -> None:
     assert json.loads(missing[1])["error"]["code"] == "input_not_found"
     assert "cannot read" in unreadable[2]
     assert "usage:" in usage[2] and "hwpx check-page-fit" in usage[2]
+
+
+# --- 한/글 실측 (가짜 백엔드: 한/글은 띄우지 않는다) ---------------------------
+
+BODY_TOP_PT, BODY_BOTTOM_PT = 99.2, 756.82  # 기본 문서 본문(9920, 65762 HWPUNIT)의 위·아래
+LINE_PT = 16.0
+
+
+class _FakeHancom:
+    """쪽마다 본문 글 줄 수를 정해 PDF 를 내는 렌더 백엔드."""
+
+    timeout = 5.0
+
+    def __init__(self, *line_counts: int, reachable: bool = True, renders: bool = True,
+                 footer: bool = False, box_on_last: float | None = None) -> None:
+        self.line_counts = line_counts
+        self.reachable = reachable
+        self.renders = renders
+        self.footer = footer
+        self.box_on_last = box_on_last
+        self.sources: list[str] = []
+
+    def available(self) -> bool:
+        return self.reachable
+
+    def render_pdf(self, hwpx_path: str, out_pdf: str | None = None) -> str | None:
+        pymupdf = pytest.importorskip("pymupdf")
+        self.sources.append(hwpx_path)
+        assert Path(hwpx_path).is_file()
+        if not self.renders or out_pdf is None:
+            return None
+        document = pymupdf.open()
+        for number, count in enumerate(self.line_counts):
+            page = document.new_page(width=595.28, height=841.86)
+            for line in range(count):
+                page.insert_text((85, BODY_TOP_PT + 12 + line * LINE_PT), f"line {line}", fontsize=10)
+            if self.footer:
+                page.insert_text((290, 800), f"- {number + 1} -", fontsize=9)  # 꼬리말: 본문 밖
+                page.draw_rect(pymupdf.Rect(20, 20, 575, 822))  # 쪽 테두리: 본문 밖으로 나간다
+            if self.box_on_last is not None and number == len(self.line_counts) - 1:
+                page.draw_rect(pymupdf.Rect(85, BODY_TOP_PT + 5, 500, BODY_TOP_PT + 5 + self.box_on_last))
+        document.save(out_pdf)
+        document.close()
+        return out_pdf
+
+
+@pytest.fixture
+def saved(tmp_path: Path):
+    def save(paragraphs: int) -> str:
+        return _saved(tmp_path, paragraphs)
+
+    return save
+
+
+def test_hancom_page_count_replaces_the_estimate(saved) -> None:
+    pytest.importorskip("pymupdf")
+    backend = _FakeHancom(40, 1)  # 추정은 한 쪽인데 한/글은 한 줄을 넘긴다
+
+    report = check_page_fit(saved(10), max_pages=1, oracle=backend)
+
+    assert report.basis == "hancom_oracle"
+    assert (report.page_count, report.estimated_page_count) == (2, 1)
+    assert report.status == "overflow"
+    over, tail = report.findings
+    assert (over.code, over.basis, over.page) == ("page_count_over", "hancom_oracle", 2)
+    assert over.paragraph is None, "the estimate's page breaks cannot name where Hancom's excess starts"
+    assert "한/글이 조판한 쪽 수가 2쪽" in over.message
+    assert (tail.code, tail.basis, tail.detail["lines"]) == ("orphan_tail", "hancom_oracle", 1)
+    assert report.last_page_lines == 1 and 0 < (report.last_page_fill_ratio or 0) < 0.05
+    assert any("estimate gives 1 page(s) where Hancom gives 2" in reason for reason in report.approximate)
+    assert report.oracle == page_fit.OracleUse("required", True, "_FakeHancom", None)
+
+
+def test_when_hancom_and_the_estimate_agree_the_excess_is_located(saved) -> None:
+    pytest.importorskip("pymupdf")
+
+    report = check_page_fit(saved(60), max_pages=1, oracle=_FakeHancom(41, 19))
+
+    assert report.status == "overflow" and report.estimated_page_count == 2
+    assert (report.findings[0].section, report.findings[0].paragraph) == (0, FULL_PAGE)
+    assert report.approximate == ()
+    assert check_page_fit(saved(60), max_pages=2, oracle=_FakeHancom(41, 19)).status == "fit"
+
+
+def test_an_estimated_tail_hancom_does_not_have_is_not_reported(saved) -> None:
+    pytest.importorskip("pymupdf")
+    path = saved(FULL_PAGE + 1)
+    assert check_page_fit(path).status == "orphan_tail"
+
+    report = check_page_fit(path, max_pages=1, oracle=_FakeHancom(41))  # 한/글에서는 한 쪽에 들어간다
+
+    assert report.status == "fit"
+    assert (report.page_count, report.estimated_page_count) == (1, 2)
+    assert [finding.code for finding in report.findings] == ["last_page_nearly_full"]
+
+
+def test_headers_footers_and_page_borders_are_not_last_page_content(saved) -> None:
+    pytest.importorskip("pymupdf")
+
+    blank = check_page_fit(saved(10), oracle=_FakeHancom(30, 0, footer=True))
+    two_lines = check_page_fit(saved(10), oracle=_FakeHancom(30, 2, footer=True))
+
+    assert blank.status == "orphan_tail"
+    assert blank.findings[0].detail == {"lines": 0, "fillRatio": 0.0, "blank": True}
+    assert "빈 쪽" in blank.findings[0].message
+    assert two_lines.last_page_lines == 2 and (two_lines.last_page_fill_ratio or 0) < 0.1
+
+
+def test_a_tall_figure_on_the_last_page_is_not_a_tail_of_lines(saved) -> None:
+    pytest.importorskip("pymupdf")
+
+    report = check_page_fit(saved(10), oracle=_FakeHancom(30, 1, box_on_last=300))
+
+    assert report.status == "fit"
+    assert report.last_page_fill_ratio == pytest.approx(305 / (BODY_BOTTOM_PT - BODY_TOP_PT), abs=0.01)
+    assert check_page_fit(saved(10), oracle=_FakeHancom(30, 1, box_on_last=300), tail_ratio=0.6).status == "orphan_tail"
+
+
+def test_table_findings_stay_and_say_they_are_estimates(tmp_path: Path) -> None:
+    pytest.importorskip("pymupdf")
+    document = _document(2)
+    document.add_table(2, 2, width=60000)
+    path = tmp_path / "wide.hwpx"
+    document.save(path)
+
+    report = check_page_fit(str(path), oracle=_FakeHancom(5))
+    payload = report.to_dict()
+
+    assert report.status == "clipped" and report.basis == "hancom_oracle"
+    assert [(f["code"], f["basis"]) for f in payload["findings"]] == [("table_wider_than_column", "layout_estimate")]
+    assert payload["pageCountAuthority"] == "hancom" and payload["estimatedPageCount"] == 1
+    assert payload["warnings"] == [page_fit.PAGE_FIT_ORACLE_SCOPE]
+    assert payload["oracle"] == {"mode": "required", "used": True, "backend": "_FakeHancom", "reason": None}
+
+
+def test_bytes_are_rendered_from_a_temporary_file(saved) -> None:
+    pytest.importorskip("pymupdf")
+    backend = _FakeHancom(3)
+
+    report = check_page_fit(Path(saved(3)).read_bytes(), oracle=backend)
+
+    assert report.basis == "hancom_oracle" and report.page_count == 1
+    assert len(backend.sources) == 1 and not Path(backend.sources[0]).exists()  # 임시 파일은 치운다
+
+
+def test_a_document_object_cannot_be_rendered_and_says_so() -> None:
+    with pytest.raises(ValueError, match="save it first"):
+        check_page_fit(_document(2), oracle="auto")
+    with pytest.raises(ValueError, match="oracle must be"):
+        check_page_fit(_document(2), oracle="always")
+
+
+def test_auto_keeps_the_estimate_when_no_hancom_is_reachable(saved, monkeypatch) -> None:
+    pytest.importorskip("pymupdf")
+    from hwpx_automation.office import rendering
+
+    monkeypatch.setattr(rendering, "resolve_hancom_oracle", lambda **_: _FakeHancom(reachable=False))
+    path = saved(FULL_PAGE + 1)
+
+    auto = check_page_fit(path, oracle="auto")
+    required = check_page_fit(path, oracle="required")
+
+    assert auto.basis == "layout_estimate" and auto.status == "orphan_tail" and auto.page_count == 2
+    assert auto.oracle == page_fit.OracleUse("auto", False, None, "no Hancom reachable")
+    assert auto.to_dict()["warnings"] == [PAGE_FIT_IS_ESTIMATE]
+    assert required.status == "unverified" and required.page_count is None
+    assert required.unverified == ("Hancom render: no Hancom reachable",)
+    assert required.estimated_page_count == 2
+
+
+def test_a_render_that_produces_nothing_is_unverified_when_required(saved) -> None:
+    pytest.importorskip("pymupdf")
+
+    report = check_page_fit(saved(5), oracle=_FakeHancom(1, renders=False))
+
+    assert report.status == "unverified"
+    assert report.oracle.reason == "Hancom produced no PDF" and report.oracle.backend == "_FakeHancom"
+
+
+def test_a_backend_that_raises_is_a_result_not_a_traceback(saved) -> None:
+    pytest.importorskip("pymupdf")
+
+    class _Broken(_FakeHancom):
+        def render_pdf(self, hwpx_path: str, out_pdf: str | None = None) -> str | None:
+            raise RuntimeError("COM gone")
+
+    report = check_page_fit(saved(5), oracle=_Broken(1))
+
+    assert report.status == "unverified"
+    assert report.oracle.reason == "the render failed (RuntimeError: COM gone)"
+
+
+def test_hancom_measures_the_page_count_of_a_document_the_estimate_declines(saved, monkeypatch) -> None:
+    pytest.importorskip("pymupdf")
+    from hwpx import experimental
+
+    path = saved(3)
+    real = experimental.estimate_layout(path)
+    declined = type(real)(type(real.estimate)(None, (), ("section 0: not followed",)), (), ())
+    monkeypatch.setattr(experimental, "estimate_layout", lambda _: declined)
+
+    report = check_page_fit(path, max_pages=1, oracle=_FakeHancom(20, 2))
+
+    assert report.basis == "hancom_oracle" and report.status == "overflow"
+    assert report.page_count == 2 and report.estimated_page_count is None
+    assert report.last_page_fill_ratio is None and report.last_page_lines is None
+    assert report.approximate == (
+        "layout estimate: section 0: not followed",
+        "tables and objects were not checked: the layout estimate does not follow the document",
+        "the last page was not measured: the layout estimate gives no page body to measure in",
+    )
+
+
+def test_cli_oracle_modes(saved, monkeypatch) -> None:
+    pytest.importorskip("pymupdf")
+    from hwpx_automation.office import rendering
+
+    path = saved(10)
+    monkeypatch.setattr(rendering, "resolve_hancom_oracle", lambda **_: _FakeHancom(40, 1))
+    code, out, _ = _run(path, "--max-pages", "1", "--oracle", "required")
+    assert code == page_fit.EXIT_NOT_FIT
+    assert "한/글 실측, _FakeHancom" in out and "한/글 쪽 수: 2쪽 / 목표 1쪽 (추정은 1쪽)" in out
+
+    monkeypatch.setattr(rendering, "resolve_hancom_oracle", lambda **_: _FakeHancom(reachable=False))
+    code, out, _ = _run(path, "--max-pages", "1", "--oracle", "required", "--json")
+    assert code == page_fit.EXIT_UNVERIFIED and json.loads(out)["oracle"]["used"] is False
+    code, out, _ = _run(path, "--max-pages", "1", "--oracle", "auto")
+    assert code == page_fit.EXIT_FIT and "한/글 실측 안 함: no Hancom reachable" in out
