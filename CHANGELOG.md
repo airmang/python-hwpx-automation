@@ -2,6 +2,16 @@
 
 ## [Unreleased]
 
+### Added
+
+- 쪽 맞춤 점검(#339, 1단계): 만든 문서가 의도한 쪽 수 안에 들어오는지, 마지막 쪽에 짜투리 줄만 넘어갔는지, 표·그림이 쪽 경계에서
+  어색하게 잘리거나 본문 폭을 넘는지를 한/글 없이 조판 추정으로 판정한다. `hwpx_automation.page_fit.check_page_fit(문서,
+  max_pages=N)`과 명령 `hwpx check-page-fit out.hwpx --max-pages N --json`(종료 코드 0 맞음, 1 안 맞음, 2 입력 오류, 3 확인 못 함).
+  결과는 `status`(`fit`·`overflow`·`clipped`·`split_risk`·`orphan_tail`·`underflow`·`unverified`)와 발견 항목 목록(쪽, 문단·표·행 위치,
+  조정 힌트)이다. 추정이 따라가지 못하는 문서는 통과가 아니라 `unverified`로, 일부만 근사한 요소는 `approximate`로 사유와 함께
+  알린다. 판정은 추정이므로(`basis: layout_estimate`) 쪽 수를 확언하기 전에는 `hwpx render-pdf`로 확인한다. 공개 모듈 217 → 218.
+  [docs/page-fit.md](docs/page-fit.md).
+
 ### Fixed
 
 - Windows 렌더: 다른 프로그램이 자동화로 띄워 둔 한/글이 있으면 COM이 그 프로세스의 객체를 내주어, 렌더가 그 프로그램의

@@ -58,10 +58,11 @@ def test_public_module_manifest_freezes_the_complete_shipped_source_surface() ->
     # 217: the tool bindings and the quality/render handlers import without the
     # MCP SDK (a browser runtime lists and runs the tools); render_preview still
     # needs it for the content blocks it returns.
-    assert manifest["basePublicModuleCount"] == len(base_modules) == 217
+    # 218: page_fit (the page-fit check over the layout estimate, #339).
+    assert manifest["basePublicModuleCount"] == len(base_modules) == 218
     assert manifest["mcpAdapterModuleCount"] == len(adapter_modules) == 4
     assert manifest["frameworkAdapterModuleCount"] == len(framework_modules) == 2
-    assert manifest["moduleCount"] == len(all_modules) == 223
+    assert manifest["moduleCount"] == len(all_modules) == 224
     assert manifest["basePublicModuleSha256"] == _digest(base_modules)
     assert manifest["mcpAdapterModuleSha256"] == _digest(adapter_modules)
     assert manifest["frameworkAdapterModuleSha256"] == _digest(framework_modules)
@@ -104,7 +105,7 @@ modules = manifest["basePublicModules"]
 digest = hashlib.sha256(
     ("\n".join(sorted(modules)) + "\n").encode()
 ).hexdigest()
-assert len(modules) == manifest["basePublicModuleCount"] == 217
+assert len(modules) == manifest["basePublicModuleCount"] == 218
 assert digest == manifest["basePublicModuleSha256"]
 for module in modules:
     importlib.import_module(module)
