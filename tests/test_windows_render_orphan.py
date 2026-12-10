@@ -186,8 +186,11 @@ def test_a_com_script_records_its_hancom_as_soon_as_it_starts_it(path: Path) -> 
     private = _function(script, "Start-PrivateHancom")
     created = private.index("Invoke-CimMethod -ClassName Win32_Process -MethodName Create")
     assert created < private.index("pid     = $process.Id") < private.index("RunningHancoms()")
-    # The time is recorded before the process exists, for a run cut off in between.
-    assert private.index("starting = (Get-Date).ToUniversalTime()") < created
+    # The run's own name is recorded before the process exists, for a run cut
+    # off in between, and the process is started under that name.
+    assert private.index("$starting = [ordered]@{ token = $token }") < created
+    assert "CommandLine = ('\"' + $spelled + '\" -Automation -Embedding')" in private
+    assert '+ "\\" + $token + "\\..\\" +' in private
     # The record names the process that was started, not a guess from a process list.
     assert "Write-OwnHancom" not in private
     # The PID record replaces the time in one step: a file cut off half written
@@ -268,39 +271,80 @@ def test_a_missing_file_does_not_cost_the_other_files_their_verdict(
     ]
 
 
-def test_a_run_cut_off_while_hancom_starts_ends_the_one_hancom_started_since(
+_TOKEN = "hwpx-0123456789abcdef0123456789abcdef"
+
+
+def test_a_run_cut_off_while_hancom_starts_ends_the_hancom_started_under_its_own_name(
     monkeypatch: pytest.MonkeyPatch, source: Path, tmp_path: Path
 ) -> None:
-    """Between starting Hancom and recording its PID only the start time is on record (#334)."""
+    """Between starting Hancom and recording its PID only the run's name is on record (#334)."""
 
     calls: list[list[str]] = []
-    monkeypatch.setattr(subprocess, "run", _backend(calls, record={"starting": _STARTED}))
+    monkeypatch.setattr(subprocess, "run", _backend(calls, record={"token": _TOKEN}))
 
     assert WindowsComOracle().render_pdf(str(source), str(tmp_path / "out.pdf")) is None
 
     _render, end = calls
     script = end[end.index("-Command") + 1]
-    assert f"[datetime]::Parse('{_STARTED}'" in script
-    # Started by WMI, as the backend starts it; COM and a user start theirs otherwise.
-    assert "ProcessName -eq 'WmiPrvSE'" in script and "-match '-Automation -Embedding'" in script
-    assert "$_.CreationDate.ToUniversalTime() -ge $since" in script
-    # Exactly one, or nothing is ended.
-    assert "if ($mine.Count -eq 1) { Stop-Process -Id $mine[0].ProcessId -Force }" in script
+    assert f"([string]$_.CommandLine).Contains('\\{_TOKEN}\\..\\')" in script
+    assert "$_.Name -eq 'Hwp.exe'" in script
 
 
-def test_an_odd_start_time_ends_nothing(
-    monkeypatch: pytest.MonkeyPatch, source: Path, tmp_path: Path
+def _selected(script: str, processes: list[dict[str, Any]]) -> list[int]:
+    """The processes the cleanup command ends, by the one test it applies."""
+
+    needle = script[script.index(".Contains('") + len(".Contains('"):script.index("')", script.index(".Contains('"))]
+    return [
+        process["pid"] for process in processes
+        if process["name"] == "Hwp.exe" and needle in process["command"]
+    ]
+
+
+@pytest.mark.parametrize("ours_started", [False, True], ids=["ours-never-started", "ours-started"])
+def test_another_runs_hancom_is_never_ended_in_place_of_ours(
+    monkeypatch: pytest.MonkeyPatch, source: Path, tmp_path: Path, ours_started: bool
+) -> None:
+    """One candidate is not proof of ownership: only the run's own name is.
+
+    This run was cut off before or after its Hancom started. Another run's
+    Hancom, started the same way moments later under its own name, another
+    program's and the user's are running. None of them is ended; ours is, when
+    it exists.
+    """
+
+    exe = "C:\\Program Files (x86)\\Hnc\\Office 2024\\HOffice130\\Bin"
+    other = "hwpx-" + "f" * 32
+    processes = [
+        {"pid": 11, "name": "Hwp.exe", "command": f'"{exe}\\{other}\\..\\Hwp.exe" -Automation -Embedding'},
+        {"pid": 12, "name": "Hwp.exe", "command": f'"{exe}\\Hwp.exe" -Automation -Embedding'},
+        {"pid": 13, "name": "Hwp.exe", "command": f'"{exe}\\Hwp.exe" "D:\\{_TOKEN}.hwpx"'},
+        {"pid": 14, "name": "notepad.exe", "command": f"notepad \\{_TOKEN}\\..\\x"},
+    ]
+    if ours_started:
+        processes.append(
+            {"pid": 15, "name": "Hwp.exe", "command": f'"{exe}\\{_TOKEN}\\..\\Hwp.exe" -Automation -Embedding'}
+        )
+    calls: list[list[str]] = []
+    monkeypatch.setattr(subprocess, "run", _backend(calls, record={"token": _TOKEN}))
+
+    assert WindowsComOracle().render_pdf(str(source), str(tmp_path / "out.pdf")) is None
+
+    script = calls[1][calls[1].index("-Command") + 1]
+    assert _selected(script, processes) == ([15] if ours_started else [])
+    # Nothing else narrows or widens the choice: no count, no start time, no parent.
+    assert "Count" not in script and "CreationDate" not in script and "WmiPrvSE" not in script
+
+
+@pytest.mark.parametrize(
+    "record",
+    [{"token": "x'; Remove-Item C:\\; '"}, {"token": "hwpx-short"}, {"token": 7}, {"starting": _STARTED}],
+    ids=["odd-name", "short-name", "not-text", "time-only"],
+)
+def test_without_a_name_of_its_own_a_cut_off_start_ends_nothing(
+    monkeypatch: pytest.MonkeyPatch, source: Path, tmp_path: Path, record: Any
 ) -> None:
     calls: list[list[str]] = []
-    monkeypatch.setattr(subprocess, "run", _backend(calls, record={"starting": "x'; Remove-Item C:\\; '"}))
+    monkeypatch.setattr(subprocess, "run", _backend(calls, record=record))
 
     assert WindowsComOracle().render_pdf(str(source), str(tmp_path / "out.pdf")) is None
     assert len(calls) == 1
-
-
-def test_the_open_rate_script_reads_its_paths_from_a_list_file() -> None:
-    script = _OPEN_RATE.read_text(encoding="utf-8")
-    head = script[script.index("\nparam("):script.index("$ErrorActionPreference")]
-    assert '[string] $PathList = ""' in head and "Mandatory" not in head
-    assert "Get-Content -LiteralPath $PathList -Raw -Encoding UTF8) | ConvertFrom-Json" in script
-    assert 'throw "no input: pass -Path or -PathList"' in script

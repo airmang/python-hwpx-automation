@@ -275,17 +275,22 @@ function Start-PrivateHancom {
     # script: a Hancom started with Start-Process inherits this script's
     # environment, and its print to "Hancom PDF" then stops at a "save PDF as"
     # dialog instead of writing the named file (Hangul 2024 13.0.0.653).
+    # The program is named through a folder that does not exist and ".." back
+    # out of it. Windows starts the same Hwp.exe, and the process's command
+    # line keeps the spelling: a name only this run knows, by which the caller
+    # can tell this run's Hancom from any other.
+    $token = "hwpx-" + [System.Guid]::NewGuid().ToString("N")
+    $spelled = (Split-Path -Parent $Exe) + "\" + $token + "\..\" + (Split-Path -Leaf $Exe)
     if ($PidPath) {
-        # Said before the process exists: a run cut off between its start and
-        # the record below leaves the time from which the caller looks for the
-        # one automation Hancom that WMI started.
+        # Said before the process exists, for a run cut off between its start
+        # and the record below.
         try {
-            $starting = [ordered]@{ starting = (Get-Date).ToUniversalTime().ToString("o") }
+            $starting = [ordered]@{ token = $token }
             Set-Content -LiteralPath $PidPath -Value ($starting | ConvertTo-Json -Compress) -Encoding UTF8
         } catch {}
     }
     $created = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{
-        CommandLine = ('"' + $Exe + '" -Automation -Embedding')
+        CommandLine = ('"' + $spelled + '" -Automation -Embedding')
     } -ErrorAction Stop
     if ($created.ReturnValue -ne 0 -or -not $created.ProcessId) {
         throw "another program's automation Hancom is running and a separate Hancom could not be started"

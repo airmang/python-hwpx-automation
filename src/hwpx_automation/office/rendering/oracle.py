@@ -107,6 +107,8 @@ _MAC_PROBE_CACHE: dict[str, bool] = {}
 _BUDGET_ENV = "HWPX_ORACLE_BUDGET_SECONDS"
 # How the Windows backend writes its Hancom's start time (UTC, round-trip "o").
 _ISO_INSTANT = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,7})?(Z|[+-]\d{2}:\d{2})?")
+# The name the Windows backend makes for one run and starts its Hancom under.
+_RUN_TOKEN = re.compile(r"hwpx-[0-9a-f]{32}")
 # Upper bound for ending a timed-out render's own Hancom.
 _END_HANCOM_TIMEOUT = 30.0
 
@@ -118,11 +120,13 @@ def _end_own_hancom(pid_path: str | Path, *, powershell: str) -> None:
     as soon as it has started it. The process is ended only while both still
     match, so a reused PID or a Hancom the user opened is never touched.
 
-    Just before starting it the backend records the time instead. A run cut
-    off between the two leaves only that time: then the one automation Hancom
-    that WMI started since, as the backend does and COM does not, is ended, and
-    nothing when there is none or more than one. Without a record nothing is
-    ended.
+    Just before starting it the backend records a name made for that one run,
+    which it also puts in the command line it starts Hancom with. A run cut off
+    between the two leaves only that name: then the Hancom whose command line
+    carries it is ended. No other process can carry it, so a Hancom that
+    another run, another program or the user started is never a candidate,
+    whether or not this run got as far as starting its own. Without a record
+    nothing is ended.
     """
 
     try:
@@ -147,17 +151,13 @@ def _end_own_hancom(pid_path: str | Path, *, powershell: str) -> None:
             f"{{ Stop-Process -Id {pid} -Force }}"
         )
     else:
-        starting = record.get("starting")
-        if not isinstance(starting, str) or not _ISO_INSTANT.fullmatch(starting):
+        token = record.get("token")
+        if not isinstance(token, str) or not _RUN_TOKEN.fullmatch(token):
             return
         script = (
-            f"$since = [datetime]::Parse('{starting}', $null, 'RoundtripKind').ToUniversalTime(); "
             "$mine = @(Get-CimInstance Win32_Process | Where-Object { "
-            "$_.Name -eq 'Hwp.exe' -and $_.CommandLine -match '-Automation -Embedding' -and "
-            "$_.CreationDate.ToUniversalTime() -ge $since -and "
-            "$(try { $parent = Get-Process -Id $_.ParentProcessId -ErrorAction Stop; "
-            "$parent.ProcessName -eq 'WmiPrvSE' -and $parent.StartTime -le $_.CreationDate } catch { $false }) }); "
-            "if ($mine.Count -eq 1) { Stop-Process -Id $mine[0].ProcessId -Force }"
+            f"$_.Name -eq 'Hwp.exe' -and ([string]$_.CommandLine).Contains('\\{token}\\..\\') }}); "
+            "foreach ($one in $mine) { Stop-Process -Id $one.ProcessId -Force }"
         )
     try:
         subprocess.run(
