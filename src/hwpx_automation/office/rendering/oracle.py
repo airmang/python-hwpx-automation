@@ -107,6 +107,8 @@ _MAC_PROBE_CACHE: dict[str, bool] = {}
 _BUDGET_ENV = "HWPX_ORACLE_BUDGET_SECONDS"
 # How the Windows backend writes its Hancom's start time (UTC, round-trip "o").
 _ISO_INSTANT = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,7})?(Z|[+-]\d{2}:\d{2})?")
+# The name the Windows backend makes for one run and starts its Hancom under.
+_RUN_TOKEN = re.compile(r"hwpx-[0-9a-f]{32}")
 # Upper bound for ending a timed-out render's own Hancom.
 _END_HANCOM_TIMEOUT = 30.0
 
@@ -115,26 +117,48 @@ def _end_own_hancom(pid_path: str | Path, *, powershell: str) -> None:
     """End the Hancom a timed-out or aborted backend run started, if it still runs.
 
     The backend records its own automation process (PID and UTC start time)
-    right after creating the COM object. The process is ended only while both
-    still match, so a reused PID or a Hancom the user opened is never touched;
-    without a record nothing is ended.
+    as soon as it has started it. The process is ended only while both still
+    match, so a reused PID or a Hancom the user opened is never touched.
+
+    Just before starting it the backend records a name made for that one run,
+    which it also puts at the end of the command line it starts Hancom with. A
+    run cut off between the two leaves only that name: then the Hancom whose
+    command line ends with it is ended. No other process carries it, so a
+    Hancom that another run, another program or the user started is never a candidate,
+    whether or not this run got as far as starting its own. Without a record
+    nothing is ended.
     """
 
     try:
         with open(pid_path, encoding="utf-8-sig") as handle:
             record = json.load(handle)
-        pid = int(record["pid"])
-        started = str(record["started"])
-    except (OSError, ValueError, KeyError, TypeError):
+    except (OSError, ValueError):
         return
-    if pid <= 0 or not _ISO_INSTANT.fullmatch(started):
+    if not isinstance(record, dict):
         return
-    script = (
-        f"$p = Get-Process -Id {pid} -ErrorAction SilentlyContinue; "
-        f"if ($p -and $p.ProcessName -eq 'Hwp' -and "
-        f"$p.StartTime.ToUniversalTime().ToString('o') -eq '{started}') "
-        f"{{ Stop-Process -Id {pid} -Force }}"
-    )
+    if "pid" in record:
+        try:
+            pid = int(record["pid"])
+            started = str(record["started"])
+        except (ValueError, KeyError, TypeError):
+            return
+        if pid <= 0 or not _ISO_INSTANT.fullmatch(started):
+            return
+        script = (
+            f"$p = Get-Process -Id {pid} -ErrorAction SilentlyContinue; "
+            f"if ($p -and $p.ProcessName -eq 'Hwp' -and "
+            f"$p.StartTime.ToUniversalTime().ToString('o') -eq '{started}') "
+            f"{{ Stop-Process -Id {pid} -Force }}"
+        )
+    else:
+        token = record.get("token")
+        if not isinstance(token, str) or not _RUN_TOKEN.fullmatch(token):
+            return
+        script = (
+            "$mine = @(Get-CimInstance Win32_Process | Where-Object { "
+            f"$_.Name -eq 'Hwp.exe' -and ([string]$_.CommandLine).EndsWith(' -hwpxrun:{token}') }}); "
+            "foreach ($one in $mine) { Stop-Process -Id $one.ProcessId -Force }"
+        )
     try:
         subprocess.run(
             [powershell, "-NoProfile", "-NonInteractive", "-Command", script],
@@ -959,6 +983,16 @@ class WindowsComOracle(RenderBackend):
         try:
             jsonl_path = os.path.join(tmp, "checkpoint.jsonl")
             res_path = os.path.join(tmp, "result.json")
+            # The paths go in a file: "powershell -File" binds only the first
+            # value after -Path, and the next one to -MaxPages (#336).
+            # Only files that exist: the script stops at a path it cannot
+            # resolve, and every file after it would come back unverified.
+            list_path = os.path.join(tmp, "paths.json")
+            listed = [path for path in abs_paths if os.path.isfile(path)]
+            if not listed:
+                return [self._unverified_entry(p) for p in paths]
+            with open(list_path, "w", encoding="utf-8") as handle:
+                json.dump(listed, handle)
             with _desktop_turn(run_timeout) as left, resources.as_file(
                 resources.files("hwpx_automation.office.rendering").joinpath(
                     _OPEN_RATE_SCRIPT
@@ -975,7 +1009,7 @@ class WindowsComOracle(RenderBackend):
                     self._powershell, "-NoProfile", "-NonInteractive",
                     "-ExecutionPolicy", "Bypass", "-File", str(ps1),
                     "-OutJsonl", jsonl_path, "-OutJson", res_path,
-                    "-Path", *abs_paths,
+                    "-PathList", list_path,
                 ]
                 finished = _run_com_script(
                     cmd, pid_path=os.path.join(tmp, "hancom.json"), timeout=left, powershell=self._powershell
