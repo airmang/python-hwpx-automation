@@ -130,7 +130,8 @@ _COM_SCRIPTS = sorted(
     path for path in _RENDERING.glob("*.ps1") if '"HWPFrame.HwpObject"' in path.read_text(encoding="utf-8")
 )
 _OWN_HANCOM_FUNCTIONS = (
-    "Get-HancomProcessId", "Get-HancomExe", "New-OwnHancom", "Start-PrivateHancom", "Stop-PrivateHancom"
+    "Get-HancomProcessId", "Get-HancomExe", "New-OwnHancom", "Get-PrivateHancomCommand",
+    "Start-PrivateHancom", "Stop-PrivateHancom",
 )
 
 
@@ -161,7 +162,8 @@ def test_a_com_script_only_uses_a_hancom_it_started(path: Path) -> None:
     # Started through WMI, not as a child of the script: a child's print to
     # "Hancom PDF" stops at a "save PDF as" dialog.
     assert "Invoke-CimMethod -ClassName Win32_Process -MethodName Create" in private
-    assert "'\" -Automation -Embedding'" in private
+    assert "CommandLine = (Get-PrivateHancomCommand -Exe $Exe -Token $token)" in private
+    assert "'\" -Automation -Embedding -hwpxrun:'" in _function(script, "Get-PrivateHancomCommand")
     assert "Start-Process -FilePath" not in private
     # Quit() usually leaves a private Hancom running; it alone is then ended.
     assert script.count("\n    Stop-PrivateHancom\n") == 1
@@ -187,10 +189,14 @@ def test_a_com_script_records_its_hancom_as_soon_as_it_starts_it(path: Path) -> 
     created = private.index("Invoke-CimMethod -ClassName Win32_Process -MethodName Create")
     assert created < private.index("pid     = $process.Id") < private.index("RunningHancoms()")
     # The run's own name is recorded before the process exists, for a run cut
-    # off in between, and the process is started under that name.
+    # off in between, and the process is started under that name. The name is
+    # one more switch after COM's own: the program's path stays as it is, since
+    # a longer one may be past what Windows starts.
     assert private.index("$starting = [ordered]@{ token = $token }") < created
-    assert "CommandLine = ('\"' + $spelled + '\" -Automation -Embedding')" in private
-    assert '+ "\\" + $token + "\\..\\" +' in private
+    assert "return ('\"' + $Exe + '\" -Automation -Embedding -hwpxrun:' + $Token)" in _function(
+        script, "Get-PrivateHancomCommand"
+    )
+    assert "Split-Path" not in private
     # The record names the process that was started, not a guess from a process list.
     assert "Write-OwnHancom" not in private
     # The PID record replaces the time in one step: a file cut off half written
@@ -286,17 +292,17 @@ def test_a_run_cut_off_while_hancom_starts_ends_the_hancom_started_under_its_own
 
     _render, end = calls
     script = end[end.index("-Command") + 1]
-    assert f"([string]$_.CommandLine).Contains('\\{_TOKEN}\\..\\')" in script
+    assert f"([string]$_.CommandLine).EndsWith(' -hwpxrun:{_TOKEN}')" in script
     assert "$_.Name -eq 'Hwp.exe'" in script
 
 
 def _selected(script: str, processes: list[dict[str, Any]]) -> list[int]:
     """The processes the cleanup command ends, by the one test it applies."""
 
-    needle = script[script.index(".Contains('") + len(".Contains('"):script.index("')", script.index(".Contains('"))]
+    needle = script[script.index(".EndsWith('") + len(".EndsWith('"):script.index("')", script.index(".EndsWith('"))]
     return [
         process["pid"] for process in processes
-        if process["name"] == "Hwp.exe" and needle in process["command"]
+        if process["name"] == "Hwp.exe" and process["command"].endswith(needle)
     ]
 
 
@@ -315,14 +321,16 @@ def test_another_runs_hancom_is_never_ended_in_place_of_ours(
     exe = "C:\\Program Files (x86)\\Hnc\\Office 2024\\HOffice130\\Bin"
     other = "hwpx-" + "f" * 32
     processes = [
-        {"pid": 11, "name": "Hwp.exe", "command": f'"{exe}\\{other}\\..\\Hwp.exe" -Automation -Embedding'},
+        {"pid": 11, "name": "Hwp.exe", "command": f'"{exe}\\Hwp.exe" -Automation -Embedding -hwpxrun:{other}'},
         {"pid": 12, "name": "Hwp.exe", "command": f'"{exe}\\Hwp.exe" -Automation -Embedding'},
-        {"pid": 13, "name": "Hwp.exe", "command": f'"{exe}\\Hwp.exe" "D:\\{_TOKEN}.hwpx"'},
-        {"pid": 14, "name": "notepad.exe", "command": f"notepad \\{_TOKEN}\\..\\x"},
+        {"pid": 13, "name": "Hwp.exe", "command": f'"{exe}\\Hwp.exe" "D:\\ -hwpxrun:{_TOKEN}.hwpx"'},
+        {"pid": 14, "name": "notepad.exe", "command": f"notepad -hwpxrun:{_TOKEN}"},
+        # A name spelled into the program's path, as an earlier build did, is not ours either.
+        {"pid": 16, "name": "Hwp.exe", "command": f'"{exe}\\{_TOKEN}\\..\\Hwp.exe" -Automation -Embedding'},
     ]
     if ours_started:
         processes.append(
-            {"pid": 15, "name": "Hwp.exe", "command": f'"{exe}\\{_TOKEN}\\..\\Hwp.exe" -Automation -Embedding'}
+            {"pid": 15, "name": "Hwp.exe", "command": f'"{exe}\\Hwp.exe" -Automation -Embedding -hwpxrun:{_TOKEN}'}
         )
     calls: list[list[str]] = []
     monkeypatch.setattr(subprocess, "run", _backend(calls, record={"token": _TOKEN}))

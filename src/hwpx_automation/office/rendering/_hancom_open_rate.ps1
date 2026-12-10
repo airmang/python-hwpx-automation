@@ -278,6 +278,17 @@ function New-OwnHancom {
     return $hwp
 }
 
+function Get-PrivateHancomCommand {
+    # The command line a Hancom of our own is started with: COM's own, then the
+    # run's name as one more switch. Hancom ignores a switch it does not know
+    # (Hangul 2024 13.0.0.653) and the process's command line keeps it. The
+    # name used to be spelled into the program's path instead; that made the
+    # path 41 characters longer, and Windows refuses to start a program whose
+    # path is 260 characters or more.
+    param([string] $Exe, [string] $Token)
+    return ('"' + $Exe + '" -Automation -Embedding -hwpxrun:' + $Token)
+}
+
 function Start-PrivateHancom {
     # Start a Hancom of our own and return its COM object. Asking COM for
     # "HWPFrame.HwpObject" cannot do this while another program's automation
@@ -290,12 +301,9 @@ function Start-PrivateHancom {
     # script: a Hancom started with Start-Process inherits this script's
     # environment, and its print to "Hancom PDF" then stops at a "save PDF as"
     # dialog instead of writing the named file (Hangul 2024 13.0.0.653).
-    # The program is named through a folder that does not exist and ".." back
-    # out of it. Windows starts the same Hwp.exe, and the process's command
-    # line keeps the spelling: a name only this run knows, by which the caller
-    # can tell this run's Hancom from any other.
+    # A name only this run knows goes on the command line too, by which the
+    # caller can tell this run's Hancom from any other.
     $token = "hwpx-" + [System.Guid]::NewGuid().ToString("N")
-    $spelled = (Split-Path -Parent $Exe) + "\" + $token + "\..\" + (Split-Path -Leaf $Exe)
     if ($PidPath) {
         # Said before the process exists, for a run cut off between its start
         # and the record below.
@@ -305,7 +313,7 @@ function Start-PrivateHancom {
         } catch {}
     }
     $created = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{
-        CommandLine = ('"' + $spelled + '" -Automation -Embedding')
+        CommandLine = (Get-PrivateHancomCommand -Exe $Exe -Token $token)
     } -ErrorAction Stop
     if ($created.ReturnValue -ne 0 -or -not $created.ProcessId) {
         throw "another program's automation Hancom is running and a separate Hancom could not be started"

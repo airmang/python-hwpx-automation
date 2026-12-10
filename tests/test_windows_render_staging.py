@@ -21,6 +21,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 from pathlib import Path
 from typing import Any
@@ -275,3 +276,79 @@ def test_the_backend_waits_for_the_pdf_end_marker(
     )
     assert done.returncode == 0, done.stderr
     assert done.stdout.strip() == expected
+
+
+_START_PROBE = r"""
+$token = "hwpx-" + [System.Guid]::NewGuid().ToString("N")
+$line = Get-PrivateHancomCommand -Exe $args[0] -Token $token
+$created = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{ CommandLine = $line }
+$seen = $null
+try {
+    if ($created.ReturnValue -eq 0) {
+        $seen = Get-CimInstance Win32_Process -Filter ("ProcessId=" + $created.ProcessId)
+    }
+} finally {
+    # Only the process started here, and only while it is still that program.
+    if ($seen -and [string]$seen.ExecutablePath -eq $args[0]) {
+        Stop-Process -Id $created.ProcessId -Force -ErrorAction SilentlyContinue
+        Wait-Process -Id $created.ProcessId -Timeout 20 -ErrorAction SilentlyContinue
+    }
+}
+$report = [ordered]@{
+    token = $token; line = $line; returnValue = [int]$created.ReturnValue
+    commandLine = [string]$seen.CommandLine; executable = [string]$seen.ExecutablePath
+}
+Set-Content -LiteralPath $args[1] -Value ($report | ConvertTo-Json -Compress) -Encoding UTF8
+"""
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="starts a process through Windows' own WMI")
+def test_a_program_at_a_long_path_still_starts_under_the_runs_name(tmp_path: Path) -> None:
+    """The run's name must not lengthen the path of the program it starts (#334).
+
+    The name was once spelled into that path, 41 characters more, and Windows
+    starts no program whose path reaches 260: a Hancom installed 219 characters
+    deep or deeper never started. Here a stand-in program at a 254-character
+    path with spaces is started with the very command line the backend builds,
+    and its process's command line must end with the name, which is what the
+    oracle looks for. No Hancom is started.
+    """
+
+    powershell = _powershell()
+    stand_in = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32" / "cmd.exe"
+    if powershell is None or not stand_in.is_file():
+        pytest.skip("needs PowerShell and cmd.exe")
+    top = tmp_path / "long path"
+    leaf = "stand-in.exe"
+    folder = str(top)
+    room = 254 - len(folder) - 1 - len(leaf)
+    if room < 5:
+        pytest.skip("the temporary folder is too deep already")
+    while room:
+        take = min(room, 60) if room - min(room, 60) not in range(1, 5) else room - 5
+        folder += "\\p q" + "x" * (take - 4)
+        room -= take
+    exe = folder + "\\" + leaf
+    assert len(exe) == 254 and " " in exe
+    script = (RENDERING / "_render_hwpx.ps1").read_text(encoding="utf-8")
+    probe = tmp_path / "probe.ps1"
+    probe.write_text(_ps_function(script, "Get-PrivateHancomCommand") + _START_PROBE, encoding="utf-8-sig")
+    report = tmp_path / "report.json"
+    try:
+        os.makedirs(folder)
+        shutil.copyfile(stand_in, exe)
+        done = subprocess.run(
+            [powershell, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
+             "-File", str(probe), exe, str(report)],
+            capture_output=True, text=True, timeout=120, check=False,
+        )
+        assert done.returncode == 0, done.stderr
+        seen = json.loads(report.read_text(encoding="utf-8-sig"))
+    finally:
+        shutil.rmtree(top, ignore_errors=True)
+    assert not top.exists()
+    assert seen["line"] == f'"{exe}" -Automation -Embedding -hwpxrun:{seen["token"]}'
+    assert seen["returnValue"] == 0
+    assert seen["executable"] == exe
+    assert seen["commandLine"] == seen["line"]
+    assert seen["commandLine"].endswith(f" -hwpxrun:{seen['token']}")

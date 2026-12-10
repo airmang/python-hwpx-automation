@@ -121,10 +121,10 @@ def _end_own_hancom(pid_path: str | Path, *, powershell: str) -> None:
     match, so a reused PID or a Hancom the user opened is never touched.
 
     Just before starting it the backend records a name made for that one run,
-    which it also puts in the command line it starts Hancom with. A run cut off
-    between the two leaves only that name: then the Hancom whose command line
-    carries it is ended. No other process can carry it, so a Hancom that
-    another run, another program or the user started is never a candidate,
+    which it also puts at the end of the command line it starts Hancom with. A
+    run cut off between the two leaves only that name: then the Hancom whose
+    command line ends with it is ended. No other process carries it, so a
+    Hancom that another run, another program or the user started is never a candidate,
     whether or not this run got as far as starting its own. Without a record
     nothing is ended.
     """
@@ -156,7 +156,7 @@ def _end_own_hancom(pid_path: str | Path, *, powershell: str) -> None:
             return
         script = (
             "$mine = @(Get-CimInstance Win32_Process | Where-Object { "
-            f"$_.Name -eq 'Hwp.exe' -and ([string]$_.CommandLine).Contains('\\{token}\\..\\') }}); "
+            f"$_.Name -eq 'Hwp.exe' -and ([string]$_.CommandLine).EndsWith(' -hwpxrun:{token}') }}); "
             "foreach ($one in $mine) { Stop-Process -Id $one.ProcessId -Force }"
         )
     try:
