@@ -317,7 +317,16 @@ function Start-PrivateHancom {
                     pid     = $process.Id
                     started = $process.StartTime.ToUniversalTime().ToString("o")
                 }
-                Set-Content -LiteralPath $PidPath -Value ($record | ConvertTo-Json -Compress) -Encoding UTF8
+                # Written beside the file and swapped in: a run cut off while the
+                # file is rewritten would leave it empty, and nothing would be ended.
+                $next = $PidPath + ".next"
+                Set-Content -LiteralPath $next -Value ($record | ConvertTo-Json -Compress) -Encoding UTF8
+                if (Test-Path -LiteralPath $PidPath) {
+                    # [NullString]: PowerShell 5.1 passes $null as "", which Replace refuses.
+                    [System.IO.File]::Replace($next, $PidPath, [NullString]::Value)
+                } else {
+                    Move-Item -LiteralPath $next -Destination $PidPath
+                }
             } catch {}
         }
         $deadline = (Get-Date).AddSeconds($Seconds)

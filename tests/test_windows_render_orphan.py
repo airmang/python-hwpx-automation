@@ -190,6 +190,9 @@ def test_a_com_script_records_its_hancom_as_soon_as_it_starts_it(path: Path) -> 
     assert private.index("starting = (Get-Date).ToUniversalTime()") < created
     # The record names the process that was started, not a guess from a process list.
     assert "Write-OwnHancom" not in private
+    # The PID record replaces the time in one step: a file cut off half written
+    # is empty, and an empty record ends nothing.
+    assert "[System.IO.File]::Replace($next, $PidPath, [NullString]::Value)" in private
     # Hancom's program comes from its COM registration, never from a search.
     assert "HWPFrame.HwpObject\\CLSID" in _function(script, "Get-HancomExe")
 

@@ -12,6 +12,7 @@ from __future__ import annotations
 import os
 import sys
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -51,6 +52,22 @@ def test_an_import_folder_with_an_unreadable_file_is_read_in_its_extended_form(
     assert sys.path == [_EXTENDED + str(deep), str(fine), "", "\\\\server\\share"]
     # The package itself was imported by its plain path: its submodules follow.
     assert hwpx_automation.__path__ == [_EXTENDED + str(package), "/elsewhere/hwpx_automation"]
+
+
+def test_the_packages_own_data_files_are_found_by_the_extended_path_too(
+    windows: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """``files("hwpx_automation")`` follows the loader's path, not ``__path__`` (identity.json)."""
+
+    loader: Any = hwpx_automation.__spec__.loader
+    origin = loader.path
+    site = os.path.dirname(os.path.dirname(origin))
+    monkeypatch.setattr(loader, "path", origin)
+    monkeypatch.setattr(sys, "path", [site])
+    monkeypatch.setattr(mcp_cli, "_has_unreadable_file", lambda folder: True)
+
+    mcp_cli._reach_long_import_folders()
+    assert loader.path == _EXTENDED + origin
 
 
 def test_the_version_is_read_again_once_the_folder_can_be_read(

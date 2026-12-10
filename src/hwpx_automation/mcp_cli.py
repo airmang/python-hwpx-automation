@@ -79,6 +79,13 @@ def _reach_long_import_folders() -> list[str]:
                 _EXTENDED + item if any(_inside(item, folder) for folder in replaced) else item
                 for item in package.__path__
             ]
+            # Its own data files (identity.json) are found through its loader, which
+            # still names __init__.py by the plain path.
+            loader = getattr(getattr(package, "__spec__", None), "loader", None)
+            origin = getattr(loader, "path", None)
+            if isinstance(origin, str) and any(_inside(origin, folder) for folder in replaced):
+                with contextlib.suppress(Exception):
+                    setattr(loader, "path", _EXTENDED + origin)
             # Its version was read then too, from a METADATA file that may be past the
             # limit: the package then holds no version and the server refuses to start.
             resolve = getattr(package, "_resolve_version", None)
