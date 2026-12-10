@@ -35,9 +35,9 @@
         },
         {
           "label": "예산 집행",
-          "value": "90",
-          "unit": "%",
-          "note": "1,200만 원 중 1,080만 원"
+          "value": "{budget.rate}",
+          "unit": "{budget.rate_unit}",
+          "note": "{budget.planned}만 원 중 {budget.spent}만 원"
         }
       ]
     },
@@ -93,7 +93,7 @@
     },
     {
       "type": "paragraph",
-      "text": "총사업비 1,200만 원 중 1,080만 원을 집행하였다. 미집행액 120만 원은 추가 실습 및 복합 서식 보완 일정 조정에 따른 잔액으로 정리하였다."
+      "text": "총사업비 {budget.planned}만 원 중 {budget.spent}만 원을 집행하였다. 미집행액 {budget.left}만 원은 추가 실습 및 복합 서식 보완 일정 조정에 따른 잔액으로 정리하였다."
     },
     {
       "type": "budget",

@@ -30,6 +30,11 @@ python-hwpx-automation에서 선택합니다.
 
 1. 예제의 입력 데이터를 복사하여 제목·부서·날짜·본문을 바꿉니다.
 2. 일정, 예산, 실적 수치를 바꿉니다. 목표와 실적의 기간·단위를 맞춥니다.
+   결과보고서의 예산 합계는 `budget.items`에만 적습니다. 카드와 본문의 `{budget.planned}`·`{budget.spent}`·
+   `{budget.left}`(만 원)·`{budget.rate}`와 `{budget.rate_unit}`(집행률과 `%`) 표시는 생성 스크립트가 같은 항목에서
+   계산해 채우므로, 집행액 한 항목만 고쳐도 카드·본문·표·집행률이 함께 바뀝니다. 계획액 합계가 0이면 표 아래와 같이
+   카드도 `산정 제외`로 나옵니다. 집행액·잔액·집행률을 인용하는 글이 있으면 모든 항목에 `spent`가 있어야 하고,
+   없으면 스크립트가 어떤 표시를 지워야 하는지 알려 주며 멈춥니다. `spent`가 없는 예산에는 `{budget.planned}`만 쓸 수 있습니다.
 3. `layout`·`palette`·`font_pack` 옵션을 선택하여 문서를 생성합니다.
 4. 생성한 HWPX와 미리보기를 확인하고, 긴 문구나 늘어난 표 행이 있으면 구성을 조정합니다.
 
@@ -69,7 +74,7 @@ python examples/design_showcase/build.py --out out/design_showcase --no-catalog
 |---|---|
 | [build.py](build.py) | 입력 데이터를 읽어 예제 문서를 생성하는 스크립트 |
 | [plan.json](plan.json) | 추진계획서의 내용·일정·예산·디자인 설정 |
-| [report.json](report.json) | 결과보고서의 실적·집행·후속 조치·디자인 설정 |
+| [report.json](report.json) | 결과보고서의 실적·집행·후속 조치·디자인 설정. 예산 합계 자리는 `{budget.*}` 표시 |
 | [compose_gallery.py](compose_gallery.py) | 한컴 렌더 쪽 그림을 README 갤러리 이미지로 모으는 스크립트 |
 | `samples/` | 바로 열어 볼 수 있는 합성 견본 2개와 해당 파일의 해시·생성 기록 |
 
@@ -105,6 +110,10 @@ plan["design"] = {
 }
 create_document_from_plan(plan).save("my_plan.hwpx")
 ```
+
+`{budget.*}` 표시는 문서 계획 형식이 아니라 이 예제의 `build.py`가 채우는 것입니다. `report.json`을 직접 넘길 때는
+`build.py`의 `fill_budget_figures(plan)`을 거치거나 표시 자리에 숫자를 적으세요. 그대로 넘기면 표시가 채워지지 않아
+계획 검증에서 거절됩니다(단위 칸이 8자를 넘음).
 
 블록별 입력 필드와 제한은 [디자인 프리셋 가이드](../../docs/design-presets.md#문서-정보와-블록)에
 있습니다. 예산 금액은 원 단위로 입력하고, 지표의 대상 기간과 단위를 함께 확인하세요.
