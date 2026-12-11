@@ -814,3 +814,242 @@ def test_a_formatted_value_that_makes_a_mark_is_refused(tmp_path: Path) -> None:
     path = _template(tmp_path, "{{a|default:-}}{{b}} {{학교}}")
     with pytest.raises(TemplateDataError, match="variable mark"):
         render_template(path, {"학교": "가나고", "a": "{{학교", "b": "}}"})
+
+
+# -- stage 3: conditions and paragraph blocks -----------------------------------------------
+
+
+def _doc(tmp_path: Path, lines: list[str], name: str = "blocks.hwpx") -> Path:
+    doc = HwpxDocument.new()
+    for line in lines:
+        doc.add_paragraph(line)
+    path = tmp_path / name
+    doc.save(path)
+    return path
+
+
+def _body(source: Path | bytes) -> list[str]:
+    doc = HwpxDocument.open(source)
+    try:
+        return [place.paragraph.text for place in doc.text.iter_paragraphs() if place.where == "body"]
+    finally:
+        doc.close()
+
+
+def test_a_condition_inside_a_paragraph_keeps_or_drops_its_text(tmp_path: Path) -> None:
+    path = _doc(tmp_path, ["{{이름}}{{?전학}} ({{전학일|date:M월 D일}} 전입){{/전학}}{{^전학}} (재학){{/전학}}입니다."])
+
+    moved = render_template(path, {"이름": "홍길동", "전학": True, "전학일": "2026-03-02"})
+    stayed = render_template(path, {"이름": "성춘향", "전학": False})
+
+    assert moved.ok and _body(moved.data)[-1] == "홍길동 (3월 2일 전입)입니다."
+    # a variable under a condition that does not hold is not missing
+    assert stayed.ok and stayed.missing_keys == () and _body(stayed.data)[-1] == "성춘향 (재학)입니다."
+
+
+@pytest.mark.parametrize(
+    ("value", "holds"),
+    [(True, True), (1, True), ("예", True), ([1], True), ({"a": 1}, True), (0.5, True),
+     (False, False), (0, False), ("", False), ("0", False), ("FALSE", False), ([], False), (None, False),
+     (float("nan"), False)],
+)
+def test_what_counts_as_true(tmp_path: Path, value: object, holds: bool) -> None:
+    result = render_template(_doc(tmp_path, ["가{{?값}}나{{/값}}{{^값}}다{{/값}}"]), {"값": value})
+
+    assert _body(result.data)[-1] == ("가나" if holds else "가다")
+    assert render_template(_doc(tmp_path, ["가{{?없음}}나{{/없음}}"]), {}).ok
+
+
+def test_a_condition_around_a_whole_line_removes_the_line(tmp_path: Path) -> None:
+    path = _doc(tmp_path, ["앞", "{{?비고}}비고: {{비고}}{{/비고}}", "뒤"])
+
+    assert _body(render_template(path, {"비고": "전입"}).data)[-3:] == ["앞", "비고: 전입", "뒤"]
+    assert _body(render_template(path, {}).data)[-2:] == ["앞", "뒤"]
+
+
+def test_a_condition_over_paragraphs_keeps_or_drops_them_with_their_table(tmp_path: Path) -> None:
+    doc = HwpxDocument.new()
+    for line in ["앞", "{{?상세}}", "상세 내용 {{설명}}"]:
+        doc.add_paragraph(line)
+    doc.add_table(1, 1).cell(0, 0).text = "{{표값}}"
+    for line in ["{{/상세}}", "{{^상세}}", "상세 없음", "{{/상세}}", "뒤"]:
+        doc.add_paragraph(line)
+    path = tmp_path / "cond.hwpx"
+    doc.save(path)
+
+    shown = render_template(path, {"상세": 1, "설명": "가", "표값": "나"})
+    hidden = render_template(path, {"상세": 0})
+
+    assert shown.ok and [text for text in _body(shown.data) if text] == ["앞", "상세 내용 가", "뒤"]
+    assert _grid(shown.data) == [["나"]]
+    assert hidden.ok and hidden.missing_keys == () and [text for text in _body(hidden.data) if text] == ["앞", "상세 없음", "뒤"]
+    doc = HwpxDocument.open(hidden.data)
+    assert len(doc.tables.all) == 0
+    doc.close()
+
+
+def test_a_block_repeats_its_paragraphs_for_each_item(tmp_path: Path) -> None:
+    path = _doc(tmp_path, ["{{반}} 통지", "{{#학생}}", "{{학생.이름}} 학생", "점수 {{학생.점수|fixed:1}}점 ({{반}})", "{{/학생}}", "끝"])
+
+    result = render_template(path, {"반": "3-1", "학생": STUDENTS})
+
+    assert result.ok and result.repeated_blocks == 3 and result.to_dict()["repeatedBlocks"] == 3
+    assert _body(result.data) == [
+        "3-1 통지",
+        "홍길동 학생", "점수 85.0점 (3-1)",
+        "성춘향 학생", "점수 90.5점 (3-1)",
+        "이몽룡 학생", "점수 70.0점 (3-1)",
+        "끝",
+    ]
+    empty = render_template(path, {"반": "3-1", "학생": []})
+    assert empty.ok and _body(empty.data) == ["3-1 통지", "끝"]
+
+
+def test_a_block_at_the_very_start_keeps_the_page_setup_and_header(tmp_path: Path) -> None:
+    doc = HwpxDocument.new()
+    first = next(place.paragraph for place in doc.text.iter_paragraphs() if place.where == "body")
+    first.insert_text(0, "{{#학생}}")
+    doc.add_paragraph("{{학생.이름}}")
+    doc.add_paragraph("{{/학생}}")
+    doc.page.set_header(text="머리말 {{반}}")
+    path = tmp_path / "start.hwpx"
+    doc.save(path)
+
+    result = render_template(path, {"반": "3-1", "학생": STUDENTS[:2]})
+
+    assert result.ok and result.open_safety["ok"] is True
+    assert _body(result.data) == ["홍길동", "성춘향"] and "머리말 3-1" in _texts(result.data)
+    only = render_template(path, {"반": "3-1", "학생": []})
+    assert only.ok and _body(only.data) == [""] and "머리말 3-1" in _texts(only.data)
+
+
+def test_a_table_in_a_block_is_copied_and_its_rows_repeat_for_the_items_list(tmp_path: Path) -> None:
+    doc = HwpxDocument.new()
+    doc.add_paragraph("{{#학생}}")
+    doc.add_paragraph("{{학생.이름}} 성적")
+    table = doc.add_table(2, 2)
+    table.cell(0, 0).text = "과목 ({{학생.이름}})"
+    table.cell(0, 1).text = "점수"
+    table.cell(1, 0).text = "{{학생.과목.이름}}"
+    table.cell(1, 1).text = "{{학생.과목.점수|fixed:0}}"
+    doc.add_paragraph("{{?학생.비고}}비고: {{학생.비고}}{{/학생.비고}}")
+    doc.add_paragraph("{{/학생}}")
+    path = tmp_path / "cards.hwpx"
+    doc.save(path)
+    data = {
+        "학생": [
+            {"이름": "홍길동", "과목": [{"이름": "국어", "점수": 90}, {"이름": "수학", "점수": 85.4}], "비고": "전입"},
+            {"이름": "성춘향", "과목": [{"이름": "국어", "점수": 70}]},
+        ]
+    }
+
+    result = render_template(path, data)
+
+    assert result.ok and result.repeated_blocks == 2 and result.repeated_rows == 3
+    assert [text for text in _body(result.data) if text] == ["홍길동 성적", "비고: 전입", "성춘향 성적"]
+    assert _grid(result.data, 0) == [["과목 (홍길동)", "점수"], ["국어", "90"], ["수학", "85"]]
+    assert _grid(result.data, 1) == [["과목 (성춘향)", "점수"], ["국어", "70"]]
+
+
+def test_blocks_nest_and_conditions_read_the_item(tmp_path: Path) -> None:
+    path = _doc(
+        tmp_path,
+        ["{{#반}}", "{{반.이름}}반", "{{#반.학생}}", "- {{반.학생.이름}}{{?반.학생.회장}} (회장){{/반.학생.회장}}", "{{/반.학생}}",
+         "{{^반.학생}}", "학생 없음", "{{/반.학생}}", "{{/반}}"],
+    )
+    data = {"반": [{"이름": "1", "학생": [{"이름": "가", "회장": True}, {"이름": "나"}]}, {"이름": "2", "학생": []}]}
+
+    result = render_template(path, data)
+
+    assert result.ok and _body(result.data) == ["1반", "- 가 (회장)", "- 나", "2반", "학생 없음"]
+
+
+def test_a_block_inside_a_table_cell_repeats_there(tmp_path: Path) -> None:
+    doc = HwpxDocument.new()
+    cell = doc.add_table(1, 1).cell(0, 0)
+    cell.text = "{{#항목}}"
+    cell.paragraphs[0].insert_after("- {{항목.이름}}").insert_after("{{/항목}}")
+    path = tmp_path / "cell.hwpx"
+    doc.save(path)
+
+    result = render_template(path, {"항목": [{"이름": "가"}, {"이름": "나"}]})
+    assert result.ok and _grid(result.data) == [["- 가\n- 나"]]
+    empty = render_template(path, {"항목": []})
+    assert empty.ok and _grid(empty.data) == [[""]]  # the cell keeps one, empty, paragraph
+
+
+def test_missing_values_in_a_block_follow_the_policy(tmp_path: Path) -> None:
+    path = _doc(tmp_path, ["{{#학생}}", "{{학생.이름}} {{학생.점수}}", "{{/학생}}"])
+    data = {"학생": [{"이름": "홍길동", "점수": 1}, {"이름": "성춘향"}]}
+
+    with pytest.raises(TemplateMissingVariableError) as caught:
+        render_template(path, data)
+    assert caught.value.keys == ("학생.점수",)
+    assert _body(render_template(path, data, missing="blank").data) == ["홍길동 1", "성춘향 "]
+    kept = render_template(path, data, missing="keep")
+    assert _body(kept.data) == ["홍길동 1", "성춘향 {{학생.점수}}"] and kept.kept_placeholders == ("{{학생.점수}}",)
+    with pytest.raises(TemplateMissingVariableError) as caught:
+        render_template(path, {})
+    assert caught.value.keys == ("학생",)
+    assert _body(render_template(path, {}, missing="blank").data) == [""]
+
+
+@pytest.mark.parametrize(
+    ("lines", "said"),
+    [
+        (["{{#학생}}", "가"], "not closed"),
+        (["가", "{{/학생}}"], "closes nothing"),
+        (["{{#학생}}", "{{?a}}", "{{/학생}}", "{{/a}}"], "not closed"),
+        (["{{?a}}가"], "not closed in its paragraph"),
+        (["가{{/a}}"], "closes nothing"),
+        (["{{#학생}}{{학생.이름}}{{/학생}}"], "paragraph of its own"),
+    ],
+)
+def test_marks_that_do_not_pair_are_refused_and_inspect_names_them(tmp_path: Path, lines: list[str], said: str) -> None:
+    path = _doc(tmp_path, lines)
+
+    with pytest.raises(TemplateDataError, match=said):
+        render_template(path, {"학생": [{"이름": "가"}], "a": 1}, output=tmp_path / "out.hwpx")
+    assert not (tmp_path / "out.hwpx").exists()
+
+
+def test_inspect_lists_blocks_and_unpaired_marks(tmp_path: Path) -> None:
+    report = inspect_template(_doc(tmp_path, ["{{#학생}}", "{{학생.이름}}{{?학생.회장}}*{{/학생.회장}}", "{{/학생}}", "{{^끝}}"]))
+
+    assert report["blocks"] == [
+        {"token": "{{#학생}}", "kind": "repeat", "key": "학생"},
+        {"token": "{{?학생.회장}}", "kind": "if", "key": "학생.회장"},
+        {"token": "{{^끝}}", "kind": "unless", "key": "끝"},
+    ]
+    assert report["keys"] == ["학생.이름"] and report["roots"] == ["끝", "학생"]
+    assert report["problems"] == [{"code": "template-block-unmatched", "text": "{{^끝}}"}]
+
+
+def test_a_block_of_something_that_is_not_a_list_is_refused(tmp_path: Path) -> None:
+    path = _doc(tmp_path, ["{{#학생}}", "{{학생.이름}}", "{{/학생}}"])
+
+    with pytest.raises(TemplateDataError, match="repeats for a list"):
+        render_template(path, {"학생": {"이름": "가"}})
+    with pytest.raises(TemplateDataError, match="must be mappings"):
+        render_template(path, {"학생": ["가", "나"]})
+
+
+def test_render_many_settles_conditions_and_blocks_in_each_document(tmp_path: Path) -> None:
+    path = _doc(tmp_path, ["{{반}}반", "{{?공지}}공지: {{공지}}{{/공지}}", "{{#학생}}", "{{학생.이름}} {{학생.점수|fixed:0}}점", "{{/학생}}"])
+    rows = [
+        {"반": "1", "공지": "소풍", "학생": STUDENTS[:2]},
+        {"반": "2", "학생": [{"이름": "변학도", "점수": None}]},
+    ]
+
+    with pytest.raises(TemplateMissingVariableError) as caught:
+        render_many(path, rows, output_dir=tmp_path / "strict")
+    assert caught.value.keys == ("학생.점수",) and caught.value.row_index == 2 and caught.value.row_count == 1
+    assert not (tmp_path / "strict").exists()
+
+    report = render_many(path, rows, output_dir=tmp_path / "out", filename_pattern="{반}반.hwpx", missing="blank")
+
+    assert report["createdCount"] == 2 and report["repeatedBlocks"] == 3 and report["rowsWithIssues"] == [2]
+    assert report["rows"][0]["ok"] is True and report["rows"][0]["repeatedBlocks"] == 2
+    assert report["needsReview"][0]["missingKeys"] == ["학생.점수"]
+    assert _body(tmp_path / "out" / "1반.hwpx") == ["1반", "공지: 소풍", "홍길동 85점", "성춘향 91점"]
+    assert _body(tmp_path / "out" / "2반.hwpx") == ["2반", "변학도 점"]

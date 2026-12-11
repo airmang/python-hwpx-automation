@@ -316,7 +316,7 @@ def merge_template_rows(
     fit_policy: Any | None = None,
     max_lines: int = 1,
     value_sanitizer: ValueSanitizer | None = None,
-    _prepare_document: Callable[[HwpxDocument, int], Mapping[str, Sequence[str]] | None] | None = None,
+    _prepare_document: Callable[[HwpxDocument, int], Mapping[str, Any] | None] | None = None,
 ) -> dict[str, Any]:
     """Generate one HWPX per row from a placeholder template.
 
@@ -418,6 +418,7 @@ def merge_template_rows(
                 raise
             missing_keys = [*missing_keys, *(key for key in prepared.get("missingKeys", ()) if key not in missing_keys)]
             left_by_prepare = list(prepared.get("unresolvedPlaceholders", ()))
+            replaced_count += int(prepared.get("replacedCount", 0))
         else:
             left_by_prepare = []
         fit_fields: list[dict[str, Any]] = []
