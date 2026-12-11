@@ -31,6 +31,8 @@ import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime, time
+from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
+from functools import lru_cache
 from io import BytesIO
 from pathlib import Path
 from typing import Any, Literal
@@ -39,13 +41,11 @@ from hwpx import HwpxDocument, validate_editor_open_safety
 from hwpx.errors import HwpxValueError
 
 from .mail_merge import (
-    _PLACEHOLDER_RE,
+    _KEY,
     MailMergeDataError,
     _check_row_count,
-    _find_placeholders,
     _replace_token,
     _template_text,
-    _unresolved_placeholders,
     load_mail_merge_rows,
     merge_template_rows,
 )
@@ -73,6 +73,12 @@ _MAX_DATA_BYTES = 20 * 1024 * 1024
 _MISSING: Any = object()
 # 닫히지 않았거나 문법에 맞지 않는 ``{{…`` 를 양식 만든 사람에게 알려 주려고 찾는다.
 _BRACE_SPAN_RE = re.compile(r"\{\{[^{}\n]*\}\}|\{\{[^{}\n]{0,40}")
+# 메일 머지의 표시 세 가지에, ``{{키|서식}}`` 을 더한 것. 서식은 ``{{ }}`` 표시에만 붙는다.
+_MARK_RE = re.compile(
+    rf"(?P<brace>\{{\{{\s*(?P<brace_key>{_KEY})\s*(?P<filters>\|[^{{}}\n]*)?\}}\}})"
+    rf"|(?P<dollar>\$\{{\s*(?P<dollar_key>{_KEY})\s*\}})"
+    rf"|(?P<angle><<\s*(?P<angle_key>{_KEY})\s*>>)"
+)
 
 
 class TemplateDataError(TypeError, ValueError):
@@ -145,7 +151,9 @@ def inspect_template(source: str | Path | bytes | HwpxDocument) -> dict[str, Any
     ``keys`` 는 변수 이름, ``roots`` 는 데이터의 맨 위에 있어야 할 이름(``학생.이름`` 의 ``학생``),
     ``placeholders`` 는 찾은 표시와 그 이름이다. ``problems`` 는 ``{{`` 로 시작했지만 변수로
     읽히지 않는 글이다: 닫는 ``}}`` 가 없거나, 이름에 빈칸이 있거나, 줄 바꿈·탭·개체가 표시를
-    끊은 경우다. 그런 글은 렌더가 건드리지 않고 문서에 그대로 남는다.
+    끊은 경우다. 그런 글은 렌더가 건드리지 않고 문서에 그대로 남는다. 값 서식이 붙은 표시
+    (``{{금액|comma}}``)는 ``placeholders`` 의 ``filters`` 에 서식이 담기고, 모르는 서식이나 잘못된
+    인자는 ``problems`` 에 ``template-format-unknown`` 으로 나온다(렌더는 그런 양식을 거부한다).
     """
 
     if isinstance(source, HwpxDocument):
@@ -156,10 +164,14 @@ def inspect_template(source: str | Path | bytes | HwpxDocument) -> dict[str, Any
             text = _template_text(document)
         finally:
             document.close()
-    placeholders = _find_placeholders(text)
+    placeholders = _find_marks(text)
     known = {item["token"] for item in placeholders}
     problems: list[dict[str, str]] = []
     seen: set[str] = set()
+    for item in placeholders:
+        problem = _format_problem(item["token"])
+        if problem is not None:
+            problems.append({"code": "template-format-unknown", "text": item["token"], "message": problem})
     for match in _BRACE_SPAN_RE.finditer(text):
         span = match.group(0)
         if span in known or span in seen:
@@ -215,29 +227,30 @@ def render_template(
     record = _as_record(data)
     document = open_seeded_input(_template_source(template))
     try:
-        all_keys = {item["key"] for item in _find_placeholders(_template_text(document))}
+        all_marks = _find_marks(_template_text(document))
+        _check_formats(all_marks)
+        all_keys = {item["key"] for item in all_marks}
         rows = _repeat_rows(document, record, missing=missing)
         template_text = _template_text(document)
-        placeholders = _find_placeholders(template_text)
-        keys = sorted({item["key"] for item in placeholders})
-        values, missing_keys = _resolve(record, [key for key in keys if key not in rows.loop_keys])
+        marks = _fill_order(_find_marks(template_text))
+        new_of, missing_keys = _resolve(record, [item for item in marks if item["key"] not in rows.loop_keys])
         missing_keys = sorted({*missing_keys, *rows.missing_keys})
         if missing_keys and missing == "error":
             raise TemplateMissingVariableError(missing_keys)
-        _refuse_tokens_in_values(values, placeholders)
-        _refuse_marks_made_by_values(template_text, placeholders, values, keep_missing=missing == "keep")
+        _refuse_tokens_in_values(new_of, marks)
+        _refuse_marks_made_by_values(template_text, marks, new_of, keep_missing=missing == "keep")
         # A mark that stays (missing="keep") keeps its runs as they are.
         _gather_marks(
             document,
-            [item["token"] for item in placeholders if item["key"] in values or missing != "keep"],
+            [item["token"] for item in marks if item["token"] in new_of or missing != "keep"],
         )
 
         replaced = rows.replaced
         kept: list[str] = []
-        for item in placeholders:
-            key, token = item["key"], item["token"]
-            if key in values:
-                replaced += _replace_token(document, token, values[key])
+        for item in marks:
+            token = item["token"]
+            if token in new_of:
+                replaced += _replace_token(document, token, new_of[token])
             elif missing == "keep":
                 kept.append(token)
             else:
@@ -252,7 +265,7 @@ def render_template(
 
     safety = receipt.editor_open_safety
     open_safety = (safety if safety is not None else validate_editor_open_safety(payload)).to_dict()
-    unresolved = [token for token in _unresolved_placeholders(payload) if token not in kept]
+    unresolved = [token for token in _marks_left(payload) if token not in kept]
     output_path: Path | None = None
     if output is not None:
         output_path = publish_document_bytes(output, payload).path
@@ -308,22 +321,30 @@ def render_many(
         document_places = _cell_marks(document)
     finally:
         document.close()
-    placeholders = _find_placeholders(template_text)
-    keys = sorted({item["key"] for item in placeholders})
+    marks = _fill_order(_find_marks(template_text))
+    _check_formats(marks)
+    plain_keys = {item["key"] for item in marks if "filters" not in item}
 
     flat_rows: list[dict[str, Any]] = []
+    # Mail merge knows the plain marks only; the ones with a format are filled here, row by row.
+    formatted_rows: list[dict[str, str]] = []
+    formatted_missing: list[list[str]] = []
     first_missing: tuple[int, list[str]] | None = None
     missing_rows = 0
     for index, record in enumerate(records, start=1):
         plan = _plan_rows(document_places, record, row_index=index)
-        scalar_keys = [key for key in keys if key not in plan.loop_keys]
-        values, missing_keys = _resolve(record, scalar_keys)
+        scalar = [item for item in marks if item["key"] not in plan.loop_keys]
+        new_of, missing_keys = _resolve(record, scalar, row_index=index)
         missing_keys = sorted({*missing_keys, *plan.missing_keys})
+        values = {item["key"]: new_of[item["token"]] for item in scalar if "filters" not in item and item["token"] in new_of}
         # The row marks are filled before mail merge looks for them; a stand-in keeps it from
         # counting them as missing. One whose value is missing in some item stays missing.
         values.update({key: " " for key in plan.loop_keys if key not in plan.missing_keys})
-        _refuse_tokens_in_values(values, placeholders, row_index=index)
-        _refuse_marks_made_by_values(template_text, placeholders, values, keep_missing=False, row_index=index)
+        new_of.update({item["token"]: " " for item in marks if item["key"] in plan.loop_keys})
+        _refuse_tokens_in_values(new_of, marks, row_index=index)
+        _refuse_marks_made_by_values(template_text, marks, new_of, keep_missing=False, row_index=index)
+        formatted_rows.append({item["token"]: new_of.get(item["token"], "") for item in scalar if "filters" in item})
+        formatted_missing.append([key for key in missing_keys if key not in plain_keys])
         if missing_keys:
             missing_rows += 1
             if first_missing is None:
@@ -337,8 +358,12 @@ def render_many(
 
     table_rows: dict[int, dict[str, int]] = {}
 
-    def prepare(document: HwpxDocument, index: int) -> None:
+    def prepare(document: HwpxDocument, index: int) -> dict[str, list[str]]:
         table_rows[index] = _prepare_row_document(document, records[index - 1])
+        for token, text in formatted_rows[index - 1].items():
+            _replace_token(document, token, text)
+        left = [item["token"] for item in _find_marks(_template_text(document)) if "filters" in item]
+        return {"missingKeys": formatted_missing[index - 1], "unresolvedPlaceholders": left}
 
     report = merge_template_rows(
         Path(template),
@@ -377,7 +402,7 @@ def _gather_marks(document: HwpxDocument, tokens: Sequence[str] | None = None) -
     if stand_in is None:
         return
     if tokens is None:
-        tokens = [item["token"] for item in _find_placeholders(text)]
+        tokens = [item["token"] for item in _find_marks(text)]
     for token in dict.fromkeys(tokens):
         if document.text.replace(token, stand_in, everywhere=True):
             document.text.replace(stand_in, token, everywhere=True)
@@ -522,68 +547,73 @@ def _scalar_text(value: Any) -> str | None:
     return str(value) or None
 
 
-def _resolve(record: Mapping[str, Any], keys: Sequence[str]) -> tuple[dict[str, str], list[str]]:
-    """``(key -> text, keys with no value)`` for the template's *keys*."""
+def _resolve(
+    record: Mapping[str, Any], marks: Sequence[Mapping[str, Any]], *, row_index: int | None = None
+) -> tuple[dict[str, str], list[str]]:
+    """``(token -> text, keys with no value)`` for the template's *marks*."""
 
-    values: dict[str, str] = {}
+    new_of: dict[str, str] = {}
     missing: list[str] = []
-    for key in keys:
+    for item in marks:
+        key, token = item["key"], item["token"]
         value = _plain(_lookup(record, key))
-        text = _scalar_text(value)
+        text = _mark_text(value, token, key, row_index=row_index)
         if text is not None:
-            values[key] = text
+            new_of[token] = text
         elif _is_absent(value) or (isinstance(value, str) and not value):
-            missing.append(key)
+            if key not in missing:
+                missing.append(key)
         else:
             raise TemplateDataError(
                 f"template variable {key!r} names a {type(value).__name__}, not a single value; "
                 "point at one value ('items.0.name'), or at a field of each item ('items.name') in a table row."
             )
-    return values, missing
+    return new_of, missing
 
 
 def _refuse_tokens_in_values(
-    values: Mapping[str, str], placeholders: Sequence[Mapping[str, str]], *, row_index: int | None = None
+    new_of: Mapping[str, str], marks: Sequence[Mapping[str, Any]], *, row_index: int | None = None
 ) -> None:
     """Refuse a value holding one of the template's own tokens: a later replacement would fill it."""
 
-    tokens = [item["token"] for item in placeholders]
-    for key, text in values.items():
-        if any(token in text for token in tokens):
+    key_of = {item["token"]: item["key"] for item in marks}
+    for token, text in new_of.items():
+        if any(other in text for other in key_of):
             where = "" if row_index is None else f" (row {row_index})"
             raise TemplateDataError(
-                f"the value of {key!r}{where} holds a variable mark of this template; "
+                f"the value of {key_of.get(token, token)!r}{where} holds a variable mark of this template; "
                 "it would be replaced again. Remove the mark from the value."
             )
 
 
 def _refuse_marks_made_by_values(
     template_text: str,
-    placeholders: Sequence[Mapping[str, str]],
-    values: Mapping[str, str],
+    marks: Sequence[Mapping[str, Any]],
+    new_of: Mapping[str, str],
     *,
     keep_missing: bool,
     row_index: int | None = None,
 ) -> None:
     """Refuse values that make a variable mark where they meet each other or the template's text.
 
-    The marks are replaced one after another, so ``{{a}}{{b}}`` filled with ``{`` and ``{c}}`` would
-    read ``{{c}}`` by the time ``c`` is replaced and take its value. Replacing in the template's text
-    the same way and all at once must give the same text; when it does not, nothing is written.
+    The marks are replaced one after another (in the order of *marks*), so ``{{a}}{{b}}`` filled
+    with ``{`` and ``{c}}`` would read ``{{c}}`` by the time ``c`` is replaced and take its value.
+    Replacing in the template's text the same way and all at once must give the same text; when it
+    does not, nothing is written.
     """
 
-    if not any(ch in text for text in values.values() for ch in "{}$<>"):
+    if not any(ch in text for text in new_of.values() for ch in "{}$<>"):
         return
-    new_of: dict[str, str] = {}
-    for item in placeholders:
-        if item["key"] in values:
-            new_of[item["token"]] = values[item["key"]]
+    filled: dict[str, str] = {}
+    for item in marks:
+        if item["token"] in new_of:
+            filled[item["token"]] = new_of[item["token"]]
         elif not keep_missing:
-            new_of[item["token"]] = ""
+            filled[item["token"]] = ""
     one_by_one = template_text
-    for token, new in new_of.items():
+    for token, new in filled.items():
         one_by_one = one_by_one.replace(token, new)
-    at_once = _PLACEHOLDER_RE.sub(lambda match: new_of.get(match.group(0), match.group(0)), template_text)
+    at_once = _MARK_RE.sub(lambda match: filled.get(match.group(0), match.group(0)), template_text)
     if one_by_one != at_once:
         where = "" if row_index is None else f" (row {row_index})"
         raise TemplateDataError(
@@ -591,6 +621,202 @@ def _refuse_marks_made_by_values(
             "(a '{{', '${' or '<<' completed by a neighbouring value or the template's text); "
             "it would be replaced again. Remove those characters from the values."
         )
+
+
+# -- marks and value formats ----------------------------------------------------------------
+
+
+def _find_marks(text: str) -> list[dict[str, Any]]:
+    """The variable marks of *text*, each once: ``token``, ``key`` and, when it has any, ``filters``."""
+
+    found: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for match in _MARK_RE.finditer(text):
+        token = match.group(0)
+        if token in seen:
+            continue
+        seen.add(token)
+        item: dict[str, Any] = {"token": token, "key": _key_of(match)}
+        filters = _mark_filters(token)
+        if filters:
+            item["filters"] = [{"name": name, "arg": arg} for name, arg in filters]
+        found.append(item)
+    return found
+
+
+def _fill_order(marks: Sequence[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The marks with a format first: they are filled before the plain ones in both renders."""
+
+    return sorted(marks, key=lambda item: "filters" not in item)
+
+
+def _marks_left(payload: bytes) -> list[str]:
+    document = HwpxDocument.open(payload)
+    try:
+        return [item["token"] for item in _find_marks(_template_text(document))]
+    finally:
+        document.close()
+
+
+@lru_cache(maxsize=4096)
+def _mark_filters(token: str) -> tuple[tuple[str, str], ...]:
+    """``((name, argument), ...)`` of the formats written in a mark; empty for a plain mark."""
+
+    match = _MARK_RE.fullmatch(token)
+    if match is None or not match.group("filters"):
+        return ()
+    filters: list[tuple[str, str]] = []
+    for part in match.group("filters").split("|")[1:]:
+        name, _, arg = part.partition(":")
+        filters.append((name.strip(), arg.strip()))
+    return tuple(filters)
+
+
+def _format_problem(token: str) -> str | None:
+    """Why the formats of a mark cannot be used, or ``None``."""
+
+    for name, arg in _mark_filters(token):
+        if name not in _FORMATS:
+            return f"unknown format {name!r}; the formats are {', '.join(sorted(_FORMATS))}"
+        if name == "comma" and arg:
+            return "'comma' takes no argument"
+        if name == "fixed" and not (arg.isdecimal() and arg.isascii() and int(arg) <= _MAX_FIXED_DIGITS):
+            return f"'fixed' takes the number of decimal places (0 to {_MAX_FIXED_DIGITS}), as in fixed:1"
+        if name == "date" and not arg:
+            return "'date' takes a pattern, as in date:YYYY년 M월 D일"
+    return None
+
+
+def _check_formats(marks: Sequence[Mapping[str, Any]]) -> None:
+    for item in marks:
+        problem = _format_problem(item["token"])
+        if problem is not None:
+            raise TemplateDataError(f"template mark {item['token']!r}: {problem}")
+
+
+def _mark_text(value: Any, token: str, key: str, *, row_index: int | None = None) -> str | None:
+    """The text a mark is filled with for *value*; ``None`` when there is nothing to put in.
+
+    A plain mark gives :func:`_scalar_text`. A mark with formats passes the value through them in
+    the order written; an absent value passes through all but ``default``.
+    """
+
+    filters = _mark_filters(token)
+    if not filters:
+        return _scalar_text(value)
+    current: Any = None if _is_absent(value) or (isinstance(value, str) and not value) else value
+    for name, arg in filters:
+        try:
+            current = _FORMATS[name](current, arg)
+        except _FormatError as error:
+            where = "" if row_index is None else f" (row {row_index})"
+            raise TemplateDataError(f"template variable {key!r}{where}: {error} (format {name!r})") from None
+    if isinstance(current, str):
+        return current  # what a format made, an empty default too
+    return _scalar_text(current)
+
+
+class _FormatError(ValueError):
+    """A value a format cannot take. The message names the kind of value, never the value."""
+
+
+_MAX_FIXED_DIGITS = 10
+
+
+def _number(value: Any) -> Decimal:
+    if isinstance(value, bool):
+        raise _FormatError("the value is True/False, not a number")
+    if isinstance(value, Decimal):
+        number = value
+    elif isinstance(value, int):
+        number = Decimal(value)
+    elif isinstance(value, float):
+        number = Decimal(int(value)) if value.is_integer() and abs(value) < 1e15 else Decimal(repr(value))
+    elif isinstance(value, str):
+        try:
+            number = Decimal(value.strip().replace(",", ""))
+        except InvalidOperation:
+            raise _FormatError("the value is text that is not a number") from None
+    else:
+        raise _FormatError(f"the value is a {type(value).__name__}, not a number")
+    if not number.is_finite():
+        raise _FormatError("the value is not a finite number")
+    return number
+
+
+def _format_comma(value: Any, _arg: str) -> Any:
+    """``1234567`` → ``1,234,567``. The decimal places stay as they are."""
+
+    return None if value is None else format(_number(value), ",f")
+
+
+def _format_fixed(value: Any, arg: str) -> Any:
+    """``fixed:1`` → one decimal place, halves rounded away from zero (``85.25`` → ``85.3``)."""
+
+    if value is None:
+        return None
+    number = _number(value).quantize(Decimal(1).scaleb(-int(arg)), rounding=ROUND_HALF_UP)
+    return format(abs(number) if number == 0 else number, "f")
+
+
+_ISO_LIKE_DATE_RE = re.compile(r"(\d{4})\s*[-./]\s*(\d{1,2})\s*[-./]\s*(\d{1,2})\.?")
+_DATE_PART_RE = re.compile(r"\[([^\]]*)\]|YYYY|YY|MM|M|DD|D|dddd|ddd|HH|H|hh|h|mm|m|ss|s|A")
+_WEEKDAYS = "월화수목금토일"
+
+
+def _moment(value: Any) -> datetime:
+    if isinstance(value, datetime):
+        return value
+    if isinstance(value, date):
+        return datetime(value.year, value.month, value.day)
+    if isinstance(value, str):
+        text = value.strip()
+        match = _ISO_LIKE_DATE_RE.fullmatch(text)
+        try:
+            if match is not None:
+                return datetime(int(match.group(1)), int(match.group(2)), int(match.group(3)))
+            return datetime.fromisoformat(text)
+        except ValueError:
+            raise _FormatError("the value is text that is not a date (use 2026-03-02 or 2026-03-02 14:30)") from None
+    raise _FormatError(f"the value is a {type(value).__name__}, not a date")
+
+
+def _format_date(value: Any, arg: str) -> Any:
+    """``date:YYYY년 M월 D일`` → ``2026년 3월 2일``. Text in ``[ ]`` is taken as it is."""
+
+    if value is None:
+        return None
+    moment = _moment(value)
+    hour12 = moment.hour % 12 or 12
+    parts = {
+        "YYYY": f"{moment.year:04d}",
+        "YY": f"{moment.year % 100:02d}",
+        "MM": f"{moment.month:02d}",
+        "M": str(moment.month),
+        "DD": f"{moment.day:02d}",
+        "D": str(moment.day),
+        "dddd": _WEEKDAYS[moment.weekday()] + "요일",
+        "ddd": _WEEKDAYS[moment.weekday()],
+        "HH": f"{moment.hour:02d}",
+        "H": str(moment.hour),
+        "hh": f"{hour12:02d}",
+        "h": str(hour12),
+        "mm": f"{moment.minute:02d}",
+        "m": str(moment.minute),
+        "ss": f"{moment.second:02d}",
+        "s": str(moment.second),
+        "A": "오전" if moment.hour < 12 else "오후",
+    }
+    return _DATE_PART_RE.sub(lambda match: match.group(1) if match.group(0).startswith("[") else parts[match.group(0)], arg)
+
+
+def _format_default(value: Any, arg: str) -> Any:
+    """``default:-`` → ``-`` when there is no value (so the variable is not counted as missing)."""
+
+    return arg if value is None else value
+
+
+_FORMATS = {"comma": _format_comma, "fixed": _format_fixed, "date": _format_date, "default": _format_default}
 
 
 # -- table row repeat -----------------------------------------------------------------------
@@ -686,7 +912,7 @@ def _cell_marks(document: HwpxDocument) -> tuple[list[_CellMark], set[str]]:
     in_cells: dict[str, int] = {}
     for place in _cell_paragraph_places(document):
         seen: set[str] = set()
-        for match in _PLACEHOLDER_RE.finditer(place.paragraph.text or ""):
+        for match in _MARK_RE.finditer(place.paragraph.text or ""):
             key, token = _key_of(match), match.group(0)
             in_cells[key] = in_cells.get(key, 0) + 1
             if token in seen:
@@ -696,7 +922,7 @@ def _cell_marks(document: HwpxDocument) -> tuple[list[_CellMark], set[str]]:
             row_span = int(place.table.cell(place.row, place.col).span[0])
             marks.append(_CellMark(table, place.row, row_span, token, key))
     everywhere: dict[str, int] = {}
-    for match in _PLACEHOLDER_RE.finditer(_template_text(document)):
+    for match in _MARK_RE.finditer(_template_text(document)):
         everywhere[_key_of(match)] = everywhere.get(_key_of(match), 0) + 1
     return marks, {key for key, count in everywhere.items() if count > in_cells.get(key, 0)}
 
@@ -746,7 +972,7 @@ def _plan_rows(
         loop_keys.add(mark.key)
         for item in loop.items:
             value = _plain(_lookup(item, loop.field))
-            if _scalar_text(value) is None:
+            if _mark_text(value, mark.token, mark.key, row_index=row_index) is None:
                 if not (_is_absent(value) or (isinstance(value, str) and not value)):
                     raise TemplateDataError(
                         f"template variable {mark.key!r}{where} names a {type(value).__name__} in an item, "
@@ -768,12 +994,12 @@ def _repeat_rows(document: HwpxDocument, record: Mapping[str, Any], *, missing: 
     done = _RowsDone(missing_keys=tuple(plan.missing_keys), loop_keys=frozenset(plan.loop_keys))
     if not plan.loops or (plan.missing_keys and missing == "error"):
         return done
-    all_tokens = {item["token"] for item in _find_placeholders(_template_text(document))}
+    all_tokens = {item["token"] for item in _find_marks(_template_text(document))}
 
     tables: dict[int, Any] = {}
     order: dict[int, int] = {}
     for place in _cell_paragraph_places(document):
-        if _find_placeholders(place.paragraph.text or ""):
+        if _find_marks(place.paragraph.text or ""):
             tables.setdefault(order.setdefault(id(place.table.element), len(order)), place.table)
     # From the last row of each table up, so the rows above keep their numbers.
     for (table_index, row), tokens in sorted(plan.loops.items(), key=lambda entry: (entry[0][0], -entry[0][1])):
@@ -791,7 +1017,7 @@ def _repeat_rows(document: HwpxDocument, record: Mapping[str, Any], *, missing: 
         for offset, item in enumerate(items):
             new_of: dict[str, str] = {}
             for token, loop in tokens.items():
-                text = _scalar_text(_plain(_lookup(item, loop.field)))
+                text = _mark_text(_plain(_lookup(item, loop.field)), token, loop.list_key + "." + loop.field)
                 if text is not None:
                     new_of[token] = text
                 elif missing != "keep":
@@ -871,7 +1097,7 @@ def _fill_row(table: Any, row: int, new_of: Mapping[str, str], all_tokens: set[s
             before = paragraph.text or ""
             hits = [
                 (match.start(), match.end(), new_of[match.group(0)])
-                for match in _PLACEHOLDER_RE.finditer(before)
+                for match in _MARK_RE.finditer(before)
                 if match.group(0) in new_of
             ]
             if not hits:
@@ -887,8 +1113,8 @@ def _fill_row(table: Any, row: int, new_of: Mapping[str, str], all_tokens: set[s
                         raise
                     continue  # an object inside the mark: left as it is, and reported as unresolved
                 count += 1
-            left = [item["token"] for item in _find_placeholders(paragraph.text or "")]
-            expected = [item["token"] for item in _find_placeholders(before) if item["token"] not in new_of]
+            left = [item["token"] for item in _find_marks(paragraph.text or "")]
+            expected = [item["token"] for item in _find_marks(before) if item["token"] not in new_of]
             if any(token in all_tokens for token in left if token not in expected):
                 raise TemplateDataError(
                     "the values of a repeated table row make a variable mark of this template where they are "

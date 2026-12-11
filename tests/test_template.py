@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Template engine stage 1 (``hwpx_automation.template``, #342)."""
+"""Template engine (``hwpx_automation.template``, #342)."""
 
 from __future__ import annotations
 
@@ -654,3 +654,163 @@ def test_a_table_made_taller_than_the_page_is_set_to_run_across_pages(tmp_path: 
     assert (report["repeatedRows"], report["tablesSetToSplit"]) == (406, 2)
     assert [(row["repeatedRows"], row["tablesSetToSplit"]) for row in report["rows"]] == [(400, 2), (6, 0)]
     assert _table_flow(tmp_path / "out" / "001.hwpx") == [(False, "CELL"), (False, "CELL"), before[2]]
+
+
+# -- stage 3: value formats -----------------------------------------------------------------
+
+
+def _one(tmp_path: Path, body: str, data: dict[str, object], **options: object) -> str:
+    result = render_template(_template(tmp_path, body), {"학교": "가나고", **data}, **options)  # type: ignore[arg-type]
+    assert result.unresolved_placeholders == ()
+    return _texts(result.data)[0]
+
+
+def test_comma_and_fixed_format_numbers(tmp_path: Path) -> None:
+    body = "{{금액|comma}} / {{ 평균 | fixed:1 }} / {{평균|fixed:0}} / {{큰값|fixed:2|comma}} / {{글|comma}} / {{금액}}"
+    data = {"금액": 1234567, "평균": 85.25, "큰값": 1234567.891, "글": "1,234.50"}
+
+    assert _one(tmp_path, body, data) == "1,234,567 / 85.3 / 85 / 1,234,567.89 / 1,234.50 / 1234567"
+    assert _one(tmp_path, "{{a|comma}} {{b|fixed:1}} {{c|fixed:1}}", {"a": 85.0, "b": -0.04, "c": 3}) == "85 0.0 3.0"
+
+
+def test_date_format_writes_korean_dates(tmp_path: Path) -> None:
+    body = "{{날|date:YYYY년 M월 D일(ddd)}} / {{날|date:YY.MM.DD}} / {{때|date:A h시 mm분}} / {{글|date:M월 D일 dddd}}"
+    data = {"날": dt.date(2026, 3, 2), "때": dt.datetime(2026, 3, 2, 14, 5), "글": "2026.3.2."}
+
+    assert _one(tmp_path, body, data) == "2026년 3월 2일(월) / 26.03.02 / 오후 2시 05분 / 3월 2일 월요일"
+    assert _one(tmp_path, "{{때|date:[D-day] HH:mm:ss}}", {"때": "2026-03-02T09:08:07"}) == "D-day 09:08:07"
+
+
+def test_default_fills_a_missing_value_and_is_not_counted_missing(tmp_path: Path) -> None:
+    body = "[{{비고|default:-}}] [{{금액|comma|default:없음}}] [{{금액|default:0|fixed:1}}] [{{메모|default:}}]"
+
+    result = render_template(_template(tmp_path, body), {"학교": "가나고", "비고": None, "메모": ""})
+
+    assert result.ok and result.missing_keys == ()
+    assert _texts(result.data)[0] == "[-] [없음] [0.0] []"
+    assert _one(tmp_path, body, {"비고": "전학", "금액": 5000, "메모": "가"}) == "[전학] [5,000] [5000.0] [가]"
+
+
+def test_a_formatted_mark_without_a_value_follows_the_missing_policy(tmp_path: Path) -> None:
+    path = _template(tmp_path, "금액 {{금액|comma}} 원")
+
+    with pytest.raises(TemplateMissingVariableError) as caught:
+        render_template(path, {"학교": "가나고"})
+    assert caught.value.keys == ("금액",)
+    assert _texts(render_template(path, {"학교": "가나고"}, missing="blank").data)[0] == "금액  원"
+    kept = render_template(path, {"학교": "가나고"}, missing="keep")
+    assert kept.kept_placeholders == ("{{금액|comma}}",) and _texts(kept.data)[0] == "금액 {{금액|comma}} 원"
+
+
+@pytest.mark.parametrize(
+    ("mark", "value", "said"),
+    [
+        ("{{값|comma}}", "많음", "not a number"),
+        ("{{값|comma}}", True, "not a number"),
+        ("{{값|fixed:1}}", float("inf"), "finite"),
+        ("{{값|date:YYYY}}", "내일", "not a date"),
+        ("{{값|date:YYYY}}", 20260302, "not a date"),
+    ],
+)
+def test_a_value_a_format_cannot_take_is_refused_without_echoing_it(
+    tmp_path: Path, mark: str, value: object, said: str
+) -> None:
+    with pytest.raises(TemplateDataError) as caught:
+        render_template(_template(tmp_path, mark), {"학교": "가나고", "값": value}, output=tmp_path / "out.hwpx")
+
+    assert said in str(caught.value) and "'값'" in str(caught.value)
+    assert "많음" not in str(caught.value) and "내일" not in str(caught.value)
+    assert not (tmp_path / "out.hwpx").exists()
+
+
+@pytest.mark.parametrize("mark", ["{{값|쉼표}}", "{{값|comma:3}}", "{{값|fixed}}", "{{값|fixed:99}}", "{{값|date}}", "{{값|}}"])
+def test_an_unknown_format_is_a_problem_of_the_template(tmp_path: Path, mark: str) -> None:
+    path = _template(tmp_path, f"{mark} {{{{값|comma}}}}")
+
+    report = inspect_template(path)
+    assert report["keys"] == ["값", "학교"]
+    assert [(item["code"], item["text"]) for item in report["problems"]] == [("template-format-unknown", mark)]
+    assert {"token": "{{값|comma}}", "key": "값", "filters": [{"name": "comma", "arg": ""}]} in report["placeholders"]
+    with pytest.raises(TemplateDataError, match="template mark"):
+        render_template(path, {"학교": "가나고", "값": 1})
+    with pytest.raises(TemplateDataError, match="template mark"):
+        render_many(path, [{"학교": "가나고", "값": 1}], output_dir=tmp_path / "out")
+    assert not (tmp_path / "out").exists()
+
+
+def test_formats_work_in_repeated_rows(tmp_path: Path) -> None:
+    doc = HwpxDocument.new()
+    table = doc.add_table(2, 3)
+    table.cell(0, 0).text = "이름"
+    table.cell(1, 0).text = "{{학생.이름}}"
+    table.cell(1, 1).text = "{{학생.점수|fixed:1}}점"
+    table.cell(1, 2).text = "{{학생.비고|default:-}}"
+    path = tmp_path / "rows.hwpx"
+    doc.save(path)
+
+    result = render_template(path, {"학생": [*STUDENTS, {"번호": 4, "이름": "변학도", "점수": "60", "비고": "전입"}]})
+
+    assert result.ok and result.missing_keys == () and result.repeated_rows == 4
+    assert _grid(result.data)[1:] == [
+        ["홍길동", "85.0점", "-"],
+        ["성춘향", "90.5점", "-"],
+        ["이몽룡", "70.0점", "-"],
+        ["변학도", "60.0점", "전입"],
+    ]
+    with pytest.raises(TemplateMissingVariableError) as caught:
+        render_template(path, {"학생": [{"이름": "홍길동"}]})
+    assert caught.value.keys == ("학생.점수",)
+    with pytest.raises(TemplateDataError, match="not a number"):
+        render_template(path, {"학생": [{"이름": "홍길동", "점수": "결시"}]})
+
+
+def test_a_formatted_mark_split_over_runs_takes_one_formatting(tmp_path: Path) -> None:
+    doc = HwpxDocument.new()
+    paragraph = doc.add_paragraph("")
+    paragraph.add_run("금액 {{금액")
+    paragraph.add_run("|comma", bold=True)
+    paragraph.add_run("}} 원")
+    path = tmp_path / "split.hwpx"
+    doc.save(path)
+
+    result = render_template(path, {"금액": 1234567})
+
+    assert result.ok
+    runs = _runs_with_text(result.data)
+    assert "".join(text for text, _style in runs) == "금액 1,234,567 원"
+    assert len({style for _text, style in runs}) == 1  # nothing of the value is bold
+
+
+def test_render_many_fills_formatted_marks_and_reports_missing_ones(tmp_path: Path) -> None:
+    path = _template(tmp_path, "{{이름}} {{금액|comma}}원 {{날|date:M월 D일}} {{비고|default:-}}")
+    rows = [
+        {"이름": "홍길동", "학교": "가나고", "금액": 1500000, "날": "2026-03-02", "비고": "면제"},
+        {"이름": "성춘향", "학교": "가나고", "금액": None, "날": dt.date(2026, 12, 25)},
+    ]
+
+    with pytest.raises(TemplateMissingVariableError) as caught:
+        render_many(path, rows, output_dir=tmp_path / "strict")
+    assert caught.value.keys == ("금액",) and caught.value.row_index == 2
+    assert not (tmp_path / "strict").exists()
+
+    report = render_many(path, rows, output_dir=tmp_path / "out", missing="blank")
+
+    assert report["createdCount"] == 2 and report["rowsWithIssues"] == [2] and report["ok"] is False
+    assert report["needsReview"][0]["missingKeys"] == ["금액"]
+    assert report["needsReview"][0]["reasons"] == ["missing_required"]
+    assert report["rows"][0]["ok"] is True and report["rows"][0]["unresolvedPlaceholders"] == []
+    assert _texts(tmp_path / "out" / "001.hwpx")[0] == "홍길동 1,500,000원 3월 2일 면제"
+    assert _texts(tmp_path / "out" / "002.hwpx")[0] == "성춘향 원 12월 25일 -"
+
+    with pytest.raises(TemplateDataError, match=r"row 2.*not a number"):
+        render_many(path, [rows[0], {**rows[0], "금액": "미정"}], output_dir=tmp_path / "bad")
+    assert not (tmp_path / "bad").exists()
+
+
+def test_a_formatted_value_that_makes_a_mark_is_refused(tmp_path: Path) -> None:
+    path = _template(tmp_path, "{{a|default:{}}{{b}}")
+    assert inspect_template(path)["keys"] == ["b", "학교"]  # a '{' cannot be written in a format
+
+    path = _template(tmp_path, "{{a|default:-}}{{b}} {{학교}}")
+    with pytest.raises(TemplateDataError, match="variable mark"):
+        render_template(path, {"학교": "가나고", "a": "{{학교", "b": "}}"})
