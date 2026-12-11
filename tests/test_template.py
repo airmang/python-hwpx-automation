@@ -623,6 +623,8 @@ def test_a_table_made_taller_than_the_page_is_set_to_run_across_pages(tmp_path: 
     assert _table_flow(long.data) == [(False, "CELL"), (False, "CELL"), before[2]]
     assert short.tables_set_to_split == 0 and _table_flow(short.data) == before
 
-    report = render_many(path, [{"학생": many}], output_dir=tmp_path / "out")
+    report = render_many(path, [{"학생": many}, {"학생": many[:3]}], output_dir=tmp_path / "out")
     assert report["ok"] is True
+    assert (report["repeatedRows"], report["tablesSetToSplit"]) == (406, 2)
+    assert [(row["repeatedRows"], row["tablesSetToSplit"]) for row in report["rows"]] == [(400, 2), (6, 0)]
     assert _table_flow(tmp_path / "out" / "001.hwpx") == [(False, "CELL"), (False, "CELL"), before[2]]

@@ -286,7 +286,8 @@ def render_many(
     한다: 모든 문서를 만들고 검사한 뒤에 쓰고, 같은 파일 이름으로 풀리는 행이 있으면 쓰기 전에
     거부하고, 행·크기 상한을 지킨다. 돌려주는 것도 그 보고서다(값은 담기지 않는다).
 
-    행 안의 목록은 문서 한 개에서처럼 표 줄로 되풀이된다(``{"반": "3-1", "학생": [...]}``).
+    행 안의 목록은 문서 한 개에서처럼 표 줄로 되풀이된다(``{"반": "3-1", "학생": [...]}``). 보고서의
+    맨 위와 ``rows[i]`` 에 ``repeatedRows``·``tablesSetToSplit`` 이 더해진다.
 
     ``missing="error"`` 는 어느 행이든 변수의 값이 빠지면 아무것도 쓰기 전에
     :class:`TemplateMissingVariableError` 를 낸다. ``"blank"`` 는 빈칸으로 만들되 그 행을
@@ -334,14 +335,25 @@ def render_many(
     if first_missing is not None and missing == "error":
         raise TemplateMissingVariableError(first_missing[1], row_index=first_missing[0], row_count=missing_rows)
 
-    return merge_template_rows(
+    table_rows: dict[int, dict[str, int]] = {}
+
+    def prepare(document: HwpxDocument, index: int) -> None:
+        table_rows[index] = _prepare_row_document(document, records[index - 1])
+
+    report = merge_template_rows(
         Path(template),
         flat_rows,
         output_dir=output_dir,
         filename_pattern=filename_pattern,
         zip_path=zip_path,
-        _prepare_document=lambda document, index: _prepare_row_document(document, records[index - 1]),
+        _prepare_document=prepare,
     )
+    # What the row repeat did, beside mail merge's own row reports (which are left as they are).
+    report["repeatedRows"] = sum(done["repeatedRows"] for done in table_rows.values())
+    report["tablesSetToSplit"] = sum(done["tablesSetToSplit"] for done in table_rows.values())
+    for row in report["rows"]:
+        row.update(table_rows.get(row["rowIndex"], {}))
+    return report
 
 
 # A mark is gathered into one run through a one-character stand-in the template does not use.
@@ -880,9 +892,10 @@ def _fill_row(table: Any, row: int, new_of: Mapping[str, str], all_tokens: set[s
     return count
 
 
-def _prepare_row_document(document: HwpxDocument, record: Mapping[str, Any]) -> None:
+def _prepare_row_document(document: HwpxDocument, record: Mapping[str, Any]) -> dict[str, int]:
     """What :func:`render_many` does to each row's copy of the template before mail merge fills it."""
 
     done = _repeat_rows(document, record, missing="blank")
-    _let_long_tables_split(document, done.tables)
+    split = _let_long_tables_split(document, done.tables)
     _gather_marks(document)
+    return {"repeatedRows": done.rows, "tablesSetToSplit": split}

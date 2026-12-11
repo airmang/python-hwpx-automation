@@ -57,7 +57,8 @@ render_template("명단.hwpx", {"반": "3-1", "학생": df, "합계": df["점수
   쪽으로 이어지게 한다(python-hwpx의 `doc.tables.fix_page_overflow()`). 바꾼 표의 수가 `result.tables_set_to_split`(보고의
   `tablesSetToSplit`)이다. 줄을 되풀이하지 않은 표와 쪽 안에 들어오는 표는 건드리지 않는다. 글자처럼 취급을 끄면 표가 문단
   사이에 놓이는 방식이 달라지므로, 표 옆에 글이 있는 양식은 결과를 한 번 확인한다. 쪽 수는 `hwpx check-page-fit`으로 본다.
-- `render_many`의 행 안에 목록이 있으면 문서마다 같은 방식으로 되풀이한다.
+- `render_many`의 행 안에 목록이 있으면 문서마다 같은 방식으로 되풀이한다. 보고서의 맨 위와 `rows[i]`에 `repeatedRows`·
+  `tablesSetToSplit`이 더해진다.
 
 ## 데이터
 
