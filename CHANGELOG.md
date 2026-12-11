@@ -11,6 +11,11 @@
   조정 힌트)이다. 추정이 따라가지 못하는 문서는 통과가 아니라 `unverified`로, 일부만 근사한 요소는 `approximate`로 사유와 함께
   알린다. 판정은 추정이므로(`basis: layout_estimate`) 쪽 수를 확언하기 전에는 `hwpx render-pdf`로 확인한다. 공개 모듈 217 → 218.
   [docs/page-fit.md](docs/page-fit.md).
+- 쪽 맞춤 점검(#339, 2단계): `--oracle auto|required`(`check_page_fit(path, oracle=...)`)로 닿는 한/글에서 렌더해 쪽 수와 마지막 쪽
+  채움을 실측한다(`basis: hancom_oracle`, `pageCountAuthority: hancom`, 추정 쪽 수는 `estimatedPageCount`). 쪽 수 초과와 짜투리는
+  실측으로 판정하고, 표·개체 경계는 계속 추정에서 오며 발견 항목마다 `basis`로 구분한다. `auto`는 한/글이 없으면 추정 결과에
+  까닭(`oracle.reason`)을 붙이고, `required`는 재지 못하면 `unverified`(종료 코드 3)다. 기본값 `off`의 판정은 1단계와 같고,
+  결과에 `estimatedPageCount`·`oracle` 키와 발견 항목의 `basis`가 더해진다.
 
 ### Fixed
 
