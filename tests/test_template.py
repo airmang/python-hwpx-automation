@@ -557,3 +557,33 @@ def test_render_many_repeats_rows_in_each_document(tmp_path: Path) -> None:
     blank = render_many(_roster(tmp_path), rows, output_dir=tmp_path / "out3", missing="blank")
     assert blank["createdCount"] == 2 and [item["rowIndex"] for item in blank["needsReview"]] == [2]
     assert _grid(tmp_path / "out3" / "002.hwpx")[1] == ["1", "홍길동", "점"]
+
+
+def test_a_copied_row_takes_the_bottom_line_of_the_row_above_as_its_top_line(tmp_path: Path) -> None:
+    # Measured on Hancom 2024 (#342): its own "add row" does this; a plain copy drew the double
+    # line under the heading again between every two rows.
+    doc = HwpxDocument.new()
+    table = doc.add_table(2, 2)
+    table.cell(1, 0).text = "{{학생.이름}}"
+    table.cell(1, 1).text = "{{학생.점수}}"
+    for col in range(2):
+        cell = table.cell(1, col)
+        cell.border_fill_id_ref = doc.styles.ensure_border_fill(
+            base_border_fill_id_ref=cell.border_fill_id_ref,
+            sides={"top": {"type": "DOUBLE_SLIM", "width_mm": 0.5}},
+        )
+    path = tmp_path / "double.hwpx"
+    doc.save(path)
+
+    result = render_template(path, {"학생": STUDENTS})
+
+    out = HwpxDocument.open(result.data)
+    try:
+        rows = out.tables.all[0].rows
+        tops = [[cell.border_fill.top.type for cell in row.cells] for row in rows]
+        bottoms = [[cell.border_fill.bottom.type for cell in row.cells] for row in rows]
+    finally:
+        out.close()
+    assert tops == [["SOLID"] * 2, ["DOUBLE_SLIM"] * 2, ["SOLID"] * 2, ["SOLID"] * 2]
+    assert bottoms == [["SOLID"] * 2] * 4
+    assert result.ok

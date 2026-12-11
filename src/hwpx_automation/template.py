@@ -769,6 +769,7 @@ def _repeat_rows(document: HwpxDocument, record: Mapping[str, Any], *, missing: 
             continue
         if len(items) > 1:
             table.insert_rows(row, len(items) - 1, side="below", copy_content=True)
+            _join_copied_rows(document, table, row, len(items))
         for offset, item in enumerate(items):
             new_of: dict[str, str] = {}
             for token, loop in tokens.items():
@@ -780,6 +781,35 @@ def _repeat_rows(document: HwpxDocument, record: Mapping[str, Any], *, missing: 
             done.replaced += _fill_row(table, row + offset, new_of, all_tokens)
         done.rows += len(items)
     return done
+
+
+def _join_copied_rows(document: HwpxDocument, table: Any, row: int, count: int) -> None:
+    """Give each copied row the top line Hancom gives a row it adds: the bottom line of the row above.
+
+    Measured on Hancom 2024 (#342): a row added below a row whose top line is the double line under
+    the heading gets a thin top line, the template row's bottom line. A plain copy repeats the
+    double line between every two rows.
+    """
+
+    new_id_of: dict[str, str] = {}
+    rows = table.rows
+    for offset in range(1, count):
+        for cell in rows[row + offset].cells:
+            base = str(cell.border_fill_id_ref)
+            if base not in new_id_of:
+                info = cell.border_fill
+                if info is None or info.top == info.bottom:
+                    new_id_of[base] = base
+                else:
+                    line = info.bottom
+                    new_id_of[base] = str(
+                        document.styles.ensure_border_fill(
+                            base_border_fill_id_ref=base,
+                            sides={"top": {"type": line.type, "width_mm": line.width_mm, "color": line.color}},
+                        )
+                    )
+            if new_id_of[base] != base:
+                cell.border_fill_id_ref = new_id_of[base]
 
 
 def _fill_row(table: Any, row: int, new_of: Mapping[str, str], all_tokens: set[str]) -> int:
