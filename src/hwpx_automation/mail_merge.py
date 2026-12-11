@@ -316,7 +316,7 @@ def merge_template_rows(
     fit_policy: Any | None = None,
     max_lines: int = 1,
     value_sanitizer: ValueSanitizer | None = None,
-    _prepare_document: Callable[[HwpxDocument, int], None] | None = None,
+    _prepare_document: Callable[[HwpxDocument, int], Mapping[str, Any] | None] | None = None,
 ) -> dict[str, Any]:
     """Generate one HWPX per row from a placeholder template.
 
@@ -410,11 +410,17 @@ def merge_template_rows(
         replaced_count = 0
         if _prepare_document is not None:
             # hwpx_automation.template readies each row's copy of the template; mail merge passes none.
+            # What it filled itself and found missing or left over is added to the row's report.
             try:
-                _prepare_document(document, index)
+                prepared = _prepare_document(document, index) or {}
             except BaseException:
                 document.close()
                 raise
+            missing_keys = [*missing_keys, *(key for key in prepared.get("missingKeys", ()) if key not in missing_keys)]
+            left_by_prepare = list(prepared.get("unresolvedPlaceholders", ()))
+            replaced_count += int(prepared.get("replacedCount", 0))
+        else:
+            left_by_prepare = []
         fit_fields: list[dict[str, Any]] = []
         masked_fields: list[str] = []
         try:
@@ -455,7 +461,7 @@ def merge_template_rows(
         # wrote (python-hwpx 7.0); the bytes are checked again only when the receipt has none.
         safety = receipt.editor_open_safety
         open_safety = (safety if safety is not None else validate_editor_open_safety(payload)).to_dict()
-        unresolved = _unresolved_placeholders(payload)
+        unresolved = [*_unresolved_placeholders(payload), *left_by_prepare]
         reasons: list[str] = []
         if missing_keys:
             reasons.append("missing_required")
