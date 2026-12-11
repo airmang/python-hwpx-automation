@@ -184,7 +184,8 @@ def render_template(
     ``DataFrame`` 이다. 변수 ``{{a.b}}`` 는 먼저 ``data["a.b"]`` 를, 없으면 ``data["a"]["b"]`` 를
     읽는다(목록은 ``항목.0`` 처럼 번호로). 값은 글로 바꿔 넣는다: 정수인 실수는 ``85.0`` 이
     아니라 ``85``, 시각이 0시인 날짜·시각은 날짜만(``2026-03-02``), ``True``/``False`` 는 그대로.
-    줄 바꿈과 탭은 한/글의 줄 바꿈과 탭으로 들어간다.
+    줄 바꿈과 탭은 한/글의 줄 바꿈과 탭으로 들어간다. 값의 글자 모양은 표시의 첫 글자(``{``)를
+    따른다. 표시 안에서 글자 모양이 갈려 있어도 값은 한 모양으로 들어간다.
 
     빠진 값(없는 키, ``None``, 빈 글, ``NaN``·``NaT``·``pd.NA``)은 *missing* 을 따른다. 기본
     ``"error"`` 는 아무것도 만들기 전에 :class:`TemplateMissingVariableError` 를 낸다. 값이
@@ -209,6 +210,7 @@ def render_template(
             raise TemplateMissingVariableError(missing_keys)
         _refuse_tokens_in_values(values, placeholders)
         _refuse_marks_made_by_values(template_text, placeholders, values, keep_missing=missing == "keep")
+        _gather_marks(document)
 
         replaced = 0
         kept: list[str] = []
@@ -306,7 +308,30 @@ def render_many(
         output_dir=output_dir,
         filename_pattern=filename_pattern,
         zip_path=zip_path,
+        _prepare_document=_gather_marks,
     )
+
+
+# A mark is gathered into one run through a one-character stand-in the template does not use.
+_STAND_INS = "\u29d6\u29d7\u2982\u2a00\u2a01\u2a02\u27d0\u27e1"
+
+
+def _gather_marks(document: HwpxDocument) -> None:
+    """Put each variable mark that is split over runs into the run of its first character.
+
+    The replacement gives each character of a value the formatting of the character it takes the
+    place of, so a mark typed as ``{{`` + bold ``이름`` + ``}}`` would be filled half plain, half
+    bold. With the whole mark in one run the value takes one formatting: that of the mark's first
+    character. A mark that is already in one run is left as it is.
+    """
+
+    text = _template_text(document)
+    stand_in = next((ch for ch in _STAND_INS if ch not in text), None)
+    if stand_in is None:
+        return
+    for token in dict.fromkeys(item["token"] for item in _find_placeholders(text)):
+        if document.text.replace(token, stand_in, everywhere=True):
+            document.text.replace(stand_in, token, everywhere=True)
 
 
 def _check_policy(missing: object, allowed: tuple[str, ...]) -> None:

@@ -312,3 +312,42 @@ def test_values_that_complete_a_mark_together_are_refused(tmp_path: Path) -> Non
     assert not (tmp_path / "out").exists()
     # Braces that complete nothing are plain text.
     assert "{x} / 비밀" in _texts(render_template(template, {**data, "a": "{x", "b": "}"}).data)
+
+
+def _split_mark_template(tmp_path: Path) -> Path:
+    doc = HwpxDocument.new()
+    paragraph = doc.add_table(1, 1).cell(0, 0).paragraphs[0]
+    paragraph.add_run("{{")
+    paragraph.add_run("이름", bold=True)
+    paragraph.add_run("}} 님")
+    path = tmp_path / "split-cell.hwpx"
+    doc.save(path)
+    return path
+
+
+def _runs_with_text(source: Path | bytes) -> list[tuple[str, str]]:
+    doc = HwpxDocument.open(source)
+    try:
+        return [
+            (run.text, str(run.char_pr_id_ref))
+            for place in doc.text.iter_paragraphs()
+            for run in place.paragraph.runs
+            if run.text
+        ]
+    finally:
+        doc.close()
+
+
+def test_a_value_filling_a_split_mark_takes_the_formatting_of_the_marks_first_character(tmp_path: Path) -> None:
+    # Measured on Hancom 2024 (#342): without this the value came out "홍길" plain and "동" bold.
+    template = _split_mark_template(tmp_path)
+    plain = _runs_with_text(template)[0][1]
+
+    single = render_template(template, {"이름": "홍길동전"})
+    report = render_many(template, [{"이름": "홍길동전"}], output_dir=tmp_path / "out")
+
+    for output in (single.data, tmp_path / "out" / "001.hwpx"):
+        runs = _runs_with_text(output)
+        assert "".join(text for text, _ in runs) == "홍길동전 님"
+        assert {ref for text, ref in runs if set(text) & set("홍길동전")} == {plain}
+    assert single.ok and report["ok"] is True
