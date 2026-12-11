@@ -222,7 +222,7 @@ python-hwpx 7.0에서 이 패키지로 옮겨 온 기능은 아래에 있습니�
 | Markdown으로 문서 만들기, Markdown·HTML로 내보내기 | `hwpx_automation.markdown` |
 | 이름표로 양식 칸 찾아 채우기, 글자로 적힌 선택 칸 | `hwpx_automation.forms` |
 | 메일 머지 | `hwpx_automation.mail_merge` |
-| 양식 템플릿: `{{변수}}`를 dict·JSON·pandas 데이터로 채우기([안내](https://github.com/airmang/python-hwpx-automation/blob/main/docs/template.md)) | `hwpx_automation.template` |
+| 양식 템플릿: `{{변수}}`를 dict·JSON·pandas 데이터로 채우기(명령 `hwpx render-template`, [안내](https://github.com/airmang/python-hwpx-automation/blob/main/docs/template.md)) | `hwpx_automation.template` |
 | 미리보기(HTML·PNG), 수식 그림 | `hwpx_automation.preview` |
 | 서식 규칙 검사(명령 `hwpx-check-format`) | `hwpx_automation.format_rules` |
 | 쪽 맞춤 점검(명령 `hwpx check-page-fit`, [안내](https://github.com/airmang/python-hwpx-automation/blob/main/docs/page-fit.md)) | `hwpx_automation.page_fit` |

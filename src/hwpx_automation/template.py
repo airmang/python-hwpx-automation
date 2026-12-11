@@ -27,9 +27,12 @@
 
 from __future__ import annotations
 
+import argparse
 import json
 import math
+import os
 import re
+import sys
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import date, datetime, time
@@ -37,7 +40,7 @@ from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from functools import lru_cache
 from io import BytesIO
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, Literal, TextIO
 
 from hwpx import HwpxDocument, validate_editor_open_safety
 from hwpx.errors import HwpxValueError
@@ -61,6 +64,7 @@ __all__ = [
     "TemplateMissingVariableError",
     "TemplateRenderResult",
     "inspect_template",
+    "main",
     "render_many",
     "render_template",
 ]
@@ -1515,3 +1519,160 @@ def _inline_conditions(paragraph: Any, record: Mapping[str, Any], state: _Blocks
                 f"({getattr(error, 'code', 'range')}); put the opening and the closing mark each in a paragraph of its own"
             ) from error
     return False
+
+
+# -- command line ---------------------------------------------------------------------------
+
+EXIT_OK = 0
+EXIT_NOT_DONE = 1
+EXIT_USAGE = 2
+
+
+class _Usage(Exception):
+    def __init__(self, message: str, usage: str) -> None:
+        super().__init__(message)
+        self.message = message
+        self.usage = usage
+
+
+class _Parser(argparse.ArgumentParser):
+    def error(self, message: str) -> None:  # type: ignore[override]
+        raise _Usage(f"{self.prog}: error: {message}", self.format_usage())
+
+
+def build_parser(prog: str | None = None) -> argparse.ArgumentParser:
+    parser = _Parser(
+        prog=f"{prog} render-template" if prog else "python -m hwpx_automation.template",
+        description=(
+            "Fill an HWPX form that holds {{variables}} with data. One document: TEMPLATE DATA.json -o OUT.hwpx. "
+            "One document per row: TEMPLATE ROWS(.csv/.json/.xlsx) --output-dir DIR. The variables of a form: "
+            "TEMPLATE --inspect. Exit codes: 0 done, 1 not done or to be looked at (a variable without a value, "
+            "data the form cannot take, a document that needs review), 2 usage or input error."
+        ),
+    )
+    parser.add_argument("template", metavar="TEMPLATE", help="the .hwpx form")
+    parser.add_argument("data", metavar="DATA", nargs="?", help="a .json object (one document), or rows as .csv, .json or .xlsx")
+    parser.add_argument("-o", "--output", metavar="FILE", help="write one document here")
+    parser.add_argument("--output-dir", metavar="DIR", help="write one document per row into this folder")
+    parser.add_argument(
+        "--filename-pattern", metavar="PATTERN", default="{index:03d}.hwpx",
+        help="file name of each row's document, from the row's values (default {index:03d}.hwpx), as in {name}.hwpx",
+    )
+    parser.add_argument("--zip", metavar="FILE", dest="zip_path", help="with --output-dir: also put the documents in this archive")
+    parser.add_argument(
+        "--missing", choices=("error", "blank", "keep"), default="error",
+        help="a variable without a value: stop before writing (default), leave it blank, or keep its mark (one document only)",
+    )
+    parser.add_argument("--inspect", action="store_true", help="list the form's variables, conditions and blocks; render nothing")
+    parser.add_argument("--json", action="store_true", help="print the report as JSON")
+    return parser
+
+
+def main(
+    argv: Sequence[str] | None = None,
+    *,
+    prog: str | None = None,
+    stdout: TextIO | None = None,
+    stderr: TextIO | None = None,
+) -> int:
+    """``render-template`` 을 돌리고 종료 코드를 돌려준다."""
+
+    out = stdout or sys.stdout
+    err = stderr or sys.stderr
+    arguments = list(sys.argv[1:] if argv is None else argv)
+    if arguments[:1] == ["render-template"]:
+        arguments = arguments[1:]
+    as_json = "--json" in arguments
+
+    def fail(exit_code: int, code: str, message: str, **more: Any) -> int:
+        if as_json:
+            error = {"code": code, "message": message, **more}
+            out.write(json.dumps({"report_version": TEMPLATE_REPORT_VERSION, "ok": False, "error": error}, ensure_ascii=False) + "\n")
+        else:
+            err.write(f"render-template: {message}\n")
+        return exit_code
+
+    try:
+        args = build_parser(prog).parse_args(arguments)
+    except _Usage as usage:
+        if as_json:
+            return fail(EXIT_USAGE, "usage", usage.message)
+        err.write(f"{usage.usage}{usage.message}\n")
+        return EXIT_USAGE
+    for path in (args.template, args.data):
+        if path is not None and not os.path.isfile(path):
+            return fail(EXIT_USAGE, "input_not_found", f"no such file: {path}")
+    modes = [args.inspect, args.output is not None, args.output_dir is not None]
+    if sum(modes) != 1:
+        return fail(EXIT_USAGE, "usage", "give one of --inspect, -o FILE (one document) or --output-dir DIR (one per row)")
+    if not args.inspect and args.data is None:
+        return fail(EXIT_USAGE, "usage", "DATA is needed to render")
+    if args.output_dir is not None and args.missing == "keep":
+        return fail(EXIT_USAGE, "usage", "--missing keep is for one document (-o)")
+    if args.zip_path is not None and args.output_dir is None:
+        return fail(EXIT_USAGE, "usage", "--zip goes with --output-dir")
+
+    try:
+        if args.inspect:
+            report = inspect_template(args.template)
+            done = not report["problems"]
+        elif args.output is not None:
+            report = render_template(args.template, args.data, output=args.output, missing=args.missing).to_dict()
+            done = bool(report["ok"])
+        else:
+            report = render_many(
+                args.template, args.data, output_dir=args.output_dir, filename_pattern=args.filename_pattern,
+                zip_path=args.zip_path, missing=args.missing,
+            )
+            done = bool(report["ok"])
+    except TemplateMissingVariableError as error:
+        return fail(
+            EXIT_NOT_DONE, "missing_variables", str(error), keys=list(error.keys), rowIndex=error.row_index,
+            rowCount=error.row_count,
+        )
+    except TemplateDataError as error:
+        return fail(EXIT_NOT_DONE, "data_refused", str(error))
+    except ValueError as error:  # a file name pattern, a limit, two rows naming one file
+        return fail(EXIT_NOT_DONE, "refused", str(error))
+    except Exception as error:  # not HWPX, or a document the save refuses
+        return fail(EXIT_NOT_DONE, "failed", f"{type(error).__name__}: {error}")
+    if as_json:
+        out.write(json.dumps(report, ensure_ascii=False, default=str) + "\n")
+    else:
+        out.write(_human_report(report, inspect=args.inspect))
+    return EXIT_OK if done else EXIT_NOT_DONE
+
+
+def _human_report(report: Mapping[str, Any], *, inspect: bool) -> str:
+    lines: list[str] = []
+    if inspect:
+        lines.append(f"variables ({len(report['keys'])}): {', '.join(report['keys']) or '-'}")
+        for item in report["placeholders"]:
+            if "filters" in item:
+                lines.append(f"  format: {item['token']}")
+        for item in report["blocks"]:
+            lines.append(f"  {item['kind']}: {item['token']}")
+        for item in report["problems"]:
+            lines.append(f"  problem [{item['code']}]: {item['text']}")
+    elif "rowCount" in report:
+        lines.append(f"{report['createdCount']} of {report['rowCount']} documents written to {report['outputDir']}")
+        for item in report["needsReview"]:
+            what = ", ".join(item["reasons"])
+            keys = f" ({', '.join(item['missingKeys'])})" if item.get("missingKeys") else ""
+            lines.append(f"  look at row {item['rowIndex']}: {what}{keys}")
+    else:
+        lines.append(f"written: {report['outputPath']}")
+        lines.append(
+            f"  filled {report['replacedCount']}, rows repeated {report['repeatedRows']}, "
+            f"blocks repeated {report['repeatedBlocks']}"
+        )
+        for name, label in (("missingKeys", "without a value"), ("unresolvedPlaceholders", "left in the document")):
+            if report[name]:
+                lines.append(f"  {label}: {', '.join(report[name])}")
+        if not report["openSafety"].get("ok"):
+            lines.append("  the open-safety check did not pass: open the document in Hancom before using it")
+    return "\n".join(lines) + "\n"
+
+
+if __name__ == "__main__":  # pragma: no cover - exercised through main()
+    raise SystemExit(main())

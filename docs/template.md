@@ -19,6 +19,19 @@ result.data        # 만든 문서의 바이트 (output 을 주지 않아도 있
 render_many("양식.hwpx", df, output_dir="out", filename_pattern="{이름}.hwpx")   # 행마다 한 개
 ```
 
+## 명령줄
+
+```
+hwpx render-template 양식.hwpx --inspect                       # 변수, 서식, 조건, 구간, 문제
+hwpx render-template 양식.hwpx 데이터.json -o 결과.hwpx          # 문서 한 개
+hwpx render-template 양식.hwpx 명단.csv --output-dir out --filename-pattern "{이름}.hwpx"   # 행마다 한 개
+```
+
+- `--missing error|blank|keep`(기본 `error`), `--zip 묶음.zip`(`--output-dir`와 함께), `--json`(보고서를 JSON으로).
+- 종료 코드: `0` 다 됨, `1` 만들지 않았거나 살펴볼 것이 있음(값 없는 변수, 받을 수 없는 데이터, 검토가 필요한 문서, `--inspect`에서
+  양식의 문제), `2` 사용법이나 입력 파일 오류.
+- 사람이 읽는 출력에는 변수 이름과 수만 나오고 값은 나오지 않는다.
+
 ## 변수
 
 - 꼴은 메일 머지와 같다: `{{키}}`, `${키}`, `<<키>>`. 이름은 글자나 `_`로 시작하고 글자·숫자·`_`·`.`·`-`를 쓴다(한글 가능).
