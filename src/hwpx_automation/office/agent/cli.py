@@ -597,6 +597,10 @@ def _delegated_command(arguments: list[str], stdout: TextIO, stderr: TextIO) -> 
         from ...page_fit import main as page_fit_main
 
         return page_fit_main(arguments, prog="hwpx", stdout=stdout, stderr=stderr)
+    if arguments[:1] == ["render-template"]:
+        from ...template import main as template_main
+
+        return template_main(arguments, prog="hwpx", stdout=stdout, stderr=stderr)
     return None
 
 

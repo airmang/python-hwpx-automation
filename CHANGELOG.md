@@ -37,6 +37,9 @@
   문단들을 항목마다 되풀이하고, 그 안의 변수·조건·안쪽 구간·표 줄 반복은 그 항목의 값으로 읽는다. 맞지 않는 조건 아래의 변수는
   빠진 변수로 세지 않는다. 비교식은 없다. 결과에 `repeated_blocks`(`repeatedBlocks`)가, `inspect_template`에 `blocks`와
   `template-block-unmatched`가 더해졌다. `render_many`는 이제 문서마다 `render_template`과 같은 길로 채운다(보고서 모양은 그대로).
+- 양식 템플릿 엔진(#342, 4단계 가운데 명령줄): `hwpx render-template 양식.hwpx 데이터.json -o 결과.hwpx`(문서 한 개),
+  `hwpx render-template 양식.hwpx 명단.csv --output-dir out`(행마다 한 개), `--inspect`(양식의 변수·조건·구간·문제). 종료 코드는
+  0 다 됨, 1 만들지 않았거나 살펴볼 것이 있음, 2 사용법·입력 오류다.
 
 ### Fixed
 

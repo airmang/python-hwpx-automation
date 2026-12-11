@@ -1053,3 +1053,92 @@ def test_render_many_settles_conditions_and_blocks_in_each_document(tmp_path: Pa
     assert report["needsReview"][0]["missingKeys"] == ["학생.점수"]
     assert _body(tmp_path / "out" / "1반.hwpx") == ["1반", "공지: 소풍", "홍길동 85점", "성춘향 91점"]
     assert _body(tmp_path / "out" / "2반.hwpx") == ["2반", "변학도 점"]
+
+
+# -- stage 4: command line ------------------------------------------------------------------
+
+
+def _cli(*arguments: object) -> tuple[int, str, str]:
+    import io
+
+    from hwpx_automation.office.agent import cli as hwpx_cli
+
+    out, err = io.StringIO(), io.StringIO()
+    code = hwpx_cli.main(["render-template", *map(str, arguments)], stdout=out, stderr=err)
+    return code, out.getvalue(), err.getvalue()
+
+
+def test_cli_renders_one_document_from_a_json_file(tmp_path: Path) -> None:
+    path = _doc(tmp_path, ["{{이름}} {{금액|comma}}원"])
+    data = tmp_path / "data.json"
+    data.write_text(json.dumps({"이름": "홍길동", "금액": 1500000}), encoding="utf-8")
+
+    code, out, err = _cli(path, data, "-o", tmp_path / "out.hwpx")
+    assert (code, err) == (0, "") and "written:" in out and "홍길동" not in out
+    assert _body(tmp_path / "out.hwpx") == ["홍길동 1,500,000원"]
+
+    code, out, _err = _cli(path, data, "-o", tmp_path / "out2.hwpx", "--json")
+    report = json.loads(out)
+    assert code == 0 and report["ok"] is True and report["replacedCount"] == 2
+
+
+def test_cli_missing_variable_exits_1_and_writes_nothing(tmp_path: Path) -> None:
+    path = _doc(tmp_path, ["{{이름}} {{금액}}"])
+    data = tmp_path / "data.json"
+    data.write_text(json.dumps({"이름": "홍길동"}), encoding="utf-8")
+
+    code, out, err = _cli(path, data, "-o", tmp_path / "out.hwpx")
+    assert code == 1 and out == "" and "금액" in err and not (tmp_path / "out.hwpx").exists()
+
+    code, out, _err = _cli(path, data, "-o", tmp_path / "out.hwpx", "--json")
+    error = json.loads(out)["error"]
+    assert code == 1 and error["code"] == "missing_variables" and error["keys"] == ["금액"]
+
+    code, _out, _err = _cli(path, data, "-o", tmp_path / "out.hwpx", "--missing", "blank")
+    assert code == 0 and _body(tmp_path / "out.hwpx") == ["홍길동 "]
+
+
+def test_cli_renders_one_document_per_row_of_a_csv(tmp_path: Path) -> None:
+    path = _doc(tmp_path, ["{{이름}} {{금액|comma}}원"])
+    rows = tmp_path / "rows.csv"
+    rows.write_text("이름,금액\n홍길동,1500000\n성춘향,\n", encoding="utf-8")
+
+    code, out, _err = _cli(path, rows, "--output-dir", tmp_path / "strict")
+    assert code == 1 and not (tmp_path / "strict").exists()
+
+    code, out, _err = _cli(path, rows, "--output-dir", tmp_path / "out", "--filename-pattern", "{이름}.hwpx", "--missing", "blank")
+    assert code == 1 and "2 of 2 documents" in out and "look at row 2: missing_required (금액)" in out
+    assert _body(tmp_path / "out" / "홍길동.hwpx") == ["홍길동 1,500,000원"]
+
+
+def test_cli_inspect_lists_the_form(tmp_path: Path) -> None:
+    path = _doc(tmp_path, ["{{#학생}}", "{{학생.이름}} {{학생.점수|fixed:1}}", "{{/학생}}", "{{안닫힘"])
+
+    code, out, _err = _cli(path, "--inspect")
+    assert code == 1  # the form has a problem
+    assert "variables (2): 학생.이름, 학생.점수" in out and "repeat: {{#학생}}" in out
+    assert "format: {{학생.점수|fixed:1}}" in out and "problem [template-variable-unclosed]: {{안닫힘" in out
+    code, out, _err = _cli(path, "--inspect", "--json")
+    assert json.loads(out)["keys"] == ["학생.이름", "학생.점수"]
+
+
+@pytest.mark.parametrize(
+    ("with_data", "arguments"),
+    [
+        (False, []),
+        (False, ["-o", "x.hwpx"]),
+        (True, []),
+        (True, ["--inspect", "-o", "x.hwpx"]),
+        (True, ["--output-dir", "d", "--missing", "keep"]),
+        (True, ["-o", "x.hwpx", "--zip", "z.zip"]),
+        (True, ["--nope"]),
+    ],
+)
+def test_cli_usage_errors_exit_2(tmp_path: Path, with_data: bool, arguments: list[str]) -> None:
+    path = _doc(tmp_path, ["{{이름}}"])
+    data = tmp_path / "data.json"
+    data.write_text("{}", encoding="utf-8")
+
+    code, out, err = _cli(path, *([data] if with_data else []), *arguments)
+    assert code == 2 and out == "" and err
+    assert _cli(tmp_path / "none.hwpx", "--inspect")[0] == 2
