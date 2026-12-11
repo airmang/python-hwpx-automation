@@ -316,7 +316,7 @@ def merge_template_rows(
     fit_policy: Any | None = None,
     max_lines: int = 1,
     value_sanitizer: ValueSanitizer | None = None,
-    _prepare_document: Callable[[HwpxDocument], None] | None = None,
+    _prepare_document: Callable[[HwpxDocument, int], None] | None = None,
 ) -> dict[str, Any]:
     """Generate one HWPX per row from a placeholder template.
 
@@ -411,7 +411,7 @@ def merge_template_rows(
         if _prepare_document is not None:
             # hwpx_automation.template readies each row's copy of the template; mail merge passes none.
             try:
-                _prepare_document(document)
+                _prepare_document(document, index)
             except BaseException:
                 document.close()
                 raise

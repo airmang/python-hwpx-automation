@@ -11,6 +11,8 @@
 - pandas ``Series``·``DataFrame`` 을 그대로 받는다(pandas 를 import 하지 않는다). ``NaN``·
   ``NaT``·``pd.NA``·``None`` 은 빠진 값이다.
 - 빠진 변수의 기본 동작은 오류다. 조용히 빈칸으로 두지 않는다.
+- 표 줄 반복: 값이 목록(또는 ``DataFrame``)인 이름을 지나는 변수(``{{학생.이름}}``)가 든 표의
+  줄은 목록의 항목마다 한 줄씩 되풀이된다.
 
     from hwpx_automation.template import inspect_template, render_many, render_template
 
@@ -18,7 +20,7 @@
     render_template("양식.hwpx", {"학생": {"이름": "홍길동"}}, output="결과.hwpx")
     render_many("양식.hwpx", df, output_dir="out", filename_pattern="{이름}.hwpx")
 
-표 줄 반복, 조건, 값 서식(``{{금액|comma}}``)은 아직 없다(python-hwpx-automation #342 의 뒤 단계).
+조건, 문단 구간 반복, 값 서식(``{{금액|comma}}``)은 아직 없다(python-hwpx-automation #342 의 뒤 단계).
 """
 
 from __future__ import annotations
@@ -34,6 +36,7 @@ from pathlib import Path
 from typing import Any, Literal
 
 from hwpx import HwpxDocument, validate_editor_open_safety
+from hwpx.errors import HwpxValueError
 
 from .mail_merge import (
     _PLACEHOLDER_RE,
@@ -105,6 +108,8 @@ class TemplateRenderResult:
     output_path: Path | None
     keys: tuple[str, ...]
     replaced_count: int
+    repeated_rows: int
+    tables_set_to_split: int
     missing_keys: tuple[str, ...]
     kept_placeholders: tuple[str, ...]
     unresolved_placeholders: tuple[str, ...]
@@ -125,6 +130,8 @@ class TemplateRenderResult:
             "outputPath": None if self.output_path is None else str(self.output_path),
             "keys": list(self.keys),
             "replacedCount": self.replaced_count,
+            "repeatedRows": self.repeated_rows,
+            "tablesSetToSplit": self.tables_set_to_split,
             "missingKeys": list(self.missing_keys),
             "keptPlaceholders": list(self.kept_placeholders),
             "unresolvedPlaceholders": list(self.unresolved_placeholders),
@@ -187,9 +194,15 @@ def render_template(
     줄 바꿈과 탭은 한/글의 줄 바꿈과 탭으로 들어간다. 값의 글자 모양은 표시의 첫 글자(``{``)를
     따른다. 표시 안에서 글자 모양이 갈려 있어도 값은 한 모양으로 들어간다.
 
+    변수의 길에 목록(dict 의 목록이나 ``DataFrame``)이 있고 그 뒤가 번호가 아니면 표 줄 반복이다:
+    ``{{학생.이름}}`` 이 든 표의 줄이 ``data["학생"]`` 의 항목마다 한 줄씩 되풀이되고(칸의 서식과
+    다른 글은 그대로 복사된다), 빈 목록이면 그 줄을 지운다. 그런 변수는 표 칸에만 둘 수 있고, 한
+    줄에는 한 목록만 쓴다. 줄이 늘어 쪽보다 길어진 본문 표가 한/글에서 잘릴 설정(글자처럼 취급,
+    쪽 경계에서 나누지 않음)이면 쪽을 넘어 나뉘게 바꾼다(``result.tables_set_to_split`` 가 그 수다).
+
     빠진 값(없는 키, ``None``, 빈 글, ``NaN``·``NaT``·``pd.NA``)은 *missing* 을 따른다. 기본
     ``"error"`` 는 아무것도 만들기 전에 :class:`TemplateMissingVariableError` 를 낸다. 값이
-    dict 나 목록인 변수(표 줄 반복은 아직 없다), 양식의 다른 변수 표시를 품은 값은
+    dict 나 목록인 변수, 양식의 다른 변수 표시를 품은 값은
     :class:`TemplateDataError` 로 거부한다(값 안의 표시가 다시 치환되지 않게).
 
     *output* 을 주면 그 자리에 쓴다(이미 있던 파일은 ``<이름>.bak`` 으로 남는다). 주지 않으면
@@ -202,10 +215,13 @@ def render_template(
     record = _as_record(data)
     document = open_seeded_input(_template_source(template))
     try:
+        all_keys = {item["key"] for item in _find_placeholders(_template_text(document))}
+        rows = _repeat_rows(document, record, missing=missing)
         template_text = _template_text(document)
         placeholders = _find_placeholders(template_text)
         keys = sorted({item["key"] for item in placeholders})
-        values, missing_keys = _resolve(record, keys)
+        values, missing_keys = _resolve(record, [key for key in keys if key not in rows.loop_keys])
+        missing_keys = sorted({*missing_keys, *rows.missing_keys})
         if missing_keys and missing == "error":
             raise TemplateMissingVariableError(missing_keys)
         _refuse_tokens_in_values(values, placeholders)
@@ -216,7 +232,7 @@ def render_template(
             [item["token"] for item in placeholders if item["key"] in values or missing != "keep"],
         )
 
-        replaced = 0
+        replaced = rows.replaced
         kept: list[str] = []
         for item in placeholders:
             key, token = item["key"], item["token"]
@@ -226,6 +242,7 @@ def render_template(
                 kept.append(token)
             else:
                 replaced += _replace_token(document, token, "")
+        split = _let_long_tables_split(document, rows.tables)
         stamp_save_dates(document)
         buffer = BytesIO()
         receipt = document.save(buffer, format="hwpx")
@@ -242,8 +259,10 @@ def render_template(
     return TemplateRenderResult(
         data=payload,
         output_path=output_path,
-        keys=tuple(keys),
+        keys=tuple(sorted(all_keys)),
         replaced_count=replaced,
+        repeated_rows=rows.rows,
+        tables_set_to_split=split,
         missing_keys=tuple(missing_keys),
         kept_placeholders=tuple(kept),
         unresolved_placeholders=tuple(unresolved),
@@ -267,6 +286,9 @@ def render_many(
     한다: 모든 문서를 만들고 검사한 뒤에 쓰고, 같은 파일 이름으로 풀리는 행이 있으면 쓰기 전에
     거부하고, 행·크기 상한을 지킨다. 돌려주는 것도 그 보고서다(값은 담기지 않는다).
 
+    행 안의 목록은 문서 한 개에서처럼 표 줄로 되풀이된다(``{"반": "3-1", "학생": [...]}``). 보고서의
+    맨 위와 ``rows[i]`` 에 ``repeatedRows``·``tablesSetToSplit`` 이 더해진다.
+
     ``missing="error"`` 는 어느 행이든 변수의 값이 빠지면 아무것도 쓰기 전에
     :class:`TemplateMissingVariableError` 를 낸다. ``"blank"`` 는 빈칸으로 만들되 그 행을
     보고서의 ``needsReview`` 에 ``missing_required`` 로 적는다.
@@ -283,6 +305,7 @@ def render_many(
     document = HwpxDocument.open(template)
     try:
         template_text = _template_text(document)
+        document_places = _cell_marks(document)
     finally:
         document.close()
     placeholders = _find_placeholders(template_text)
@@ -292,7 +315,13 @@ def render_many(
     first_missing: tuple[int, list[str]] | None = None
     missing_rows = 0
     for index, record in enumerate(records, start=1):
-        values, missing_keys = _resolve(record, keys)
+        plan = _plan_rows(document_places, record, row_index=index)
+        scalar_keys = [key for key in keys if key not in plan.loop_keys]
+        values, missing_keys = _resolve(record, scalar_keys)
+        missing_keys = sorted({*missing_keys, *plan.missing_keys})
+        # The row marks are filled before mail merge looks for them; a stand-in keeps it from
+        # counting them as missing. One whose value is missing in some item stays missing.
+        values.update({key: " " for key in plan.loop_keys if key not in plan.missing_keys})
         _refuse_tokens_in_values(values, placeholders, row_index=index)
         _refuse_marks_made_by_values(template_text, placeholders, values, keep_missing=False, row_index=index)
         if missing_keys:
@@ -306,14 +335,25 @@ def render_many(
     if first_missing is not None and missing == "error":
         raise TemplateMissingVariableError(first_missing[1], row_index=first_missing[0], row_count=missing_rows)
 
-    return merge_template_rows(
+    table_rows: dict[int, dict[str, int]] = {}
+
+    def prepare(document: HwpxDocument, index: int) -> None:
+        table_rows[index] = _prepare_row_document(document, records[index - 1])
+
+    report = merge_template_rows(
         Path(template),
         flat_rows,
         output_dir=output_dir,
         filename_pattern=filename_pattern,
         zip_path=zip_path,
-        _prepare_document=_gather_marks,
+        _prepare_document=prepare,
     )
+    # What the row repeat did, beside mail merge's own row reports (which are left as they are).
+    report["repeatedRows"] = sum(done["repeatedRows"] for done in table_rows.values())
+    report["tablesSetToSplit"] = sum(done["tablesSetToSplit"] for done in table_rows.values())
+    for row in report["rows"]:
+        row.update(table_rows.get(row["rowIndex"], {}))
+    return report
 
 
 # A mark is gathered into one run through a one-character stand-in the template does not use.
@@ -497,7 +537,7 @@ def _resolve(record: Mapping[str, Any], keys: Sequence[str]) -> tuple[dict[str, 
         else:
             raise TemplateDataError(
                 f"template variable {key!r} names a {type(value).__name__}, not a single value; "
-                "point at one value (for example 'items.0.name'). Row loops are not supported yet."
+                "point at one value ('items.0.name'), or at a field of each item ('items.name') in a table row."
             )
     return values, missing
 
@@ -551,3 +591,316 @@ def _refuse_marks_made_by_values(
             "(a '{{', '${' or '<<' completed by a neighbouring value or the template's text); "
             "it would be replaced again. Remove those characters from the values."
         )
+
+
+# -- table row repeat -----------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class _Loop:
+    """A variable whose path passes through a list: the list's name, the field in each item, the items."""
+
+    list_key: str
+    field: str
+    items: tuple[Mapping[str, Any], ...]
+
+
+@dataclass(frozen=True)
+class _CellMark:
+    """A variable mark in a paragraph that is directly in a table cell."""
+
+    table: int  # the order of the table among the tables that hold marks
+    row: int
+    row_span: int
+    token: str
+    key: str
+
+
+@dataclass
+class _RowPlan:
+    """What :func:`_repeat_rows` will do for one record, worked out before anything is changed."""
+
+    loops: dict[tuple[int, int], dict[str, _Loop]]  # (table, row) -> token -> loop
+    loop_keys: set[str]
+    missing_keys: list[str]
+
+
+@dataclass
+class _RowsDone:
+    rows: int = 0
+    replaced: int = 0
+    missing_keys: tuple[str, ...] = ()
+    loop_keys: frozenset[str] = frozenset()
+    tables: tuple[Any, ...] = ()  # the tables that had a row repeated
+
+
+def _find_loop(record: Mapping[str, Any], key: str) -> _Loop | None:
+    """*key* as a row loop over *record*, or ``None`` when its path meets no list (or indexes it)."""
+
+    if key in record:
+        return None
+    parts = key.split(".")
+    current: Any = record
+    for position, part in enumerate(parts):
+        if _is_frame(current):
+            items: Any = current.to_dict("records")
+        elif isinstance(current, Mapping):
+            if part not in current:
+                return None
+            current = current[part]
+            continue
+        elif isinstance(current, Sequence) and not isinstance(current, (str, bytes, bytearray)):
+            if part.isdecimal():
+                if int(part) >= len(current):
+                    return None
+                current = current[int(part)]
+                continue
+            items = current
+        else:
+            return None
+        list_key = ".".join(parts[:position])
+        _check_row_count(len(items))
+        records: list[Mapping[str, Any]] = []
+        for item in items:
+            if _is_series(item):
+                item = item.to_dict()
+            if not isinstance(item, Mapping):
+                raise TemplateDataError(
+                    f"template variable {key!r}: the items of {list_key!r} must be mappings "
+                    f"(a list of dicts or a DataFrame), not {type(item).__name__}"
+                )
+            records.append({str(name): value for name, value in item.items()})
+        return _Loop(list_key, ".".join(parts[position:]), tuple(records))
+    return None
+
+
+def _cell_paragraph_places(document: HwpxDocument) -> list[Any]:
+    return [place for place in document.text.iter_paragraphs() if place.where == "cell"]
+
+
+def _cell_marks(document: HwpxDocument) -> tuple[list[_CellMark], set[str]]:
+    """``(marks in table cells, keys that have a mark anywhere else)`` of *document*."""
+
+    marks: list[_CellMark] = []
+    order: dict[int, int] = {}
+    in_cells: dict[str, int] = {}
+    for place in _cell_paragraph_places(document):
+        seen: set[str] = set()
+        for match in _PLACEHOLDER_RE.finditer(place.paragraph.text or ""):
+            key, token = _key_of(match), match.group(0)
+            in_cells[key] = in_cells.get(key, 0) + 1
+            if token in seen:
+                continue
+            seen.add(token)
+            table = order.setdefault(id(place.table.element), len(order))
+            row_span = int(place.table.cell(place.row, place.col).span[0])
+            marks.append(_CellMark(table, place.row, row_span, token, key))
+    everywhere: dict[str, int] = {}
+    for match in _PLACEHOLDER_RE.finditer(_template_text(document)):
+        everywhere[_key_of(match)] = everywhere.get(_key_of(match), 0) + 1
+    return marks, {key for key, count in everywhere.items() if count > in_cells.get(key, 0)}
+
+
+def _key_of(match: "re.Match[str]") -> str:
+    return match.group("brace_key") or match.group("dollar_key") or match.group("angle_key") or ""
+
+
+def _plan_rows(
+    cell_marks: tuple[list[_CellMark], set[str]], record: Mapping[str, Any], *, row_index: int | None = None
+) -> _RowPlan:
+    """Which rows repeat for *record* and which of their values are missing. Refuses what cannot repeat."""
+
+    marks, outside = cell_marks
+    where = "" if row_index is None else f" (row {row_index})"
+    loops: dict[tuple[int, int], dict[str, _Loop]] = {}
+    loop_keys: set[str] = set()
+    missing: list[str] = []
+    found: dict[str, _Loop | None] = {}
+    for key in {*(mark.key for mark in marks), *outside}:
+        found[key] = _find_loop(record, key)
+    for key in sorted(outside):
+        loop = found[key]
+        if loop is not None:
+            raise TemplateDataError(
+                f"template variable {key!r}{where} goes through a list, so it repeats a table row, "
+                "but the template has it outside a table cell. Put it in a table row, or point at one item "
+                f"({loop.list_key}.0.{loop.field})."
+            )
+    for mark in marks:
+        loop = found[mark.key]
+        if loop is None:
+            continue
+        if mark.row_span != 1:
+            raise TemplateDataError(
+                f"template variable {mark.key!r}{where} repeats its table row, but it is in a cell merged "
+                "over several rows. Put it in a cell of one row."
+            )
+        row = loops.setdefault((mark.table, mark.row), {})
+        other = next((one for one in row.values() if one.list_key != loop.list_key), None)
+        if other is not None:
+            raise TemplateDataError(
+                f"one table row{where} holds variables of two lists ({other.list_key!r} and {loop.list_key!r}); "
+                "a row repeats for one list."
+            )
+        row[mark.token] = loop
+        loop_keys.add(mark.key)
+        for item in loop.items:
+            value = _plain(_lookup(item, loop.field))
+            if _scalar_text(value) is None:
+                if not (_is_absent(value) or (isinstance(value, str) and not value)):
+                    raise TemplateDataError(
+                        f"template variable {mark.key!r}{where} names a {type(value).__name__} in an item, "
+                        "not a single value"
+                    )
+                if mark.key not in missing:
+                    missing.append(mark.key)
+    return _RowPlan(loops, loop_keys, sorted(missing))
+
+
+def _repeat_rows(document: HwpxDocument, record: Mapping[str, Any], *, missing: str) -> _RowsDone:
+    """Repeat each table row that holds list variables, one row per item, and fill those variables.
+
+    Nothing is changed when a value is missing and *missing* is ``"error"``: the caller raises with
+    the keys returned. With ``"blank"`` a missing value is empty; with ``"keep"`` its mark stays.
+    """
+
+    plan = _plan_rows(_cell_marks(document), record)
+    done = _RowsDone(missing_keys=tuple(plan.missing_keys), loop_keys=frozenset(plan.loop_keys))
+    if not plan.loops or (plan.missing_keys and missing == "error"):
+        return done
+    all_tokens = {item["token"] for item in _find_placeholders(_template_text(document))}
+
+    tables: dict[int, Any] = {}
+    order: dict[int, int] = {}
+    for place in _cell_paragraph_places(document):
+        if _find_placeholders(place.paragraph.text or ""):
+            tables.setdefault(order.setdefault(id(place.table.element), len(order)), place.table)
+    # From the last row of each table up, so the rows above keep their numbers.
+    for (table_index, row), tokens in sorted(plan.loops.items(), key=lambda entry: (entry[0][0], -entry[0][1])):
+        table = tables[table_index]
+        items = next(iter(tokens.values())).items
+        if not items:
+            if table.row_count > 1:
+                table.delete_rows(row)
+            else:  # a table cannot lose its only row: its marks are emptied instead
+                done.replaced += _fill_row(table, row, {token: "" for token in tokens}, all_tokens)
+            continue
+        if len(items) > 1:
+            table.insert_rows(row, len(items) - 1, side="below", copy_content=True)
+            _join_copied_rows(document, table, row, len(items))
+        for offset, item in enumerate(items):
+            new_of: dict[str, str] = {}
+            for token, loop in tokens.items():
+                text = _scalar_text(_plain(_lookup(item, loop.field)))
+                if text is not None:
+                    new_of[token] = text
+                elif missing != "keep":
+                    new_of[token] = ""
+            done.replaced += _fill_row(table, row + offset, new_of, all_tokens)
+        done.rows += len(items)
+        if not any(table.element is seen.element for seen in done.tables):
+            done.tables = (*done.tables, table)
+    return done
+
+
+def _let_long_tables_split(document: HwpxDocument, repeated: Sequence[Any]) -> int:
+    """Let the tables a repeat made taller than the page run across pages; returns how many.
+
+    Hancom draws a table that is treated as a character (or set not to split) on one page and cuts
+    what does not fit; its own add-row does the same (measured on Hancom 2024, #342: 23 of 40 rows
+    shown). python-hwpx's ``doc.tables.fix_page_overflow()`` turns that off for the body tables that
+    would be cut. Only the tables whose rows were repeated are changed: one that was already cut in
+    the template is put back as it was.
+    """
+
+    if not repeated:
+        return 0
+    before = [(table, table.treat_as_char, table.page_split) for table in document.tables.all]
+    count = 0
+    for fixed in document.tables.fix_page_overflow():
+        if any(fixed.element is table.element for table in repeated):
+            count += 1
+            continue
+        for table, treat_as_char, page_split in before:
+            if table.element is fixed.element:
+                table.treat_as_char = treat_as_char
+                table.page_split = page_split
+    return count
+
+
+def _join_copied_rows(document: HwpxDocument, table: Any, row: int, count: int) -> None:
+    """Give the copied rows the lines Hancom gives rows it adds below a row.
+
+    Measured on Hancom 2024 (#342, python-hwpx #980). Inside a table a new row takes the bottom
+    line of the row above as its top line: below a row whose top line is the double line under
+    the heading, the new rows start with the thin line. Below the table's last row it is the other
+    way round: the outermost new row is an unchanged copy, which keeps the table's bottom edge,
+    and every row above it takes its own top line as its bottom line. A plain copy does neither.
+    python-hwpx does this itself once #980 is fixed; then nothing is left to change here.
+    """
+
+    rows = table.rows
+    last = row + count == len(rows)  # the template row was the table's last row
+    changed, source = ("bottom", "top") if last else ("top", "bottom")
+    new_id_of: dict[str, str] = {}
+    for offset in range(0, count - 1) if last else range(1, count):
+        for cell in rows[row + offset].cells:
+            base = str(cell.border_fill_id_ref)
+            if base not in new_id_of:
+                info = cell.border_fill
+                if info is None or info.top == info.bottom:
+                    new_id_of[base] = base
+                else:
+                    line = getattr(info, source)
+                    new_id_of[base] = str(
+                        document.styles.ensure_border_fill(
+                            base_border_fill_id_ref=base,
+                            sides={changed: {"type": line.type, "width_mm": line.width_mm, "color": line.color}},
+                        )
+                    )
+            if new_id_of[base] != base:
+                cell.border_fill_id_ref = new_id_of[base]
+
+
+def _fill_row(table: Any, row: int, new_of: Mapping[str, str], all_tokens: set[str]) -> int:
+    """Fill the marks *new_of* names in the paragraphs directly in the cells of one table row."""
+
+    count = 0
+    for cell in table.rows[row].cells:
+        for paragraph in cell.paragraphs:
+            before = paragraph.text or ""
+            hits = [
+                (match.start(), match.end(), new_of[match.group(0)])
+                for match in _PLACEHOLDER_RE.finditer(before)
+                if match.group(0) in new_of
+            ]
+            if not hits:
+                continue
+            for start, end, new in reversed(hits):  # from the right, so the earlier positions stay put
+                try:
+                    # The mark's first character stays and takes the value: one formatting for the value.
+                    if end - start > 1:
+                        paragraph.replace_range(start + 1, end, "")
+                    paragraph.replace_range(start, start + 1, new)
+                except HwpxValueError as error:
+                    if getattr(error, "code", None) != "paragraph-range-crosses-element":
+                        raise
+                    continue  # an object inside the mark: left as it is, and reported as unresolved
+                count += 1
+            left = [item["token"] for item in _find_placeholders(paragraph.text or "")]
+            expected = [item["token"] for item in _find_placeholders(before) if item["token"] not in new_of]
+            if any(token in all_tokens for token in left if token not in expected):
+                raise TemplateDataError(
+                    "the values of a repeated table row make a variable mark of this template where they are "
+                    "put in; it would be replaced again. Remove those characters from the values."
+                )
+    return count
+
+
+def _prepare_row_document(document: HwpxDocument, record: Mapping[str, Any]) -> dict[str, int]:
+    """What :func:`render_many` does to each row's copy of the template before mail merge fills it."""
+
+    done = _repeat_rows(document, record, missing="blank")
+    split = _let_long_tables_split(document, done.tables)
+    _gather_marks(document)
+    return {"repeatedRows": done.rows, "tablesSetToSplit": split}

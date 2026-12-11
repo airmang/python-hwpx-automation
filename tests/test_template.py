@@ -374,3 +374,283 @@ def test_a_mark_that_is_kept_keeps_the_formatting_of_its_runs(tmp_path: Path) ->
     assert runs[:2] == before[:2]  # "{{" plain, "name" bold: the kept mark as it was
     assert "".join(text for text, _ in runs) == "{{name}} / 값"
     assert runs[-1][1] == before[0][1]  # the value takes the formatting of its mark's first character
+
+
+# -- stage 2: table row repeat ---------------------------------------------------------------
+
+STUDENTS = [
+    {"번호": 1, "이름": "홍길동", "점수": 85.0},
+    {"번호": 2, "이름": "성춘향", "점수": 90.5},
+    {"번호": 3, "이름": "이몽룡", "점수": 70},
+]
+
+
+def _roster(tmp_path: Path, *, name_cell: str = "{{학생.이름}}") -> Path:
+    doc = HwpxDocument.new()
+    doc.add_paragraph("{{반}} 명단")
+    table = doc.add_table(3, 3)
+    for col, text in enumerate(["번호", "이름", "점수"]):
+        table.cell(0, col).text = text
+    table.cell(1, 0).text = "{{학생.번호}}"
+    table.cell(1, 1).text = name_cell
+    table.cell(1, 2).text = "{{학생.점수}}점"
+    table.cell(2, 0).text = "합계"
+    table.cell(2, 2).text = "{{합계}}"
+    path = tmp_path / "roster.hwpx"
+    doc.save(path)
+    return path
+
+
+def _grid(source: Path | bytes, index: int = 0) -> list[list[str]]:
+    doc = HwpxDocument.open(source)
+    try:
+        return [[cell.text for cell in row.cells] for row in doc.tables.all[index].rows]
+    finally:
+        doc.close()
+
+
+def test_a_row_with_list_variables_repeats_once_per_item(tmp_path: Path) -> None:
+    result = render_template(_roster(tmp_path), {"반": "3-1", "학생": STUDENTS, "합계": 245.5})
+
+    assert result.ok and result.repeated_rows == 3 and result.unresolved_placeholders == ()
+    assert result.keys == ("반", "학생.번호", "학생.이름", "학생.점수", "합계")
+    assert _grid(result.data) == [
+        ["번호", "이름", "점수"],
+        ["1", "홍길동", "85점"],
+        ["2", "성춘향", "90.5점"],
+        ["3", "이몽룡", "70점"],
+        ["합계", "", "245.5"],
+    ]
+    assert "3-1 명단" in _texts(result.data)
+
+
+def test_a_dataframe_is_a_list_of_rows(tmp_path: Path) -> None:
+    pd = pytest.importorskip("pandas")
+    frame = pd.DataFrame(STUDENTS)
+
+    result = render_template(_roster(tmp_path), {"반": "3-1", "학생": frame, "합계": frame["점수"].sum()})
+
+    assert _grid(result.data)[1:4] == [["1", "홍길동", "85점"], ["2", "성춘향", "90.5점"], ["3", "이몽룡", "70점"]]
+    assert _grid(result.data)[4] == ["합계", "", "245.5"]
+
+
+def test_an_empty_list_removes_the_row_and_one_item_keeps_it(tmp_path: Path) -> None:
+    template = _roster(tmp_path)
+
+    none = render_template(template, {"반": "3-1", "학생": [], "합계": 0})
+    one = render_template(template, {"반": "3-1", "학생": STUDENTS[:1], "합계": 85})
+
+    assert none.ok and _grid(none.data) == [["번호", "이름", "점수"], ["합계", "", "0"]]
+    assert one.ok and _grid(one.data)[1] == ["1", "홍길동", "85점"] and len(_grid(one.data)) == 3
+
+
+def test_the_repeated_rows_keep_the_formatting_of_the_template_row(tmp_path: Path) -> None:
+    doc = HwpxDocument.new()
+    table = doc.add_table(1, 2)
+    first = table.cell(0, 0).paragraphs[0]
+    first.add_run("{{")
+    first.add_run("학생.이름", bold=True)
+    first.add_run("}} 님")
+    second = table.cell(0, 1).paragraphs[0]
+    second.add_run("{{학생.점수}}", bold=True)
+    path = tmp_path / "format.hwpx"
+    doc.save(path)
+    plain, bold = _runs_with_text(path)[0][1], _runs_with_text(path)[1][1]
+
+    result = render_template(path, {"학생": STUDENTS})
+
+    runs = _runs_with_text(result.data)
+    assert [text for text, _ in runs] == ["홍길동", " 님", "85", "성춘향", " 님", "90.5", "이몽룡", " 님", "70"]
+    # Names take the formatting of the mark's first character, scores the bold of their mark.
+    assert [ref for _, ref in runs] == [plain, plain, bold] * 3
+
+
+def test_a_missing_value_in_an_item_names_only_that_variable(tmp_path: Path) -> None:
+    students = [STUDENTS[0], {**STUDENTS[1], "이름": None}]
+    template = _roster(tmp_path)
+
+    with pytest.raises(TemplateMissingVariableError) as caught:
+        render_template(template, {"반": "3-1", "학생": students, "합계": 1})
+    assert caught.value.keys == ("학생.이름",)
+
+    blank = render_template(template, {"반": "3-1", "학생": students, "합계": 1}, missing="blank")
+    keep = render_template(template, {"반": "3-1", "학생": students, "합계": 1}, missing="keep")
+    assert blank.ok and blank.missing_keys == ("학생.이름",) and _grid(blank.data)[2] == ["2", "", "90.5점"]
+    assert keep.ok and keep.kept_placeholders == ("{{학생.이름}}",)
+    assert _grid(keep.data)[2] == ["2", "{{학생.이름}}", "90.5점"]
+
+
+def test_what_cannot_repeat_is_refused(tmp_path: Path) -> None:
+    data = {"반": "3-1", "학생": STUDENTS, "합계": 1, "과목": [{"이름": "국어"}]}
+
+    with pytest.raises(TemplateDataError, match="outside a table cell"):
+        render_template(_template(tmp_path, "{{학생.이름}}"), {**data, "학교": "가"})
+    with pytest.raises(TemplateDataError, match="two lists"):
+        render_template(_roster(tmp_path, name_cell="{{학생.이름}} {{과목.이름}}"), data)
+    with pytest.raises(TemplateDataError, match="must be mappings"):
+        render_template(_roster(tmp_path), {**data, "학생": ["홍길동"]})
+    with pytest.raises(TemplateDataError, match="not a single value"):
+        render_template(_roster(tmp_path), {**data, "학생": [{**STUDENTS[0], "이름": ["a"]}]})
+
+    doc = HwpxDocument.new()
+    table = doc.add_table(2, 2)
+    table.merge_cells(0, 0, 1, 0)
+    table.cell(0, 0).text = "{{학생.이름}}"
+    merged = tmp_path / "merged.hwpx"
+    doc.save(merged)
+    with pytest.raises(TemplateDataError, match="merged over several rows"):
+        render_template(merged, data)
+
+
+def test_an_indexed_item_does_not_repeat_the_row(tmp_path: Path) -> None:
+    result = render_template(
+        _roster(tmp_path, name_cell="{{학생.0.이름}}"), {"반": "3-1", "학생": STUDENTS[:1], "합계": 1}
+    )
+
+    assert _grid(result.data)[1] == ["1", "홍길동", "85점"]
+
+
+def test_item_values_that_make_a_mark_are_refused(tmp_path: Path) -> None:
+    students = [{**STUDENTS[0], "이름": "{{합"}]
+    template = _roster(tmp_path, name_cell="{{학생.이름}}계}}")
+
+    with pytest.raises(TemplateDataError, match="repeated table row"):
+        render_template(template, {"반": "3-1", "학생": students, "합계": "비밀"})
+
+
+def test_two_tables_and_a_nested_table_each_repeat_their_own_row(tmp_path: Path) -> None:
+    doc = HwpxDocument.new()
+    first = doc.add_table(2, 1)
+    first.cell(0, 0).text = "{{학생.이름}}"
+    inner = first.cell(1, 0).add_table(1, 1)
+    inner.cell(0, 0).text = "{{과목.이름}}"
+    second = doc.add_table(1, 1)
+    second.cell(0, 0).text = "{{과목.이름}} 담당"
+    path = tmp_path / "tables.hwpx"
+    doc.save(path)
+
+    result = render_template(path, {"학생": STUDENTS[:2], "과목": [{"이름": "국어"}, {"이름": "수학"}, {"이름": "영어"}]})
+
+    texts = [text for text in _texts(result.data) if text]
+    assert result.ok and result.repeated_rows == 8
+    assert texts == ["홍길동", "성춘향", "국어", "수학", "영어", "국어 담당", "수학 담당", "영어 담당"]
+
+
+def test_render_many_repeats_rows_in_each_document(tmp_path: Path) -> None:
+    rows = [
+        {"반": "3-1", "학생": STUDENTS, "합계": 245.5},
+        {"반": "3-2", "학생": STUDENTS[:1], "합계": 85},
+    ]
+
+    report = render_many(_roster(tmp_path), rows, output_dir=tmp_path / "out", filename_pattern="{반}.hwpx")
+
+    assert report["ok"] is True and report["createdCount"] == 2
+    assert len(_grid(tmp_path / "out" / "3-1.hwpx")) == 5 and len(_grid(tmp_path / "out" / "3-2.hwpx")) == 3
+    assert _grid(tmp_path / "out" / "3-2.hwpx")[1:] == [["1", "홍길동", "85점"], ["합계", "", "85"]]
+
+    rows[1]["학생"] = [{**STUDENTS[0], "점수": None}]
+    with pytest.raises(TemplateMissingVariableError) as caught:
+        render_many(_roster(tmp_path), rows, output_dir=tmp_path / "out2")
+    assert caught.value.keys == ("학생.점수",) and caught.value.row_index == 2
+    assert not (tmp_path / "out2").exists()
+
+    blank = render_many(_roster(tmp_path), rows, output_dir=tmp_path / "out3", missing="blank")
+    assert blank["createdCount"] == 2 and [item["rowIndex"] for item in blank["needsReview"]] == [2]
+    assert _grid(tmp_path / "out3" / "002.hwpx")[1] == ["1", "홍길동", "점"]
+
+
+def _lined_roster(tmp_path: Path, *, rows: int) -> Path:
+    """Heading row, then the template row with a double top line and a thick bottom line, then plain rows."""
+
+    doc = HwpxDocument.new()
+    table = doc.add_table(rows, 2)
+    table.cell(1, 0).text = "{{학생.이름}}"
+    table.cell(1, 1).text = "{{학생.점수}}"
+    for col in range(2):
+        cell = table.cell(1, col)
+        cell.border_fill_id_ref = doc.styles.ensure_border_fill(
+            base_border_fill_id_ref=cell.border_fill_id_ref,
+            sides={"top": {"type": "DOUBLE_SLIM", "width_mm": 0.5}, "bottom": {"width_mm": 0.4}},
+        )
+    path = tmp_path / f"lined-{rows}.hwpx"
+    doc.save(path)
+    return path
+
+
+def _lines(source: bytes) -> list[tuple[str, float]]:
+    """``(top line type, bottom line width)`` of the first cell of each row."""
+
+    out = HwpxDocument.open(source)
+    try:
+        return [
+            (row.cells[0].border_fill.top.type, row.cells[0].border_fill.bottom.width_mm)
+            for row in out.tables.all[0].rows
+        ]
+    finally:
+        out.close()
+
+
+def test_copied_rows_inside_a_table_take_the_bottom_line_of_the_row_above_as_their_top_line(tmp_path: Path) -> None:
+    # Measured on Hancom 2024 (#342, python-hwpx #980): its own "add row" does this; a plain copy
+    # drew the double line under the heading again between every two rows.
+    result = render_template(_lined_roster(tmp_path, rows=3), {"학생": STUDENTS})
+
+    assert result.ok
+    assert _lines(result.data) == [
+        ("SOLID", 0.12),
+        ("DOUBLE_SLIM", 0.4),
+        ("SOLID", 0.4),
+        ("SOLID", 0.4),
+        ("SOLID", 0.12),
+    ]
+
+
+def test_copied_rows_below_the_last_row_keep_the_tables_bottom_edge_on_the_last_one(tmp_path: Path) -> None:
+    # Measured on Hancom 2024 (python-hwpx #980): past the table's bottom edge the outermost new row
+    # is an unchanged copy and each row above it takes its own top line as its bottom line.
+    result = render_template(_lined_roster(tmp_path, rows=2), {"학생": STUDENTS})
+
+    assert result.ok
+    assert [top for top, _ in _lines(result.data)] == ["SOLID", "DOUBLE_SLIM", "DOUBLE_SLIM", "DOUBLE_SLIM"]
+    assert [bottom for _, bottom in _lines(result.data)] == [0.12, 0.5, 0.5, 0.4]
+
+
+def _table_flow(source: Path | bytes) -> list[tuple[bool, str]]:
+    doc = HwpxDocument.open(source)
+    try:
+        return [(bool(table.treat_as_char), str(table.page_split)) for table in doc.tables.all]
+    finally:
+        doc.close()
+
+
+def test_a_table_made_taller_than_the_page_is_set_to_run_across_pages(tmp_path: Path) -> None:
+    # Measured on Hancom 2024 (#342): a table treated as a character is cut at the page end
+    # (23 of 40 rows shown), also when Hancom itself adds the rows.
+    import warnings
+
+    doc = HwpxDocument.new()
+    for _ in range(2):
+        table = doc.add_table(1, 1)
+        table.cell(0, 0).text = "{{학생.이름}}"
+    untouched = doc.add_table(1, 1)
+    untouched.cell(0, 0).text = "고정"
+    path = tmp_path / "long.hwpx"
+    doc.save(path)
+    before = _table_flow(path)
+    assert all(treat_as_char for treat_as_char, _ in before)  # a new table is treated as a character
+    many = [{"이름": f"학생 {n}"} for n in range(200)]
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")  # no table-taller-than-page warning is left to give
+        long = render_template(path, {"학생": many})
+    short = render_template(path, {"학생": many[:3]})
+
+    assert long.ok and long.tables_set_to_split == 2 and long.to_dict()["tablesSetToSplit"] == 2
+    assert _table_flow(long.data) == [(False, "CELL"), (False, "CELL"), before[2]]
+    assert short.tables_set_to_split == 0 and _table_flow(short.data) == before
+
+    report = render_many(path, [{"학생": many}, {"학생": many[:3]}], output_dir=tmp_path / "out")
+    assert report["ok"] is True
+    assert (report["repeatedRows"], report["tablesSetToSplit"]) == (406, 2)
+    assert [(row["repeatedRows"], row["tablesSetToSplit"]) for row in report["rows"]] == [(400, 2), (6, 0)]
+    assert _table_flow(tmp_path / "out" / "001.hwpx") == [(False, "CELL"), (False, "CELL"), before[2]]
