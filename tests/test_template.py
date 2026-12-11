@@ -351,3 +351,26 @@ def test_a_value_filling_a_split_mark_takes_the_formatting_of_the_marks_first_ch
         assert "".join(text for text, _ in runs) == "홍길동전 님"
         assert {ref for text, ref in runs if set(text) & set("홍길동전")} == {plain}
     assert single.ok and report["ok"] is True
+
+
+def test_a_mark_that_is_kept_keeps_the_formatting_of_its_runs(tmp_path: Path) -> None:
+    doc = HwpxDocument.new()
+    paragraph = doc.add_table(1, 1).cell(0, 0).paragraphs[0]
+    paragraph.add_run("{{")
+    paragraph.add_run("name", bold=True)
+    paragraph.add_run("}} / {{")
+    paragraph.add_run("other", bold=True)
+    paragraph.add_run("}}")
+    path = tmp_path / "keep.hwpx"
+    doc.save(path)
+    before = _runs_with_text(path)
+
+    untouched = render_template(path, {}, missing="keep")
+    one_filled = render_template(path, {"other": "값"}, missing="keep")
+
+    assert untouched.replaced_count == 0 and untouched.kept_placeholders == ("{{name}}", "{{other}}")
+    assert _runs_with_text(untouched.data) == before
+    runs = _runs_with_text(one_filled.data)
+    assert runs[:2] == before[:2]  # "{{" plain, "name" bold: the kept mark as it was
+    assert "".join(text for text, _ in runs) == "{{name}} / 값"
+    assert runs[-1][1] == before[0][1]  # the value takes the formatting of its mark's first character

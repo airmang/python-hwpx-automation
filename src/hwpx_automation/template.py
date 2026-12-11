@@ -210,7 +210,11 @@ def render_template(
             raise TemplateMissingVariableError(missing_keys)
         _refuse_tokens_in_values(values, placeholders)
         _refuse_marks_made_by_values(template_text, placeholders, values, keep_missing=missing == "keep")
-        _gather_marks(document)
+        # A mark that stays (missing="keep") keeps its runs as they are.
+        _gather_marks(
+            document,
+            [item["token"] for item in placeholders if item["key"] in values or missing != "keep"],
+        )
 
         replaced = 0
         kept: list[str] = []
@@ -316,8 +320,11 @@ def render_many(
 _STAND_INS = "\u29d6\u29d7\u2982\u2a00\u2a01\u2a02\u27d0\u27e1"
 
 
-def _gather_marks(document: HwpxDocument) -> None:
+def _gather_marks(document: HwpxDocument, tokens: Sequence[str] | None = None) -> None:
     """Put each variable mark that is split over runs into the run of its first character.
+
+    *tokens* are the marks about to be filled; left out, every mark of the document (each is filled
+    in :func:`render_many`). A mark that is not filled is not touched.
 
     The replacement gives each character of a value the formatting of the character it takes the
     place of, so a mark typed as ``{{`` + bold ``이름`` + ``}}`` would be filled half plain, half
@@ -329,7 +336,9 @@ def _gather_marks(document: HwpxDocument) -> None:
     stand_in = next((ch for ch in _STAND_INS if ch not in text), None)
     if stand_in is None:
         return
-    for token in dict.fromkeys(item["token"] for item in _find_placeholders(text)):
+    if tokens is None:
+        tokens = [item["token"] for item in _find_placeholders(text)]
+    for token in dict.fromkeys(tokens):
         if document.text.replace(token, stand_in, everywhere=True):
             document.text.replace(stand_in, token, everywhere=True)
 
