@@ -559,34 +559,60 @@ def test_render_many_repeats_rows_in_each_document(tmp_path: Path) -> None:
     assert _grid(tmp_path / "out3" / "002.hwpx")[1] == ["1", "홍길동", "점"]
 
 
-def test_a_copied_row_takes_the_bottom_line_of_the_row_above_as_its_top_line(tmp_path: Path) -> None:
-    # Measured on Hancom 2024 (#342): its own "add row" does this; a plain copy drew the double
-    # line under the heading again between every two rows.
+def _lined_roster(tmp_path: Path, *, rows: int) -> Path:
+    """Heading row, then the template row with a double top line and a thick bottom line, then plain rows."""
+
     doc = HwpxDocument.new()
-    table = doc.add_table(2, 2)
+    table = doc.add_table(rows, 2)
     table.cell(1, 0).text = "{{학생.이름}}"
     table.cell(1, 1).text = "{{학생.점수}}"
     for col in range(2):
         cell = table.cell(1, col)
         cell.border_fill_id_ref = doc.styles.ensure_border_fill(
             base_border_fill_id_ref=cell.border_fill_id_ref,
-            sides={"top": {"type": "DOUBLE_SLIM", "width_mm": 0.5}},
+            sides={"top": {"type": "DOUBLE_SLIM", "width_mm": 0.5}, "bottom": {"width_mm": 0.4}},
         )
-    path = tmp_path / "double.hwpx"
+    path = tmp_path / f"lined-{rows}.hwpx"
     doc.save(path)
+    return path
 
-    result = render_template(path, {"학생": STUDENTS})
 
-    out = HwpxDocument.open(result.data)
+def _lines(source: bytes) -> list[tuple[str, float]]:
+    """``(top line type, bottom line width)`` of the first cell of each row."""
+
+    out = HwpxDocument.open(source)
     try:
-        rows = out.tables.all[0].rows
-        tops = [[cell.border_fill.top.type for cell in row.cells] for row in rows]
-        bottoms = [[cell.border_fill.bottom.type for cell in row.cells] for row in rows]
+        return [
+            (row.cells[0].border_fill.top.type, row.cells[0].border_fill.bottom.width_mm)
+            for row in out.tables.all[0].rows
+        ]
     finally:
         out.close()
-    assert tops == [["SOLID"] * 2, ["DOUBLE_SLIM"] * 2, ["SOLID"] * 2, ["SOLID"] * 2]
-    assert bottoms == [["SOLID"] * 2] * 4
+
+
+def test_copied_rows_inside_a_table_take_the_bottom_line_of_the_row_above_as_their_top_line(tmp_path: Path) -> None:
+    # Measured on Hancom 2024 (#342, python-hwpx #980): its own "add row" does this; a plain copy
+    # drew the double line under the heading again between every two rows.
+    result = render_template(_lined_roster(tmp_path, rows=3), {"학생": STUDENTS})
+
     assert result.ok
+    assert _lines(result.data) == [
+        ("SOLID", 0.12),
+        ("DOUBLE_SLIM", 0.4),
+        ("SOLID", 0.4),
+        ("SOLID", 0.4),
+        ("SOLID", 0.12),
+    ]
+
+
+def test_copied_rows_below_the_last_row_keep_the_tables_bottom_edge_on_the_last_one(tmp_path: Path) -> None:
+    # Measured on Hancom 2024 (python-hwpx #980): past the table's bottom edge the outermost new row
+    # is an unchanged copy and each row above it takes its own top line as its bottom line.
+    result = render_template(_lined_roster(tmp_path, rows=2), {"학생": STUDENTS})
+
+    assert result.ok
+    assert [top for top, _ in _lines(result.data)] == ["SOLID", "DOUBLE_SLIM", "DOUBLE_SLIM", "DOUBLE_SLIM"]
+    assert [bottom for _, bottom in _lines(result.data)] == [0.12, 0.5, 0.5, 0.4]
 
 
 def _table_flow(source: Path | bytes) -> list[tuple[bool, str]]:

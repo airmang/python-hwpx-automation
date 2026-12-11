@@ -829,16 +829,21 @@ def _let_long_tables_split(document: HwpxDocument, repeated: Sequence[Any]) -> i
 
 
 def _join_copied_rows(document: HwpxDocument, table: Any, row: int, count: int) -> None:
-    """Give each copied row the top line Hancom gives a row it adds: the bottom line of the row above.
+    """Give the copied rows the lines Hancom gives rows it adds below a row.
 
-    Measured on Hancom 2024 (#342): a row added below a row whose top line is the double line under
-    the heading gets a thin top line, the template row's bottom line. A plain copy repeats the
-    double line between every two rows.
+    Measured on Hancom 2024 (#342, python-hwpx #980). Inside a table a new row takes the bottom
+    line of the row above as its top line: below a row whose top line is the double line under
+    the heading, the new rows start with the thin line. Below the table's last row it is the other
+    way round: the outermost new row is an unchanged copy, which keeps the table's bottom edge,
+    and every row above it takes its own top line as its bottom line. A plain copy does neither.
+    python-hwpx does this itself once #980 is fixed; then nothing is left to change here.
     """
 
-    new_id_of: dict[str, str] = {}
     rows = table.rows
-    for offset in range(1, count):
+    last = row + count == len(rows)  # the template row was the table's last row
+    changed, source = ("bottom", "top") if last else ("top", "bottom")
+    new_id_of: dict[str, str] = {}
+    for offset in range(0, count - 1) if last else range(1, count):
         for cell in rows[row + offset].cells:
             base = str(cell.border_fill_id_ref)
             if base not in new_id_of:
@@ -846,11 +851,11 @@ def _join_copied_rows(document: HwpxDocument, table: Any, row: int, count: int) 
                 if info is None or info.top == info.bottom:
                     new_id_of[base] = base
                 else:
-                    line = info.bottom
+                    line = getattr(info, source)
                     new_id_of[base] = str(
                         document.styles.ensure_border_fill(
                             base_border_fill_id_ref=base,
-                            sides={"top": {"type": line.type, "width_mm": line.width_mm, "color": line.color}},
+                            sides={changed: {"type": line.type, "width_mm": line.width_mm, "color": line.color}},
                         )
                     )
             if new_id_of[base] != base:
