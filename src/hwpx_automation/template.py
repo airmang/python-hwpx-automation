@@ -36,6 +36,9 @@ from typing import Any, Literal
 from hwpx import HwpxDocument, validate_editor_open_safety
 
 from .mail_merge import (
+    _PLACEHOLDER_RE,
+    MailMergeDataError,
+    _check_row_count,
     _find_placeholders,
     _replace_token,
     _template_text,
@@ -141,7 +144,7 @@ def inspect_template(source: str | Path | bytes | HwpxDocument) -> dict[str, Any
     if isinstance(source, HwpxDocument):
         text = _template_text(source)
     else:
-        document = HwpxDocument.open(source)
+        document = HwpxDocument.open(_template_source(source))
         try:
             text = _template_text(document)
         finally:
@@ -189,19 +192,23 @@ def render_template(
     :class:`TemplateDataError` 로 거부한다(값 안의 표시가 다시 치환되지 않게).
 
     *output* 을 주면 그 자리에 쓴다(이미 있던 파일은 ``<이름>.bak`` 으로 남는다). 주지 않으면
-    쓰지 않고 ``result.data`` 만 돌려준다. 저장은 열기 안전 검사를 통과해야 끝난다.
+    쓰지 않고 ``result.data`` 만 돌려준다. 열기 안전 검사가 거부하는 문서는 python-hwpx 의 저장이
+    ``SaveError`` 로 막는다. 검사에 걸렸어도 python-hwpx 가 저장을 허용하는 드문 경우(한/글이 여는
+    것으로 확인된 오류)는 쓰되 ``result.ok`` 가 ``False`` 다.
     """
 
     _check_policy(missing, ("error", "blank", "keep"))
     record = _as_record(data)
-    document = open_seeded_input(template)
+    document = open_seeded_input(_template_source(template))
     try:
-        placeholders = _find_placeholders(_template_text(document))
+        template_text = _template_text(document)
+        placeholders = _find_placeholders(template_text)
         keys = sorted({item["key"] for item in placeholders})
         values, missing_keys = _resolve(record, keys)
         if missing_keys and missing == "error":
             raise TemplateMissingVariableError(missing_keys)
         _refuse_tokens_in_values(values, placeholders)
+        _refuse_marks_made_by_values(template_text, placeholders, values, keep_missing=missing == "keep")
 
         replaced = 0
         kept: list[str] = []
@@ -257,13 +264,22 @@ def render_many(
     ``missing="error"`` 는 어느 행이든 변수의 값이 빠지면 아무것도 쓰기 전에
     :class:`TemplateMissingVariableError` 를 낸다. ``"blank"`` 는 빈칸으로 만들되 그 행을
     보고서의 ``needsReview`` 에 ``missing_required`` 로 적는다.
+
+    CSV·xlsx 파일의 칸은 메일 머지가 읽은 글 그대로다(값을 글로 바꾸는 규칙은 파이썬 값과
+    ``DataFrame`` 에 든다). *filename_pattern* 은 행의 맨 위 이름만 쓴다.
     """
 
     _check_policy(missing, ("error", "blank"))
     records = _as_rows(rows)
     if not records:
         raise TemplateDataError("render_many needs at least one row")
-    placeholders = inspect_template(template)["placeholders"]
+    template = _template_source(template)
+    document = HwpxDocument.open(template)
+    try:
+        template_text = _template_text(document)
+    finally:
+        document.close()
+    placeholders = _find_placeholders(template_text)
     keys = sorted({item["key"] for item in placeholders})
 
     flat_rows: list[dict[str, Any]] = []
@@ -272,12 +288,13 @@ def render_many(
     for index, record in enumerate(records, start=1):
         values, missing_keys = _resolve(record, keys)
         _refuse_tokens_in_values(values, placeholders, row_index=index)
+        _refuse_marks_made_by_values(template_text, placeholders, values, keep_missing=False, row_index=index)
         if missing_keys:
             missing_rows += 1
             if first_missing is None:
                 first_missing = (index, missing_keys)
         # 파일 이름 무늬는 행의 맨 위 값을 쓴다. 변수의 값은 그 위에 덮는다.
-        flat = {name: text for name, value in record.items() if (text := _scalar_text(value)) is not None}
+        flat = {name: text for name, value in record.items() if (text := _scalar_text(_plain(value))) is not None}
         flat.update(values)
         flat_rows.append(flat)
     if first_missing is not None and missing == "error":
@@ -305,6 +322,15 @@ def _is_series(data: Any) -> bool:
     return hasattr(data, "to_dict") and hasattr(data, "index") and not _is_frame(data) and not isinstance(data, Mapping)
 
 
+def _template_source(template: Any) -> Any:
+    """A template path read through the active workspace, as a data path is; bytes pass through."""
+
+    if isinstance(template, (str, Path)):
+        resolver = current_workspace_resolver()
+        return resolver.resolve(template, must_exist=True) if resolver is not None else Path(template)
+    return template
+
+
 def _as_record(data: Any) -> Mapping[str, Any]:
     """One document's data as a mapping with string keys."""
 
@@ -315,15 +341,17 @@ def _as_record(data: Any) -> Mapping[str, Any]:
             raise TemplateDataError(f"template data file must be .json (one object): {path.name}")
         if path.stat().st_size > _MAX_DATA_BYTES:
             raise TemplateDataError(f"template data file is over the limit of {_MAX_DATA_BYTES} bytes")
-        data = json.loads(path.read_text(encoding="utf-8-sig"))
+        try:
+            data = json.loads(path.read_text(encoding="utf-8-sig"))
+        except ValueError as exc:
+            raise TemplateDataError(f"template data file is not JSON: {path.name}") from exc
     if _is_frame(data):
-        records = data.to_dict("records")
-        if len(records) != 1:
+        if len(data) != 1:  # before the rows are made into dicts
             raise TemplateDataError(
-                f"render_template takes one record but the DataFrame has {len(records)} rows; "
+                f"render_template takes one record but the DataFrame has {len(data)} rows; "
                 "use render_many for one document per row, or pass df.iloc[i]"
             )
-        data = records[0]
+        data = data.to_dict("records")[0]
     elif _is_series(data):
         data = data.to_dict()
     if not isinstance(data, Mapping):
@@ -334,11 +362,19 @@ def _as_record(data: Any) -> Mapping[str, Any]:
 
 
 def _as_rows(rows: Any) -> list[dict[str, Any]]:
-    if _is_frame(rows):
-        rows = rows.to_dict("records")
-    elif _is_series(rows):
-        raise TemplateDataError("render_many takes rows (a DataFrame or a list of mappings); a Series is one record")
-    return load_mail_merge_rows(rows)
+    try:
+        if _is_frame(rows):
+            _check_row_count(len(rows))  # before the rows are made into dicts
+            rows = rows.to_dict("records")
+        elif _is_series(rows):
+            raise TemplateDataError(
+                "render_many takes rows (a DataFrame or a list of mappings); a Series is one record"
+            )
+        return load_mail_merge_rows(rows)
+    except TemplateDataError:
+        raise
+    except (MailMergeDataError, ValueError) as exc:
+        raise TemplateDataError(str(exc)) from exc
 
 
 def _lookup(record: Mapping[str, Any], key: str) -> Any:
@@ -362,6 +398,22 @@ def _lookup(record: Mapping[str, Any], key: str) -> Any:
     return current
 
 
+def _plain(value: Any) -> Any:
+    """A numpy scalar as the Python value it holds; anything else as it is (an array stays an array)."""
+
+    if type(value).__module__.split(".", 1)[0] != "numpy" or getattr(value, "ndim", None) != 0:
+        return value
+    if getattr(getattr(value, "dtype", None), "kind", "") == "M":
+        # datetime64[ns].item() is an integer; in microseconds it is a datetime (NaT gives None).
+        if str(value) == "NaT":
+            return None
+        value = value.astype("datetime64[us]")
+    try:
+        return value.item()
+    except (TypeError, ValueError):
+        return value
+
+
 def _is_absent(value: Any) -> bool:
     if value is None or value is _MISSING:
         return True
@@ -373,12 +425,6 @@ def _is_absent(value: Any) -> bool:
 def _scalar_text(value: Any) -> str | None:
     """The text a value goes in as; ``None`` when it is absent or not a single value."""
 
-    item = getattr(value, "item", None)
-    if callable(item) and type(value).__module__.split(".", 1)[0] == "numpy":
-        try:
-            value = item()  # numpy scalar -> Python value
-        except (TypeError, ValueError):
-            return None
     if _is_absent(value):
         return None
     if isinstance(value, str):
@@ -408,11 +454,11 @@ def _resolve(record: Mapping[str, Any], keys: Sequence[str]) -> tuple[dict[str, 
     values: dict[str, str] = {}
     missing: list[str] = []
     for key in keys:
-        value = _lookup(record, key)
+        value = _plain(_lookup(record, key))
         text = _scalar_text(value)
         if text is not None:
             values[key] = text
-        elif _is_absent(value) or value == "":
+        elif _is_absent(value) or (isinstance(value, str) and not value):
             missing.append(key)
         else:
             raise TemplateDataError(
@@ -435,3 +481,39 @@ def _refuse_tokens_in_values(
                 f"the value of {key!r}{where} holds a variable mark of this template; "
                 "it would be replaced again. Remove the mark from the value."
             )
+
+
+def _refuse_marks_made_by_values(
+    template_text: str,
+    placeholders: Sequence[Mapping[str, str]],
+    values: Mapping[str, str],
+    *,
+    keep_missing: bool,
+    row_index: int | None = None,
+) -> None:
+    """Refuse values that make a variable mark where they meet each other or the template's text.
+
+    The marks are replaced one after another, so ``{{a}}{{b}}`` filled with ``{`` and ``{c}}`` would
+    read ``{{c}}`` by the time ``c`` is replaced and take its value. Replacing in the template's text
+    the same way and all at once must give the same text; when it does not, nothing is written.
+    """
+
+    if not any(ch in text for text in values.values() for ch in "{}$<>"):
+        return
+    new_of: dict[str, str] = {}
+    for item in placeholders:
+        if item["key"] in values:
+            new_of[item["token"]] = values[item["key"]]
+        elif not keep_missing:
+            new_of[item["token"]] = ""
+    one_by_one = template_text
+    for token, new in new_of.items():
+        one_by_one = one_by_one.replace(token, new)
+    at_once = _PLACEHOLDER_RE.sub(lambda match: new_of.get(match.group(0), match.group(0)), template_text)
+    if one_by_one != at_once:
+        where = "" if row_index is None else f" (row {row_index})"
+        raise TemplateDataError(
+            f"the values{where} make a variable mark of this template where they are put in "
+            "(a '{{', '${' or '<<' completed by a neighbouring value or the template's text); "
+            "it would be replaced again. Remove those characters from the values."
+        )

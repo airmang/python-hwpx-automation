@@ -33,9 +33,14 @@ render_many("양식.hwpx", df, output_dir="out", filename_pattern="{이름}.hwpx
 | 함수 | 받는 것 |
 |---|---|
 | `render_template` | dict, `.json` 파일 경로(맨 위가 객체), pandas `Series`, 행이 하나인 `DataFrame` |
-| `render_many` | `DataFrame`, dict 목록, CSV·JSON·xlsx 파일 경로(메일 머지와 같다) |
+| `render_many` | `DataFrame`, dict 목록, CSV·JSON·xlsx 파일 경로(메일 머지와 같다). 다른 모양은 `TemplateDataError` |
 
 pandas는 import하지 않는다. 설치되어 있지 않아도 이 모듈은 돈다.
+
+CSV·xlsx 파일은 메일 머지의 읽기를 그대로 써서 칸의 값이 이미 글이다(엑셀의 `85.0`은 `85.0`, 날짜는 `2026-03-02 00:00:00`).
+아래 값 규칙은 파이썬 값과 `DataFrame`에만 든다. 엑셀의 숫자·날짜를 규칙대로 넣으려면 `pd.read_excel(...)`로 읽어 넘긴다.
+
+`render_many`의 `filename_pattern`은 행의 맨 위 이름만 쓴다(`{이름}.hwpx`). `{학생.이름}`은 받지 않는다.
 
 값은 글로 바꿔 넣는다.
 
@@ -62,9 +67,12 @@ pandas는 import하지 않는다. 설치되어 있지 않아도 이 모듈은 �
 
 ## 지키는 것
 
-- 값에 이 양식의 변수 표시가 들어 있으면 거부한다. 값 안의 표시가 다른 값으로 다시 바뀌는 일을 막는다.
+- 값에 이 양식의 변수 표시가 들어 있거나, 값이 이웃한 값·양식의 글과 만나 변수 표시를 이루면(`{{a}}{{b}}`에 `{`와 `{c}}`)
+  거부한다. 표시를 하나씩 차례로 바꾸기 때문에, 그대로 두면 값 안의 표시가 다른 값으로 다시 바뀐다.
 - 결과 보고(`result.to_dict()`, `render_many`의 보고서)에는 변수 이름과 수만 있고 값은 없다.
 - 변수가 없는 파트(`header.xml`, 그림 등)는 양식의 바이트 그대로다. 변수가 든 구역은 다시 쓴다.
-- 저장은 편집기 열기 안전 검사를 통과해야 끝난다. 이미 있던 출력 파일은 `<이름>.bak`으로 남는다.
+- 저장은 python-hwpx의 저장 기준을 따른다: 편집기 열기 안전 검사가 거부하면 `SaveError`(`open-safety-failed`)로 끝나고
+  아무것도 쓰지 않는다. 검사에 걸렸지만 한/글이 여는 것으로 확인된 드문 경우는 python-hwpx가 저장을 허용하며, 그때는
+  `result.ok`가 `False`이고 `result.open_safety`에 까닭이 있다. 이미 있던 출력 파일은 `<이름>.bak`으로 남는다.
 - `render_many`의 쓰기는 메일 머지가 한다: 모든 문서를 만들고 검사한 뒤에 쓰고, 같은 파일 이름으로 풀리는 행이 있으면
   쓰기 전에 거부한다.

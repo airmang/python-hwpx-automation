@@ -260,3 +260,55 @@ def test_the_module_does_not_import_pandas() -> None:
 
     code = "import sys, hwpx_automation.template; assert 'pandas' not in sys.modules and 'numpy' not in sys.modules"
     subprocess.run([sys.executable, "-c", code], check=True)
+
+
+def test_numpy_missing_scalars_are_missing_and_arrays_are_refused(tmp_path: Path) -> None:
+    np = pytest.importorskip("numpy")
+    pd = pytest.importorskip("pandas")
+    template = _template(tmp_path, "{{a}} {{b}} {{c}}")
+    base = {"학교": "가", "a": np.float32(1.5), "b": np.datetime64("2026-03-02T00:00:00.000000000"), "c": np.int64(3)}
+
+    assert "1.5 2026-03-02 3" in _texts(render_template(template, base).data)
+    with pytest.raises(TemplateMissingVariableError) as caught:
+        render_template(template, {**base, "a": np.float32("nan"), "b": np.datetime64("NaT", "ns")})
+    assert caught.value.keys == ("a", "b")
+    for value in (np.array([1, 2]), pd.Series([1, 2])):
+        with pytest.raises(TemplateDataError, match="not a single value"):
+            render_template(template, {**base, "a": value})
+
+
+def test_a_frame_of_the_wrong_size_is_refused_before_its_rows_are_made(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    class Frame:
+        columns = ("a",)
+
+        def __len__(self) -> int:
+            return 100_000
+
+        def to_dict(self, orient: str) -> list[dict[str, object]]:
+            raise AssertionError("the rows were made before the size was checked")
+
+    with pytest.raises(TemplateDataError, match="100000 rows"):
+        render_template(_template(tmp_path), Frame())
+    with pytest.raises(TemplateDataError, match="more than 10000 rows"):
+        render_many(_template(tmp_path), Frame(), output_dir=tmp_path / "out")
+
+
+@pytest.mark.parametrize("rows", [123, "bad.txt", {"no": "rows"}, [1, 2]])
+def test_render_many_rows_of_another_shape_raise_the_template_error(tmp_path: Path, rows: object) -> None:
+    with pytest.raises(TemplateDataError):
+        render_many(_template(tmp_path), rows, output_dir=tmp_path / "out")
+
+
+def test_values_that_complete_a_mark_together_are_refused(tmp_path: Path) -> None:
+    template = _template(tmp_path, "{{a}}{{b}} / {{c}}")
+    data = {"학교": "가", "a": "{", "b": "{c}}", "c": "비밀"}
+
+    with pytest.raises(TemplateDataError, match="make a variable mark"):
+        render_template(template, data)
+    with pytest.raises(TemplateDataError, match=r"row 1"):
+        render_many(template, [data], output_dir=tmp_path / "out")
+    assert not (tmp_path / "out").exists()
+    # Braces that complete nothing are plain text.
+    assert "{x} / 비밀" in _texts(render_template(template, {**data, "a": "{x", "b": "}"}).data)
