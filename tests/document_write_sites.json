@@ -436,6 +436,14 @@
       "reason": "the gate saves into an isolated temporary file; publish_document_bytes publishes the checked bytes"
     },
     {
+      "file": "src/hwpx_automation/template.py",
+      "function": "render_template",
+      "call": ".save",
+      "count": 1,
+      "class": "in-memory",
+      "reason": "the rendered document is saved into a BytesIO; publish_document_bytes publishes it when output is given"
+    },
+    {
       "file": "src/hwpx_automation/upstream.py",
       "function": "hwp5_document_bytes",
       "call": ".to_bytes",
