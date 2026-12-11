@@ -109,6 +109,7 @@ class TemplateRenderResult:
     keys: tuple[str, ...]
     replaced_count: int
     repeated_rows: int
+    tables_set_to_split: int
     missing_keys: tuple[str, ...]
     kept_placeholders: tuple[str, ...]
     unresolved_placeholders: tuple[str, ...]
@@ -130,6 +131,7 @@ class TemplateRenderResult:
             "keys": list(self.keys),
             "replacedCount": self.replaced_count,
             "repeatedRows": self.repeated_rows,
+            "tablesSetToSplit": self.tables_set_to_split,
             "missingKeys": list(self.missing_keys),
             "keptPlaceholders": list(self.kept_placeholders),
             "unresolvedPlaceholders": list(self.unresolved_placeholders),
@@ -195,7 +197,8 @@ def render_template(
     변수의 길에 목록(dict 의 목록이나 ``DataFrame``)이 있고 그 뒤가 번호가 아니면 표 줄 반복이다:
     ``{{학생.이름}}`` 이 든 표의 줄이 ``data["학생"]`` 의 항목마다 한 줄씩 되풀이되고(칸의 서식과
     다른 글은 그대로 복사된다), 빈 목록이면 그 줄을 지운다. 그런 변수는 표 칸에만 둘 수 있고, 한
-    줄에는 한 목록만 쓴다.
+    줄에는 한 목록만 쓴다. 줄이 늘어 쪽보다 길어진 본문 표가 한/글에서 잘릴 설정(글자처럼 취급,
+    쪽 경계에서 나누지 않음)이면 쪽을 넘어 나뉘게 바꾼다(``result.tables_set_to_split`` 가 그 수다).
 
     빠진 값(없는 키, ``None``, 빈 글, ``NaN``·``NaT``·``pd.NA``)은 *missing* 을 따른다. 기본
     ``"error"`` 는 아무것도 만들기 전에 :class:`TemplateMissingVariableError` 를 낸다. 값이
@@ -239,6 +242,7 @@ def render_template(
                 kept.append(token)
             else:
                 replaced += _replace_token(document, token, "")
+        split = _let_long_tables_split(document, rows.tables)
         stamp_save_dates(document)
         buffer = BytesIO()
         receipt = document.save(buffer, format="hwpx")
@@ -258,6 +262,7 @@ def render_template(
         keys=tuple(sorted(all_keys)),
         replaced_count=replaced,
         repeated_rows=rows.rows,
+        tables_set_to_split=split,
         missing_keys=tuple(missing_keys),
         kept_placeholders=tuple(kept),
         unresolved_placeholders=tuple(unresolved),
@@ -614,6 +619,7 @@ class _RowsDone:
     replaced: int = 0
     missing_keys: tuple[str, ...] = ()
     loop_keys: frozenset[str] = frozenset()
+    tables: tuple[Any, ...] = ()  # the tables that had a row repeated
 
 
 def _find_loop(record: Mapping[str, Any], key: str) -> _Loop | None:
@@ -780,7 +786,34 @@ def _repeat_rows(document: HwpxDocument, record: Mapping[str, Any], *, missing: 
                     new_of[token] = ""
             done.replaced += _fill_row(table, row + offset, new_of, all_tokens)
         done.rows += len(items)
+        if not any(table.element is seen.element for seen in done.tables):
+            done.tables = (*done.tables, table)
     return done
+
+
+def _let_long_tables_split(document: HwpxDocument, repeated: Sequence[Any]) -> int:
+    """Let the tables a repeat made taller than the page run across pages; returns how many.
+
+    Hancom draws a table that is treated as a character (or set not to split) on one page and cuts
+    what does not fit; its own add-row does the same (measured on Hancom 2024, #342: 23 of 40 rows
+    shown). python-hwpx's ``doc.tables.fix_page_overflow()`` turns that off for the body tables that
+    would be cut. Only the tables whose rows were repeated are changed: one that was already cut in
+    the template is put back as it was.
+    """
+
+    if not repeated:
+        return 0
+    before = [(table, table.treat_as_char, table.page_split) for table in document.tables.all]
+    count = 0
+    for fixed in document.tables.fix_page_overflow():
+        if any(fixed.element is table.element for table in repeated):
+            count += 1
+            continue
+        for table, treat_as_char, page_split in before:
+            if table.element is fixed.element:
+                table.treat_as_char = treat_as_char
+                table.page_split = page_split
+    return count
 
 
 def _join_copied_rows(document: HwpxDocument, table: Any, row: int, count: int) -> None:
@@ -850,5 +883,6 @@ def _fill_row(table: Any, row: int, new_of: Mapping[str, str], all_tokens: set[s
 def _prepare_row_document(document: HwpxDocument, record: Mapping[str, Any]) -> None:
     """What :func:`render_many` does to each row's copy of the template before mail merge fills it."""
 
-    _repeat_rows(document, record, missing="blank")
+    done = _repeat_rows(document, record, missing="blank")
+    _let_long_tables_split(document, done.tables)
     _gather_marks(document)

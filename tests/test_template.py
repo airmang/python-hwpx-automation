@@ -587,3 +587,42 @@ def test_a_copied_row_takes_the_bottom_line_of_the_row_above_as_its_top_line(tmp
     assert tops == [["SOLID"] * 2, ["DOUBLE_SLIM"] * 2, ["SOLID"] * 2, ["SOLID"] * 2]
     assert bottoms == [["SOLID"] * 2] * 4
     assert result.ok
+
+
+def _table_flow(source: Path | bytes) -> list[tuple[bool, str]]:
+    doc = HwpxDocument.open(source)
+    try:
+        return [(bool(table.treat_as_char), str(table.page_split)) for table in doc.tables.all]
+    finally:
+        doc.close()
+
+
+def test_a_table_made_taller_than_the_page_is_set_to_run_across_pages(tmp_path: Path) -> None:
+    # Measured on Hancom 2024 (#342): a table treated as a character is cut at the page end
+    # (23 of 40 rows shown), also when Hancom itself adds the rows.
+    import warnings
+
+    doc = HwpxDocument.new()
+    for _ in range(2):
+        table = doc.add_table(1, 1)
+        table.cell(0, 0).text = "{{학생.이름}}"
+    untouched = doc.add_table(1, 1)
+    untouched.cell(0, 0).text = "고정"
+    path = tmp_path / "long.hwpx"
+    doc.save(path)
+    before = _table_flow(path)
+    assert all(treat_as_char for treat_as_char, _ in before)  # a new table is treated as a character
+    many = [{"이름": f"학생 {n}"} for n in range(200)]
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")  # no table-taller-than-page warning is left to give
+        long = render_template(path, {"학생": many})
+    short = render_template(path, {"학생": many[:3]})
+
+    assert long.ok and long.tables_set_to_split == 2 and long.to_dict()["tablesSetToSplit"] == 2
+    assert _table_flow(long.data) == [(False, "CELL"), (False, "CELL"), before[2]]
+    assert short.tables_set_to_split == 0 and _table_flow(short.data) == before
+
+    report = render_many(path, [{"학생": many}], output_dir=tmp_path / "out")
+    assert report["ok"] is True
+    assert _table_flow(tmp_path / "out" / "001.hwpx") == [(False, "CELL"), (False, "CELL"), before[2]]
