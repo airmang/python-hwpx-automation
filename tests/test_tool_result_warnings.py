@@ -24,6 +24,7 @@ import pytest
 
 import hwpx
 from hwpx._document import persistence
+from hwpx.errors import ERROR_CODES
 from hwpx.hwp5.errors import Hwp5ConversionReport
 from hwpx.opc import package
 import hwpx_automation.server as server
@@ -88,6 +89,9 @@ def test_every_python_hwpx_warning_is_listed_with_the_tool_that_reaches_it() -> 
         # document without encryption. Only doc.save is used by writing tools.
         expected["opc/package.py"] += 1
         expected["_document/persistence.py"] += 1
+    if "ref-text-range-unsupported" in ERROR_CODES:
+        # set_table_cell_text and paragraph writes can replace or empty a memo selection.
+        expected["oxml/_reference_text.py"] = 1
     assert _core_warning_counts() == expected
 
 
@@ -225,3 +229,19 @@ def test_overlapping_calls_keep_their_own_warnings() -> None:
 
     assert [str(item.message) for item in second] == ["inner"]
     assert [str(item.message) for item in first] == ["outer"]
+
+
+@pytest.mark.skipif("ref-text-range-unsupported" not in ERROR_CODES, reason="core before reference mapping")
+@pytest.mark.parametrize(("text", "warning"), [("새 제목", "memo-range-replaced"), ("앞  뒤", "memo-range-empty")])
+def test_cell_memo_selection_change_reaches_the_tool_result(tmp_path: Path, text: str, warning: str) -> None:
+    target = tmp_path / "memo.hwpx"
+    with HwpxDocument.new() as document:
+        cell = document.add_table(1, 1).cell(0, 0)
+        cell.text = "앞 대상 뒤"
+        document.notes.add_memo("검토", paragraph=cell.paragraphs[0], match="대상")
+        document.save(target)
+
+    result = _structured("set_table_cell_text", {
+        "filename": str(target), "table_index": 0, "row": 0, "col": 0, "text": text,
+    })
+    assert any(warning in message for message in result.get("warnings", [])), result
