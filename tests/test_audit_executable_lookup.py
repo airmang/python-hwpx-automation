@@ -28,6 +28,10 @@ def workspace_cwd(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     monkeypatch.chdir(workspace)
     monkeypatch.delenv("HWPX_AUTOMATION_CHROME_PATH", raising=False)
     monkeypatch.delenv("HWPX_MCP_CHROME_PATH", raising=False)
+    # Exercise PATH and explicit overrides independently of Chrome installed
+    # in /Applications on a developer machine.
+    names = tuple(name for name in preview_export._CHROME_CANDIDATES if not name.startswith("/"))
+    monkeypatch.setattr(preview_export, "_CHROME_CANDIDATES", names)
     return workspace
 
 
@@ -82,11 +86,18 @@ def test_find_executable_rejects_names_with_directories(workspace_cwd: Path) -> 
     assert configuration.find_executable("") is None
 
 
-def test_powershell_default_is_not_a_bare_name_on_windows(workspace_cwd: Path) -> None:
+def test_powershell_default_is_not_a_bare_name_on_windows(
+    workspace_cwd: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     from hwpx_automation.office.rendering.oracle import WindowsComOracle
     from hwpx_automation.office.rendering.worker import PowerShellHancomSession
 
     _plant(workspace_cwd, "powershell")
+    # POSIX has no guaranteed system PowerShell. Supply a trusted PATH entry
+    # after the workspace so choosing the planted copy still fails the test.
+    if sys.platform != "win32":
+        installed = _plant(tmp_path, "powershell")
+        monkeypatch.setenv("PATH", os.pathsep.join((str(workspace_cwd), str(tmp_path))))
     oracle_program = WindowsComOracle()._powershell
     worker_program = PowerShellHancomSession(hancom_build="test-build").powershell
     explicit = configuration.windows_powershell("powershell")
@@ -95,6 +106,8 @@ def test_powershell_default_is_not_a_bare_name_on_windows(workspace_cwd: Path) -
         assert Path(program).resolve().parent != workspace_cwd.resolve()
         if sys.platform == "win32":
             assert Path(program).is_absolute()
+        else:
+            assert Path(program) == installed
 
 
 def test_powershell_explicit_path_is_preserved(tmp_path: Path) -> None:
