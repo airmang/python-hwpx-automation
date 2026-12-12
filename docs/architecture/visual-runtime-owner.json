@@ -12,8 +12,8 @@
   "canonical": {
     "status": "canonical",
     "pythonFiles": 13,
-    "loc": 4164,
-    "manifestSha256": "77437db6e1cbc11bbaf64e4638529d3c77dcc08e2dae17af52d853ba7012389f",
+    "loc": 4167,
+    "manifestSha256": "6c755021a1001259ef8e250cac1496c52dcaf1c925071e23f6d5a25ce46a0889",
     "nomenclatureRefrozenFrom": {
       "loc": 2704,
       "manifestSha256": "9587ff0e479f7d221e5202a51ee3635293794a16272e1e89a68b9a3dfd1e7676",
@@ -89,6 +89,11 @@
       "loc": 4037,
       "manifestSha256": "564ea9908cf30de14b53ac213304739ef79849231d42ae7a6c5b8632956e083e",
       "reason": "What the render worker owns is released by its owner on every way out: the macOS desktop lock is one per user whatever TMPDIR says (_user_temp_folder), the watchdog ends or quarantines a render on every exit from its wait including a failing cancellation check (CANCEL_CHECK_FAILED), and every Windows COM run, the open check included, records its own Hancom and ends it on a timeout (_run_com_script). Historical core source receipts unchanged."
+    },
+    "tableNoticesRefrozenFrom": {
+      "loc": 4164,
+      "manifestSha256": "77437db6e1cbc11bbaf64e4638529d3c77dcc08e2dae17af52d853ba7012389f",
+      "reason": "Forward the original table overflow notices from the save receipt to the automation report."
     }
   },
   "packageFiles": [

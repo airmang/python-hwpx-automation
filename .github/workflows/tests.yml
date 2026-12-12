@@ -37,6 +37,49 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: python scripts/check_current_public_remote.py
 
+  # Exercise unreleased edit behavior separately from the supported release matrix.
+  # Advance this pin deliberately when the corresponding core changes.
+  edit-compatibility:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: python-hwpx-automation
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: airmang/python-hwpx
+          ref: 2ebb7c578b9be98a38d018b30d45e39ca7a14a55
+          path: python-hwpx
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Install candidate core and automation
+        working-directory: python-hwpx-automation
+        run: python -m pip install -e ../python-hwpx -e ".[mcp,oracle,test]"
+      - name: Verify table flow, rollback, composition and warning delivery
+        working-directory: python-hwpx-automation
+        run: |
+          python -m pytest -q -rs --junitxml=edit-results.xml \
+            tests/agent_runtime_parity/test_agent_table_page_flow.py \
+            tests/test_design_marked_profiles.py \
+            tests/test_tool_result_warnings.py
+          python - <<'PY'
+          from pathlib import Path
+          from xml.etree import ElementTree
+          import hwpx
+
+          if not Path(hwpx.__file__).resolve().is_relative_to(Path("../python-hwpx").resolve()):
+              raise SystemExit("The candidate core checkout was not imported")
+          cases = ElementTree.parse("edit-results.xml").findall(".//testcase")
+          skipped = [case.get("name") for case in cases if case.find("skipped") is not None]
+          if not cases or skipped:
+              raise SystemExit(f"Expected all candidate tests to run, skipped {skipped}")
+          print(f"All {len(cases)} edit compatibility tests ran against the candidate core")
+          PY
+
   test:
     runs-on: ubuntu-latest
     strategy:

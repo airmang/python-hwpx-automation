@@ -100,10 +100,11 @@ python-hwpx 7.0 시그니처:
 
 **표를 채운 뒤 저장 전에 쪽 넘침을 바로잡는다.** 새 표는 글자처럼 취급(`treat_as_char`)이라, 양식의
 "나누지 않음"(`page_split == "NONE"`) 표처럼 한 쪽보다 길어지면 한/글이 다음 쪽으로 넘기지 않고 아래를 자른다.
-`doc.tables.fix_page_overflow()`가 있으면(python-hwpx 7.1부터) 저장 전에 부른다: 잘릴 본문 표만 골라 흐르게
-고치고 고친 표를 돌려준다. 없는 판에서는 잘릴 표마다 `table.set_treat_as_char(False)`, `table.page_split = "CELL"`을
-둘 다 준다(하나만 바꾸면 여전히 잘린다). MCP로 저장하면 자동으로 고쳐지고 결과 `warnings`에
-`table-page-overflow-fixed`가 남는다. 잘린 채 넘기지 않는다.
+원본을 연 객체에서 편집을 마치고 저장하기 전에 `doc.tables.fix_page_overflow(scope="edited")`를 부른다.
+처음부터 넘치던 표는 보존하고 새로 넘친 표만 고친다. 중간 파일을 다시 열면 비교 기준이 달라진다.
+`scope`를 지원하지 않는 버전에서는 배치를 유지하고 마지막 행을 확인한다. 인자 없는 호출은 원본의 넘침까지
+고치므로 사용자가 전체 보정을 요청한 경우에만 쓴다. 기본 `save()`는 경고만 한다. MCP의
+`table-page-overflow-fixed`는 보정한 표를 뜻한다. 남은 경고와 실제 한/글에서 마지막 행도 확인한다.
 
 주의:
 

@@ -288,7 +288,12 @@ def test_windows_lock_falls_back_to_the_user_temporary_folder(
 
 @pytest.mark.skipif(sys.platform == "win32", reason="the POSIX lock path")
 def test_posix_lock_path_is_unchanged() -> None:
-    assert _REAL_LOCK_PATH() == Path(tempfile.gettempdir()) / f"hwpx-hancom-gui-{os.getuid()}.lock"
+    # On Darwin the per-user lock must survive different process TMPDIRs.
+    folder = Path(tempfile.gettempdir())
+    if sys.platform == "darwin":
+        system = subprocess.check_output(["/usr/bin/getconf", "DARWIN_USER_TEMP_DIR"], text=True)
+        folder = Path(system.strip())
+    assert _REAL_LOCK_PATH() == folder / f"hwpx-hancom-gui-{os.getuid()}.lock"
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="Windows creates the lock folder")
