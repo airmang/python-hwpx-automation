@@ -155,9 +155,9 @@ deprecated/replacement로 표시한 이름은 root router에 다시 올리지 �
 - 원본을 직접 덮어쓰지 않는다.
 - 채움 값에 `<`, `>` 같은 XML 조각을 넣지 않는다.
 - 채운 표가 한 쪽보다 길어지면 한/글이 아래를 자른다(글자처럼 취급하거나 "나누지 않음" 표). MCP 저장과
-  `apply_document_commands`는 그런 표를 흐르게 고치고 알린다(`warnings`의 `table-page-overflow-fixed`,
-  `verificationReport.tablePageFlow.fixed`). 엔진을 직접 쓰면 저장 전에 `doc.tables.fix_page_overflow()`를 부른다
-  ([api](api.md)). 잘린 표를 그대로 넘기지 않는다.
+  `apply_document_commands`는 새로 넘친 표만 고치고 알린다(`warnings`의 `table-page-overflow-fixed`,
+  `verificationReport.tablePageFlow.fixed`). 엔진을 직접 쓰면 저장 전에 `doc.tables.fix_page_overflow(scope="edited")`를 부른다
+  ([api](api.md)). 원래 넘치던 표는 배치를 유지하고 알린다. 구버전에서는 전체 보정을 대신 호출하지 않는다.
 - 채운 칸의 문단 모양에 개요·번호·글머리표가 걸려 있으면 한/글은 값 앞에 `가)`·`1)` 같은 번호를 그린다(텍스트
   추출에는 안 보인다). 저장 결과 `warnings`의 `fill-target-numbered`와 `verificationReport.numberedFillTargets`가
   알려 준다. 인적사항·주소·연락처처럼 번호가 필요 없는 칸이면 그 문단에 `set listHead "none"`(제안 명령

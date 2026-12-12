@@ -25,6 +25,7 @@ import pytest
 import hwpx
 from hwpx._document import persistence
 from hwpx.hwp5.errors import Hwp5ConversionReport
+from hwpx.opc import package
 import hwpx_automation.server as server
 from hwpx_automation import quality as quality_contract
 from hwpx_automation.upstream import HwpxDocument
@@ -82,6 +83,11 @@ def test_every_python_hwpx_warning_is_listed_with_the_tool_that_reaches_it() -> 
     expected = {name: count for name, (count, _how) in CORE_WARNING_SITES.items()}
     if hasattr(persistence, "_later_section_settings_notices"):  # python-hwpx#912: the save keeps the settings
         expected["_document/persistence.py"] -= 1
+    if hasattr(package, "PASSWORD_DROPPED_NOTICE"):
+        # Both doc.save and package.save warn on writing a password-opened
+        # document without encryption. Only doc.save is used by writing tools.
+        expected["opc/package.py"] += 1
+        expected["_document/persistence.py"] += 1
     assert _core_warning_counts() == expected
 
 

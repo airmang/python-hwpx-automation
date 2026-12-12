@@ -1833,7 +1833,7 @@ def _apply_document_commands(
                 )
 
             _call_fault(fault_injector, "before_serialize")
-            # A table Hancom would cut at a page end runs across pages instead (tablePageFlow.fixed).
+            # Preserve pre-existing overflow. Failed batches discard this whole candidate.
             flowed = flow_tables_cut_at_page_end(document) or []
             stamp_save_dates(document)  # Hangul's save dates: ModifiedDate now, CreatedDate kept
             candidate_data = document.to_bytes()
