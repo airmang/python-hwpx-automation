@@ -1,42 +1,17 @@
 from __future__ import annotations
 
-import pytest
-
-import hwpx_automation.quality_generation as quality_generation_module
 from hwpx_automation import server
 from hwpx_automation.fastmcp_adapter import snapshot_runtime_tools
 
 
 def test_quality_generation_tools_are_removed_from_the_mcp_surface() -> None:
     # The analyze_quality_generation/apply_quality_generation MCP tools were
-    # removed at the 5.0.0 major boundary (S-091). The generation engine lives on
-    # in hwpx_automation.quality_generation (exercised directly below); the
-    # replacement product path is create_document_from_plan + inspect_document_quality.
+    # removed at the 5.0.0 major boundary (S-091) and the generation engine with
+    # them; the replacement product path is create_document_from_plan + inspect_document_quality.
     names = set(snapshot_runtime_tools(server.mcp))
 
     assert "analyze_quality_generation" not in names
     assert "apply_quality_generation" not in names
-
-
-def test_quality_generation_validation_fails_closed_without_package_validator(
-    tmp_path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    target = tmp_path / "generated.hwpx"
-    server.create_document(str(target))
-    monkeypatch.setattr(quality_generation_module, "validate_package", None, raising=False)
-    monkeypatch.setattr(
-        quality_generation_module,
-        "_PACKAGE_VALIDATOR_IMPORT_ERROR",
-        ImportError("missing package validator"),
-        raising=False,
-    )
-
-    validation = quality_generation_module._runtime_validation(str(target))
-
-    assert validation["validate_package"]["ok"] is False
-    assert "python-hwpx>=2.10.3 is required" in validation["validate_package"]["errors"][0]
-    assert validation["openSafety"]["ok"] is True
 
 
 def test_mcp_inspect_operating_plan_quality_supports_file_only_path(tmp_path) -> None:
