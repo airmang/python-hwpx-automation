@@ -59,13 +59,14 @@ jobs:
       - name: Install candidate core and automation
         working-directory: python-hwpx-automation
         run: python -m pip install -e ../python-hwpx -e ".[mcp,oracle,test]"
-      - name: Verify table flow, rollback, composition and warning delivery
+      - name: Verify table flow, rollback, composition, evaluation-plan titles and warnings
         working-directory: python-hwpx-automation
         run: |
           python -m pytest -q -rs --junitxml=edit-results.xml \
             tests/agent_runtime_parity/test_agent_table_page_flow.py \
             tests/test_design_marked_profiles.py \
-            tests/test_tool_result_warnings.py
+            tests/test_tool_result_warnings.py \
+            tests/test_evalplan_runtime_parity.py
           python - <<'PY'
           from pathlib import Path
           from xml.etree import ElementTree

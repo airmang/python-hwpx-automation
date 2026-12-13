@@ -11,17 +11,17 @@
   },
   "canonical": {
     "pythonFiles": 2,
-    "loc": 3874,
-    "manifestSha256": "4aafa8a1cb182de255ce2d28d9525b0d9af671c490793146064f6791304bd4b8",
+    "loc": 3917,
+    "manifestSha256": "e563976ea469ace2e8bcc8fa5c794af0e1ef5132fd4c1618512b137716ea7f0b",
     "nomenclatureRefrozenFrom": {
       "loc": 2833,
       "manifestSha256": "ba65da4b137cc6b9737b3a44f9a84fbdd04787454f47fa7d8ab3a86533f75e3a",
       "reason": "Canonical product ownership wording changed from MCP to automation; behavior is unchanged."
     },
     "refrozenFrom": {
-      "loc": 3758,
-      "manifestSha256": "77405876efb26c4c5112c9e5fd16b0e8b3958b4aace345ca57be6743011d76bc",
-      "reason": "평가계획 제목 채움 결과 확인과 빈 누름틀 쌍 및 장식 개체 보존"
+      "loc": 3874,
+      "manifestSha256": "4aafa8a1cb182de255ce2d28d9525b0d9af671c490793146064f6791304bd4b8",
+      "reason": "평가계획 제목 표와 누름틀 대상 검증 및 최종 결과 재확인"
     }
   },
   "packageFiles": [

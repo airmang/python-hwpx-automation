@@ -414,3 +414,83 @@ def test_title_cleanup_never_consumes_an_unrelated_or_broken_field(change: str) 
     source = rewrite_package_parts(data, {path: altered})
     with pytest.raises(ValueError, match="title"):
         canonical.finalize_evalplan(source, canonical.EvalPlanContent(title="changed"))
+
+
+def _plain_table(text: str, size: int = 1) -> bytes:
+    with hwpx.HwpxDocument.new() as doc:
+        doc.add_table(size, size).cell(0, 0).text = text
+        return doc.to_bytes()
+
+
+_PLAIN_TITLE = "2026학년도 1학기 3학년 과학 평가계획"
+
+
+@pytest.mark.parametrize(("label", "size"), [
+    ("담당자", 2), ("담당자", 1), ("평가계획 담당자", 1),
+    ("", 1), (_PLAIN_TITLE, 2), ("평가계획", 1),
+])
+def test_unrelated_first_cell_is_refused_before_writing(
+    label: str, size: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import hwpx.table_patch as patch
+
+    data = _plain_table(label, size)
+    monkeypatch.setattr(patch, "fill_cells", lambda *a, **kw: pytest.fail("wrong target"))
+    with pytest.raises(ValueError, match="title"):
+        canonical.finalize_evalplan(data, canonical.EvalPlanContent(title="changed"))
+
+
+def test_plain_heading_is_recognised_and_the_result_is_read_back() -> None:
+    title = "2026학년도 2학기 3학년 과학 평가계획"
+    result, report = canonical.finalize_evalplan(_plain_table(_PLAIN_TITLE), canonical.EvalPlanContent(title=title))
+    assert report["title"] is True
+    with hwpx.HwpxDocument.open(result) as doc:
+        assert doc.tables[0].cell(0, 0).text == title
+
+
+def test_no_success_when_title_fill_was_skipped(monkeypatch: pytest.MonkeyPatch) -> None:
+    from types import SimpleNamespace
+
+    data = _plain_table(_PLAIN_TITLE)
+    monkeypatch.setattr(canonical, "_patch", lambda *a, **kw: SimpleNamespace(data=data, open_safety={"ok": True}))
+    with pytest.raises(ValueError, match="title did not match"):
+        canonical.finalize_evalplan(data, canonical.EvalPlanContent(title="changed"))
+
+
+@pytest.mark.parametrize("name", ["", "other"])
+def test_single_title_field_without_decoration_is_never_consumed(name: str) -> None:
+    from hwpx.patch import rewrite_package_parts
+    from hwpx.table_patch import section_parts
+
+    data = _plain_table(_PLAIN_TITLE)
+    path = "Contents/section0.xml"
+    old = f"<hp:t>{_PLAIN_TITLE}</hp:t>"
+    replacement = (
+        f'<hp:ctrl><hp:fieldBegin id="32" type="CLICK_HERE" name="{name}" dirty="1" fieldid="11"/></hp:ctrl>'
+        + old + '<hp:ctrl><hp:fieldEnd beginIDRef="32" fieldid="11"/></hp:ctrl>'
+    )
+    section = section_parts(data)[path]
+    assert section.count(old.encode()) == 1
+    source = rewrite_package_parts(data, {path: section.replace(old.encode(), replacement.encode())})
+    with pytest.raises(ValueError, match="title"):
+        canonical.finalize_evalplan(source, canonical.EvalPlanContent(title="changed"))
+
+
+def test_competing_headings_are_not_resolved_by_table_order() -> None:
+    with hwpx.HwpxDocument.new() as doc:
+        for subject in ("과학", "수학"):
+            doc.add_table(1, 1).cell(0, 0).text = _PLAIN_TITLE.replace("과학", subject)
+        source = doc.to_bytes()
+    with pytest.raises(ValueError, match="title"):
+        canonical.finalize_evalplan(source, canonical.EvalPlanContent(title="changed"))
+
+
+def test_final_cleanup_cannot_silently_undo_the_title(monkeypatch: pytest.MonkeyPatch) -> None:
+    from types import SimpleNamespace
+    from hwpx import table_patch
+
+    source = _plain_table(_PLAIN_TITLE)
+    monkeypatch.setattr(table_patch, "strip_trailing_table_captions",
+                        lambda data: SimpleNamespace(data=source, applied=()))
+    with pytest.raises(ValueError, match="Final evaluation-plan title"):
+        canonical.finalize_evalplan(source, canonical.EvalPlanContent(title="changed"))

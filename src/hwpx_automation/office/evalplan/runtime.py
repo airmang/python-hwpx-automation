@@ -3143,24 +3143,42 @@ def _title_bounds(data: bytes) -> tuple[bytes, int, int]:
     spans = iter_table_spans(section)
     if not spans:
         raise ValueError("Missing evaluation-plan title table")
-    part, _, grid, _ = _grid_of(data, 0)
-    if part != path or (0, 0) not in grid:
+    part, _, grid, layout = _grid_of(data, 0)
+    if (part != path or not layout.ok or (layout.row_count, layout.col_count) != (1, 1)
+            or set(grid) != {(0, 0)}):
         raise ValueError("Missing evaluation-plan title cell")
     cell = grid[0, 0]
     return section, spans[0][0] + cell.start, spans[0][0] + cell.end
 
 
-def _title_controls(section: bytes, cell: bytes) -> list[bytes]:
-    """Only the blank form's anonymous grade and subject slots may be retired together."""
+_PLAN_HEADING = re.compile(r"[0-9]{4}학년도[0-9]+학기[0-9*]+학년.+평가계획")
+
+
+def _title_cell(section: bytes, title: str) -> Any:
+    """Verify the actual target before passing any title edit to the core."""
     from hwpx.opc.security import parse_xml_stdlib
 
-    if b"fieldBegin" not in cell and b"fieldEnd" not in cell:
-        return []
-    # Parse the actual grid cell with the section's namespace declarations.
-    opening = re.search(rb"<hs:sec\b[^>]*>", section)
-    if opening is None:
-        raise ValueError("Unexpected evaluation-plan title namespace")
-    first = parse_xml_stdlib(opening.group() + cell + b"</hs:sec>")[0]
+    if not title.strip():
+        raise ValueError("Empty evaluation-plan title")
+    root = parse_xml_stdlib(section)
+    first_table = root.find(".//{*}tbl")
+    candidates = []
+    for table in root.findall("./{*}p/{*}run/{*}tbl"):
+        if table.get("rowCnt") != "1" or table.get("colCnt") != "1":
+            continue
+        text = "".join(t.text or "" for t in table.findall(".//{*}t"))
+        if _PLAN_HEADING.fullmatch("".join(text.split())):
+            candidates.append(table)
+    if len(candidates) != 1 or candidates[0] is not first_table:
+        raise ValueError("Missing or ambiguous evaluation-plan title")
+    cells = candidates[0].findall("./{*}tr/{*}tc")
+    if len(cells) != 1:
+        raise ValueError("Invalid evaluation-plan title cell")
+    return cells[0]
+
+
+def _title_controls(first: Any, cell: bytes) -> list[bytes]:
+    """Preserve both anonymous fields or reject the target before writing."""
     paras = first.findall("./{*}subList/{*}p")
     fields = first.findall("./{*}subList/{*}p/{*}run/{*}ctrl/*")
     names = [node.tag.rsplit("}", 1)[-1] for node in fields]
@@ -3173,10 +3191,13 @@ def _title_controls(section: bytes, cell: bytes) -> list[bytes]:
                 or begin.get("fieldid") != close.get("fieldid")):
             raise ValueError("Unpaired evaluation-plan title field")
         ids.add(key)
-    if len(fields) == 2 and not first.findall(".//{*}container"):
-        return []  # Keep the ordinary core path for a single field.
+    if len(paras) != 1 or len(first.findall(".//{*}p")) != 1:
+        raise ValueError("Unexpected evaluation-plan title paragraphs")
+    if not fields and not first.findall(".//{*}ctrl"):
+        _check_title_template(paras[0], plain=True)
+        return []
     controls = re.findall(rb"<hp:ctrl>.*?</hp:ctrl>", cell, re.S)
-    if (len(paras) != 1 or len(controls) != 4 or len(fields) != 4
+    if (len(controls) != 4 or len(fields) != 4
             or len(first.findall(".//{*}ctrl")) != 4
             or any(n.get("type") != "CLICK_HERE" or n.get("name") or n.get("dirty") != "1"
                    for n in fields[::2])):
@@ -3185,7 +3206,7 @@ def _title_controls(section: bytes, cell: bytes) -> list[bytes]:
     return controls
 
 
-def _check_title_template(para: Any) -> None:
+def _check_title_template(para: Any, *, plain: bool = False) -> None:
     groups = [""]
     for item in para.findall("./{*}run/*"):
         tag = item.tag.rsplit("}", 1)[-1]
@@ -3195,7 +3216,14 @@ def _check_title_template(para: Any) -> None:
             groups[-1] += item.text or ""
         elif tag != "container" or item.find(".//{*}t") is not None:
             raise ValueError("Unexpected content in evaluation-plan title")
-    if (len(groups) != 5 or not groups[0].strip() or not re.fullmatch(r"[0-9*]+", groups[1])
+    # Position alone is not evidence, even for a heading without fields.
+    heading = "".join("".join(groups).split())
+    if not _PLAN_HEADING.fullmatch(heading):
+        raise ValueError("Unrecognised evaluation-plan title")
+    if plain:
+        return
+    if (len(groups) != 5 or not re.fullmatch(r"[0-9]{4}학년도[0-9]+학기", "".join(groups[0].split()))
+            or not re.fullmatch(r"[0-9*]+", groups[1])
             or groups[2].strip() != "학년" or not re.fullmatch(r"[*]+", groups[3])
             or "평가계획" not in "".join(groups[4].split())):
         raise ValueError("Not a blank evaluation-plan title")
@@ -3218,7 +3246,7 @@ def _fill_final_cells(data: bytes, cells: list[dict[str, Any]], title: str) -> b
     path = "Contents/section0.xml"
     section, start, end = _title_bounds(data)
     original = section[start:end]
-    controls = _title_controls(section, original)
+    controls = _title_controls(_title_cell(section, title), original)
     slots = [f"<!--evalplan-title-{i}-->".encode() for i in range(len(controls))]
     if controls:
         warnings.warn("ref-form-range-replaced: check the finalized title and its empty form fields",
@@ -3254,6 +3282,10 @@ def _fill_final_cells(data: bytes, cells: list[dict[str, Any]], title: str) -> b
 def finalize_evalplan(data: bytes, content: EvalPlanContent) -> tuple[bytes, dict[str, Any]]:
     """Deterministic post-fill cleanup: turn a *filled* donor 평가계획 form into a
     submittable 채움본 without a bespoke driver script.
+
+    A requested title requires a single-cell heading with an academic term,
+    grade and plan label in the first table. Unrecognised targets and partial
+    or occupied title fields raise ValueError before filling.
 
     Runs the recipe's mechanical steps -- fill the title / teacher / 정의적 cells,
     prune the donor's instruction scaffolding and orphaned sample headings (bounded
@@ -3400,7 +3432,6 @@ def finalize_evalplan(data: bytes, content: EvalPlanContent) -> tuple[bytes, dic
         report["affective_rows"] = min(len(aff), 3)
     if cells:
         data = _fill_final_cells(data, cells, content.title) if content.title else _patch(fill_cells, data, cells).data
-        report["title"] = bool(content.title)
     data = _tidy_affective(data, aff_ti if aff else None)
     data = _set_heading_texts(data, retitles, captions, report)
     if content.teacher:
@@ -3437,7 +3468,19 @@ def finalize_evalplan(data: bytes, content: EvalPlanContent) -> tuple[bytes, dic
     report["captions"] = len(cap.applied)
     # a (**) slot the MD gave no text for stays -- named here, never silently left
     report["placeholders_left"] = _placeholder_paragraphs(data)
+    report["title"] = _verified_final_title(data, content.title)
     return data, report
+
+
+def _verified_final_title(data: bytes, title: str) -> bool:
+    from hwpx.table_patch import table_text
+
+    if not title:
+        return False
+    section, start, end = _title_bounds(data)
+    if table_text(section[start:end]).strip() != title.strip():
+        raise ValueError("Final evaluation-plan title did not match the requested text")
+    return True
 
 
 def _unkept_cut_labels(texts: list[str], has_tbl: list[bool]) -> list[int]:
