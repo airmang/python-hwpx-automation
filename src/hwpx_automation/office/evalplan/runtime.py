@@ -3135,6 +3135,122 @@ def _md_row_cells(
     return out
 
 
+def _title_bounds(data: bytes) -> tuple[bytes, int, int]:
+    from hwpx.table_patch import iter_table_spans, section_parts
+
+    path = "Contents/section0.xml"
+    section = section_parts(data).get(path, b"")
+    spans = iter_table_spans(section)
+    if not spans:
+        raise ValueError("Missing evaluation-plan title table")
+    part, _, grid, _ = _grid_of(data, 0)
+    if part != path or (0, 0) not in grid:
+        raise ValueError("Missing evaluation-plan title cell")
+    cell = grid[0, 0]
+    return section, spans[0][0] + cell.start, spans[0][0] + cell.end
+
+
+def _title_controls(section: bytes, cell: bytes) -> list[bytes]:
+    """Only the blank form's anonymous grade and subject slots may be retired together."""
+    from hwpx.opc.security import parse_xml_stdlib
+
+    if b"fieldBegin" not in cell and b"fieldEnd" not in cell:
+        return []
+    # Parse the actual grid cell with the section's namespace declarations.
+    opening = re.search(rb"<hs:sec\b[^>]*>", section)
+    if opening is None:
+        raise ValueError("Unexpected evaluation-plan title namespace")
+    first = parse_xml_stdlib(opening.group() + cell + b"</hs:sec>")[0]
+    paras = first.findall("./{*}subList/{*}p")
+    fields = first.findall("./{*}subList/{*}p/{*}run/{*}ctrl/*")
+    names = [node.tag.rsplit("}", 1)[-1] for node in fields]
+    if names != ["fieldBegin", "fieldEnd"] * (len(fields) // 2):
+        raise ValueError("Unpaired evaluation-plan title field")
+    ids: set[str] = set()
+    for begin, close in zip(fields[::2], fields[1::2]):
+        key = begin.get("id")
+        if (not key or key in ids or key != close.get("beginIDRef")
+                or begin.get("fieldid") != close.get("fieldid")):
+            raise ValueError("Unpaired evaluation-plan title field")
+        ids.add(key)
+    if len(fields) == 2 and not first.findall(".//{*}container"):
+        return []  # Keep the ordinary core path for a single field.
+    controls = re.findall(rb"<hp:ctrl>.*?</hp:ctrl>", cell, re.S)
+    if (len(paras) != 1 or len(controls) != 4 or len(fields) != 4
+            or len(first.findall(".//{*}ctrl")) != 4
+            or any(n.get("type") != "CLICK_HERE" or n.get("name") or n.get("dirty") != "1"
+                   for n in fields[::2])):
+        raise ValueError("Unsupported evaluation-plan title controls")
+    _check_title_template(paras[0])
+    return controls
+
+
+def _check_title_template(para: Any) -> None:
+    groups = [""]
+    for item in para.findall("./{*}run/*"):
+        tag = item.tag.rsplit("}", 1)[-1]
+        if tag == "ctrl":
+            groups.append("")
+        elif tag == "t" and all(child.tag.endswith("}fwSpace") and not child.tail for child in item):
+            groups[-1] += item.text or ""
+        elif tag != "container" or item.find(".//{*}t") is not None:
+            raise ValueError("Unexpected content in evaluation-plan title")
+    if (len(groups) != 5 or not groups[0].strip() or not re.fullmatch(r"[0-9*]+", groups[1])
+            or groups[2].strip() != "학년" or not re.fullmatch(r"[*]+", groups[3])
+            or "평가계획" not in "".join(groups[4].split())):
+        raise ValueError("Not a blank evaluation-plan title")
+
+
+def _title_skeleton(cell: bytes) -> bytes:
+    """Only direct text, fitted font references and the line cache can change."""
+    cell = re.sub(rb"<hp:t>[^<]*</hp:t>", b"<hp:t/>", cell.replace(b"<hp:fwSpace/>", b""))
+    cell = re.sub(rb'<hp:run charPrIDRef="[0-9]+"', b"<hp:run", cell)
+    return re.sub(rb"<hp:linesegarray>.*?</hp:linesegarray>", b"", cell, flags=re.S)
+
+
+def _fill_final_cells(data: bytes, cells: list[dict[str, Any]], title: str) -> bytes:
+    """Fit the heading outside its two empty fields. Other cells use ordinary batch filling."""
+    import warnings
+
+    from hwpx.patch import rewrite_package_parts
+    from hwpx.table_patch import fill_cells, table_text
+
+    path = "Contents/section0.xml"
+    section, start, end = _title_bounds(data)
+    original = section[start:end]
+    controls = _title_controls(section, original)
+    slots = [f"<!--evalplan-title-{i}-->".encode() for i in range(len(controls))]
+    if controls:
+        warnings.warn("ref-form-range-replaced: check the finalized title and its empty form fields",
+                      UserWarning, stacklevel=2)
+        # Preserve each control's exact location while fitting the display text.
+        # No intermediate package is returned or saved.
+        cell = original
+        for slot, ctrl in zip(slots, controls):
+            if slot in section:
+                raise ValueError("Conflicting title slot")
+            cell = cell.replace(ctrl, slot, 1)
+        data = rewrite_package_parts(data, {path: section[:start] + cell + section[end:]})
+
+    fill = _patch(fill_cells, data, cells)
+    if not fill.open_safety.get("ok"):
+        raise ValueError("Evaluation-plan title failed the open-safety check")
+    section, start, end = _title_bounds(fill.data)
+    cell = section[start:end]
+    if table_text(cell).strip() != title.strip():
+        raise ValueError("Evaluation-plan title did not match the requested text")
+    if not controls:
+        return fill.data
+    for slot, ctrl in zip(slots, controls):
+        if cell.count(slot) != 1:
+            raise ValueError("Missing title field position")
+        cell = cell.replace(slot, ctrl)
+    if (_title_skeleton(cell) != _title_skeleton(original)
+            or table_text(cell[:cell.index(controls[0])]).strip() != title.strip()):
+        raise ValueError("Evaluation-plan title moved a field or a decoration")
+    return rewrite_package_parts(fill.data, {path: section[:start] + cell + section[end:]})
+
+
 def finalize_evalplan(data: bytes, content: EvalPlanContent) -> tuple[bytes, dict[str, Any]]:
     """Deterministic post-fill cleanup: turn a *filled* donor 평가계획 form into a
     submittable 채움본 without a bespoke driver script.
@@ -3270,7 +3386,6 @@ def finalize_evalplan(data: bytes, content: EvalPlanContent) -> tuple[bytes, dic
     if content.title:
         # one line, as the form's title is (a long subject name shrinks, never wraps)
         cells.append({"table_index": 0, "row": 0, "col": 0, "text": content.title, "max_lines": 1})
-        report["title"] = True
     # §8 정의적 능력 평가 표: replace the donor sample with the MD's 측면 rows (1:1).
     aff = re.findall(
         r"(\S+적 측면\([^)]*\))\s*[:：]\s*(.+?)(?=\s*-\s*\S+적 측면|$)", content.affective or ""
@@ -3284,7 +3399,8 @@ def finalize_evalplan(data: bytes, content: EvalPlanContent) -> tuple[bytes, dic
             cells.append({"table_index": aff_ti, "row": r, "col": 1, "text": desc.strip(), "max_lines": 4})
         report["affective_rows"] = min(len(aff), 3)
     if cells:
-        data = _patch(fill_cells, data, cells).data
+        data = _fill_final_cells(data, cells, content.title) if content.title else _patch(fill_cells, data, cells).data
+        report["title"] = bool(content.title)
     data = _tidy_affective(data, aff_ti if aff else None)
     data = _set_heading_texts(data, retitles, captions, report)
     if content.teacher:

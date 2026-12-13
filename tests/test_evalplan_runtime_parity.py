@@ -361,3 +361,56 @@ def test_missing_input_refusal_matches_frozen_core() -> None:
         GOLDEN["missingInputError"]["type"],
         GOLDEN["missingInputError"]["message"],
     )
+
+
+@pytest.mark.parametrize("blank", [BLANK_3HAK, BLANK_3HAK.with_name("blank_form_1-2hak.hwpx")])
+def test_clean_title_keeps_anonymous_form_pairs_and_reports_the_written_text(blank: Path) -> None:
+    import re
+
+    if not blank.is_file():
+        pytest.skip("public evaluation-plan blank fixture is unavailable")
+
+    def raw_cell(data: bytes) -> bytes:
+        _, table, grid, _ = canonical._grid_of(data, 0)
+        cell = grid[0, 0]
+        return table[cell.start:cell.end]
+
+    content = canonical.EvalPlanContent(title="2026학년도 2학기 3학년 「국어 & 수학」 평가계획")
+    source = blank.read_bytes()
+    with pytest.warns(UserWarning, match="ref-form-range-replaced"):
+        output, report = canonical.finalize_evalplan(source, content)
+    assert report["title"]
+    before, after = raw_cell(source), raw_cell(output)
+    for tag, count in [(b"ctrl", 4), (b"container", 2)]:
+        pattern = rb"<hp:" + tag + rb"[^>]*>.*?</hp:" + tag + rb">"
+        original = re.findall(pattern, before, re.S)
+        assert len(original) == count
+        assert re.findall(pattern, after, re.S) == original
+    assert re.findall(rb"<hp:t>([^<]+)</hp:t>", after) == [content.title.replace("&", "&amp;").encode()]
+    assert after.index(b"2026") < after.index(b"<hp:fieldBegin")
+
+
+@pytest.mark.skipif(not BLANK_3HAK.is_file(), reason="public evaluation-plan blank fixture is unavailable")
+@pytest.mark.parametrize("change", ["unpaired", "named", "occupied", "missing-slot"])
+def test_title_cleanup_never_consumes_an_unrelated_or_broken_field(change: str) -> None:
+    from hwpx.patch import rewrite_package_parts
+    from hwpx.table_patch import section_parts
+
+    data = BLANK_3HAK.read_bytes()
+    path = "Contents/section0.xml"
+    section = section_parts(data)[path]
+    if change == "missing-slot":
+        import re
+
+        pairs = re.findall(rb"<hp:ctrl><hp:field(?:Begin|End).*?</hp:ctrl>", section, re.S)
+        altered = section.replace(pairs[2], b"", 1).replace(pairs[3], b"", 1)
+    elif change == "unpaired":
+        altered = section.replace(b'beginIDRef="', b'beginIDRef="9', 1)
+    elif change == "occupied":
+        altered = section.replace(b"<hp:t>**</hp:t>", b"<hp:t>other</hp:t>", 1)
+    else:
+        altered = section.replace(b'type="CLICK_HERE" name=""', b'type="CLICK_HERE" name="other"', 1)
+    assert altered != section
+    source = rewrite_package_parts(data, {path: altered})
+    with pytest.raises(ValueError, match="title"):
+        canonical.finalize_evalplan(source, canonical.EvalPlanContent(title="changed"))
