@@ -280,7 +280,7 @@ def test_evalplan_required_render_failure_publishes_nothing(tmp_path, monkeypatc
     assert not output.exists()
 
 
-def test_clean_title_warning_reaches_each_mcp_call_and_refusal_preserves_output(tmp_path):
+def test_clean_title_warning_reaches_each_mcp_call_and_refusal_preserves_output(tmp_path, monkeypatch):
     import asyncio
     import json
 
@@ -307,6 +307,22 @@ def test_clean_title_warning_reaches_each_mcp_call_and_refusal_preserves_output(
         assert text["warnings"] == lines
     assert blank.read_bytes() == BLANK.read_bytes()
     before = target.read_bytes()
+    # MCP sanitizes ValueError messages. Observe the real refusal before masking.
+    from hwpx_automation.office import evalplan
+
+    fill = evalplan.fill_evalplan
+    refusals = []
+
+    def observe_fill(*args, **kwargs):
+        try:
+            return fill(*args, **kwargs)
+        except ValueError as exc:
+            refusals.append(str(exc))
+            raise
+
+    monkeypatch.setattr(evalplan, "fill_evalplan", observe_fill)
     rejected = call(target)
     assert isinstance(rejected, mcp_types.ErrorData), rejected
+    assert rejected.data["errorCode"] == "INVALID_ARGUMENT"
+    assert refusals == ["Not a blank evaluation-plan title"]
     assert target.read_bytes() == before

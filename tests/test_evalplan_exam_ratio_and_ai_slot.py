@@ -60,8 +60,9 @@ PLAIN_S10 = """### 10. 평가 유의사항
 """
 
 
-def _md(s6: str, s10: str) -> str:
-    return f"""# 2026학년도 2학기 2학년 「합성과목」 교수학습운영 및 평가계획
+def _md(blank: Path, s6: str, s10: str) -> str:
+    grade = 3 if blank == BLANK_3 else 2
+    return f"""# 2026학년도 2학기 {grade}학년 「합성과목」 교수학습운영 및 평가계획
 
 > 담당교사: 홍길동
 
@@ -151,7 +152,7 @@ def _paragraph_texts(data: bytes) -> list[str]:
     [pytest.param(BLANK_12, [2, 3, 5], [4], id="1-2hak"), pytest.param(BLANK_3, [2], [1], id="3hak")],
 )
 def test_exam_subject_keeps_the_exam_column_it_names(blank: Path, drop: list[int], keep: list[int]) -> None:
-    plan = plan_structural_ops(blank, parse_review_md(_md(EXAM_S6, PLAIN_S10)))
+    plan = plan_structural_ops(blank, parse_review_md(_md(blank, EXAM_S6, PLAIN_S10)))
     column_ops = [op for op in plan["ops"] if op["op"] == "delete_column"]
     assert [op["cols"] for op in column_ops] == [drop]
     assert any(f"keep cols {keep}" in line for line in plan["transcript"])
@@ -160,7 +161,7 @@ def test_exam_subject_keeps_the_exam_column_it_names(blank: Path, drop: list[int
 
 @pytest.mark.parametrize("blank", BLANKS)
 def test_performance_only_subject_still_drops_every_exam_column(blank: Path) -> None:
-    plan = plan_structural_ops(blank, parse_review_md(_md(PERF_ONLY_S6, PLAIN_S10)))
+    plan = plan_structural_ops(blank, parse_review_md(_md(blank, PERF_ONLY_S6, PLAIN_S10)))
     (column_op,) = [op for op in plan["ops"] if op["op"] == "delete_column"]
     assert any("100% 수행 subject" in line for line in plan["transcript"])
     assert len(column_op["cols"]) in (2, 4)
@@ -168,7 +169,7 @@ def test_performance_only_subject_still_drops_every_exam_column(blank: Path) -> 
 
 @pytest.mark.parametrize("blank", BLANKS)
 def test_exam_subject_ratio_table_carries_the_md_shares(blank: Path) -> None:
-    md = _md(EXAM_S6, PLAIN_S10)
+    md = _md(blank, EXAM_S6, PLAIN_S10)
     result = fill_evalplan(blank, parse_review_md(md), phase="all")
     assert result["content_report"]["ratio"]["skipped"] == []
     rows = _ratio_rows(result["_data"])
@@ -193,7 +194,7 @@ def test_exam_subject_ratio_table_carries_the_md_shares(blank: Path) -> None:
 
 @pytest.mark.parametrize("blank", BLANKS)
 def test_scorer_sees_the_md_shares_and_accepts_the_kept_exam_column(blank: Path, tmp_path: Path) -> None:
-    md = _md(EXAM_S6, PLAIN_S10)
+    md = _md(blank, EXAM_S6, PLAIN_S10)
     out = tmp_path / "out.hwpx"
     fill_evalplan(blank, parse_review_md(md), phase="clean", output=str(out))
 
@@ -210,7 +211,7 @@ def test_scorer_sees_the_md_shares_and_accepts_the_kept_exam_column(blank: Path,
 
 @pytest.mark.parametrize("blank", BLANKS)
 def test_clean_fills_the_ai_slot_and_drops_its_legend_and_examples(blank: Path) -> None:
-    result = fill_evalplan(blank, parse_review_md(_md(PERF_ONLY_S6, AI_S10)), phase="clean")
+    result = fill_evalplan(blank, parse_review_md(_md(blank, PERF_ONLY_S6, AI_S10)), phase="clean")
     finalize = result["content_report"]["finalize"]
     texts = _paragraph_texts(result["_data"])
 
@@ -225,7 +226,7 @@ def test_clean_fills_the_ai_slot_and_drops_its_legend_and_examples(blank: Path) 
 
 @pytest.mark.parametrize("blank", BLANKS)
 def test_clean_reports_the_ai_slot_when_the_md_gives_no_text(blank: Path) -> None:
-    result = fill_evalplan(blank, parse_review_md(_md(PERF_ONLY_S6, PLAIN_S10)), phase="clean")
+    result = fill_evalplan(blank, parse_review_md(_md(blank, PERF_ONLY_S6, PLAIN_S10)), phase="clean")
     finalize = result["content_report"]["finalize"]
     texts = _paragraph_texts(result["_data"])
 
