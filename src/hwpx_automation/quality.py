@@ -279,21 +279,22 @@ def save_through_pipeline(
         policy = quality
     from .office.rendering import hancom_save_pipeline, save_gate_report
     from .upstream import (
-        flow_tables_cut_at_page_end,
+        reversible_table_flow,
         numbered_fill_targets,
         numbered_fill_warning,
         sections_with_settings_not_first,
     )
 
     settings_not_first = sections_with_settings_not_first(document)
-    # A table Hancom would cut at a page end is made to run across pages before every write.
-    flowed = flow_tables_cut_at_page_end(document) or []
     numbered = numbered_fill_targets(document)
-    report = save_gate_report(
-        document, output_path, quality=policy, pipeline=hancom_save_pipeline()
-    )
-    if not report.ok:
-        raise QualityGateError(report)
+    with reversible_table_flow(document) as flowed:
+        report = save_gate_report(
+            document, output_path, quality=policy, pipeline=hancom_save_pipeline()
+        )
+        if not report.ok:
+            raise QualityGateError(report)
+    if flowed is None and getattr(getattr(document, "tables", None), "all", ()):
+        report.warnings.append("Scoped table correction unavailable, tables preserved (table-page-overflow-unchecked)")
     if settings_not_first:
         # python-hwpx 7.0.2 through 7.1.x move them while saving and say so in a UserWarning
         # only; after python-hwpx#912 the save keeps them. The result of the save says which
@@ -313,7 +314,7 @@ def save_through_pipeline(
         f"table {entry['tableId']!r}: Hancom would have cut it at the page end (it was treatAsChar "
         f"{'true' if entry['treatAsChar'] else 'false'}, pageSplit {entry['pageSplit']}); this save set it to "
         "run across pages (treatAsChar false, pageSplit CELL) (table-page-overflow-fixed)"
-        for entry in flowed
+        for entry in flowed or ()
     )
     report.warnings.extend(numbered_fill_warning(entry) for entry in numbered)
     return report

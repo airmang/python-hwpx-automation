@@ -323,3 +323,23 @@ def test_harvested_skeleton_keeps_a_column_definition(tmp_path: Path) -> None:
     _harvest(tmp_path)
     xml = _section_xml((tmp_path / "p" / "report" / "template.hwpx").read_bytes())
     assert "<hp:secPr" in xml and "<hp:colPr" in xml
+
+
+def test_composed_table_already_too_tall_before_follow_up_edits(tmp_path: Path) -> None:
+    import inspect
+
+    with HwpxDocument.new() as doc:
+        if "scope" not in inspect.signature(doc.tables.fix_page_overflow).parameters:
+            pytest.skip("requires scoped correction")
+    _, profile = _harvest(tmp_path)
+    lines = "\n".join(str(i) for i in range(100))
+    data, result = compose_bytes(
+        _plan({"type": "paragraph", "role": "띠", "values": {"번호": "1", "제목": lines}}),
+        profile=profile,
+    )
+    assert result.ok and any("table-page-overflow-fixed" in w for w in result.warnings)
+    with HwpxDocument.open(data) as doc:
+        table = doc.tables[0]
+        assert not table.treat_as_char and table.page_split == "CELL"
+        assert table.cell(0, 2).text == lines
+        assert doc.tables.fix_page_overflow(scope="edited") == ()

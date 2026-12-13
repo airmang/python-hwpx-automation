@@ -9,6 +9,7 @@ of the codebase has fewer direct dependencies on internal upstream details.
 from __future__ import annotations
 
 import hashlib
+import inspect
 from io import BytesIO
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -887,19 +888,66 @@ def numbered_fill_warning(entry: dict[str, Any]) -> str:
     )
 
 
-def flow_tables_cut_at_page_end(document: Any) -> list[dict[str, Any]] | None:
-    """Let each body table Hancom would cut at a page end run across pages, through python-hwpx's
-    ``doc.tables.fix_page_overflow()``; return what each fixed table was (``tableId``, ``treatAsChar``,
-    ``pageSplit`` before the fix), or ``None`` when the installed python-hwpx has no such fix."""
+def _edited_table_fix(document: Any) -> Any:
+    fix = getattr(getattr(document, "tables", None), "fix_page_overflow", None)
+    # Calling the older zero-argument API changes tables that were already cut.
+    return fix if fix is not None and "scope" in inspect.signature(fix).parameters else None
 
-    tables = getattr(document, "tables", None)
-    fix = getattr(tables, "fix_page_overflow", None)
+
+@contextmanager
+def reversible_table_flow(document: Any) -> Iterator[list[dict[str, Any]] | None]:
+    """Keep the caller's live nodes intact if saving fails after the flow edit.
+
+    Batch commands already operate on a disposable document. The ordinary
+    pipeline borrows its caller's document, and core's save checkpoint starts
+    only after we change the table and invalidate its paragraph's line cache.
+    """
+    if _edited_table_fix(document) is None:
+        yield None
+        return
+
+    clean = [section for section in document.sections if not section.dirty]
+    attributes = []
+    caches = {}
+    for table in document.tables.all:
+        node = table.element
+        attributes.append((node, "pageBreak", node.get("pageBreak")))
+        pos = node.find(f"{HP_NS}pos")
+        if pos is not None:
+            attributes.append((pos, "treatAsChar", pos.get("treatAsChar")))
+        paragraph = table.paragraph.element
+        if paragraph not in caches:
+            caches[paragraph] = [
+                (i, child) for i, child in enumerate(paragraph)
+                if str(child.tag).lower().endswith("}linesegarray")
+            ]
+    try:
+        yield flow_tables_cut_at_page_end(document)
+    except BaseException:
+        for element, key, old in attributes:
+            if old is None:
+                element.attrib.pop(key, None)
+            elif element.get(key) != old:
+                element.set(key, old)
+        for paragraph, original in caches.items():
+            for index, cache in original:
+                if cache not in paragraph:
+                    paragraph.insert(index, cache)
+        for section in clean:
+            section.reset_dirty()
+        raise
+
+
+def flow_tables_cut_at_page_end(document: Any) -> list[dict[str, Any]] | None:
+    """Fix only new overflow. None means this engine cannot limit the edit."""
+    fix = _edited_table_fix(document)
     if fix is None:
         return None
+    tables = document.tables
     # The elements are held while matching: an lxml proxy's identity lasts only as long as it does.
     before = [(table.element, table.treat_as_char, table.page_split) for table in tables.all]
     fixed: list[dict[str, Any]] = []
-    for table in fix():
+    for table in fix(scope="edited"):
         was = next((entry for entry in before if entry[0] is table.element), None)
         fixed.append(
             {

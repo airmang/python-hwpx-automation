@@ -20,7 +20,7 @@ from hwpx.document import HwpxDocument
 from hwpx.quality import QualityPolicy
 
 import hwpx_automation.office.authoring.design._support as S
-from ....upstream import date_new_document
+from ....upstream import date_new_document, flow_tables_cut_at_page_end
 from ...rendering import save_gate_and_publish
 from .marked import PLACEHOLDER_RE, is_marked_profile
 from .plan import Block, DocumentPlan
@@ -124,7 +124,7 @@ def compose(
 
         policy = quality or _default_policy()
         try:
-            report = save_gate_and_publish(doc, output_path, quality=policy)
+            report = _save_composed(doc, output_path, policy, warnings)
         except ValueError as exc:
             # The save raises (not returns) when the serialized bytes fail the
             # open-safety floor — convert to the structured ok=False contract.
@@ -147,6 +147,22 @@ def compose(
         warnings=warnings + list(report.warnings),
         errors=[str(e) for e in report.errors],
     )
+
+
+def _save_composed(doc: HwpxDocument, output_path: str | PathLike[str] | None,
+                   policy: QualityPolicy, warnings: list[str]) -> Any:
+    # The caller may reopen the result to grow rows. At that point a newly
+    # placed table that already overflowed here becomes part of its baseline.
+    flowed = flow_tables_cut_at_page_end(doc)
+    report = save_gate_and_publish(doc, output_path, quality=policy)
+    if report.ok and flowed:
+        warnings.extend(
+            f"table {entry['tableId']!r} now runs across pages (table-page-overflow-fixed)"
+            for entry in flowed
+        )
+    elif flowed is None and doc.tables.all:
+        warnings.append("Scoped table correction unavailable (table-page-overflow-unchecked)")
+    return report
 
 
 def compose_bytes(plan: DocumentPlan | dict, **kwargs: Any) -> tuple[bytes, ComposeResult]:

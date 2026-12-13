@@ -171,6 +171,9 @@ def save_gate_report(
     from ...upstream import record_save_receipt
 
     record_save_receipt(receipt)
+    for notice in getattr(receipt, "notices", ()):
+        if "table-taller-than-page" in notice:
+            receipt.quality.warnings.append(notice)
     return receipt.quality
 
 
