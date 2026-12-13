@@ -185,11 +185,14 @@ GOLDEN = json.loads((_FIXTURES / "evalplan.golden.json").read_text(encoding="utf
 # The layout tidy (2026-12, see ``_check_layout_2026_12``) moved the "all" and both clean
 # digests again (before: ``545dca10…`` all, ``a23eceaf…`` clean synthetic, ``0507b5ba…``
 # clean detailed).
+# The title now places the grade and subject inside their two CLICK_HERE
+# ranges. Only the first cell changed in the two clean samples (8bd4aafb,
+# 4d4240f8). Empty ranges made Hancom show two red prompts after opening.
 CORE_PARTS_SHA256 = {
     "structural:synthetic": "2fd5242eefa6dfec4b1e084770b41c7a13ba5482406ac89765fe4462746235ee",
     "all:synthetic": "4e1b31682be8aa1f397da5e347def7a3b1ed04cf0d513a6698f13baa38e551f3",
-    "clean:synthetic": "8bd4aafb253bb4b1f9ff30829000573c73ae2a9ca1d678919f4fb40fe9dbdd32",
-    "clean:detailed": "4d4240f8d15e95d0923005f7c66b4305bb9a4598a8db2251f212075dd02af9f6",
+    "clean:synthetic": "7c138c20b6d9878bd86b6daa33e1465effcee6c4d9a21bbe371abe7347a5f9d7",
+    "clean:detailed": "092ceb28734450fd968b2982907b209aa9b251da230a2501aff9875f42eddb42",
 }
 
 FINALIZE_KEYS_205 = ("ai_slot_filled", "placeholder_lines_deleted", "placeholders_left")
@@ -367,6 +370,8 @@ def test_missing_input_refusal_matches_frozen_core() -> None:
 def test_clean_title_keeps_anonymous_form_pairs_and_reports_the_written_text(blank: Path) -> None:
     import re
 
+    from hwpx.table_patch import table_text
+
     if not blank.is_file():
         pytest.skip("public evaluation-plan blank fixture is unavailable")
 
@@ -386,9 +391,13 @@ def test_clean_title_keeps_anonymous_form_pairs_and_reports_the_written_text(bla
         original = re.findall(pattern, before, re.S)
         assert len(original) == count
         assert re.findall(pattern, after, re.S) == original
-    assert re.findall(rb"<hp:t>([^<]+)</hp:t>", after) == [content.title.replace("&", "&amp;").encode()]
-    assert after.index(b"2026") < after.index(b"<hp:fieldBegin")
-    # Once the two fields are empty, the result is no longer a blank template.
+
+    # Hancom inserts a visible red prompt into each empty CLICK_HERE on open.
+    segments = re.split(rb"<hp:ctrl>.*?</hp:ctrl>", after, flags=re.S)
+    assert [table_text(x) for x in segments] == [
+        "2026학년도 2학기 ", "3", "학년 ", "「국어 & 수학」", " 평가계획",
+    ]
+    # Once the two fields are filled, the result is no longer a blank template.
     with pytest.raises(ValueError, match="title"):
         canonical.finalize_evalplan(output, content)
 
@@ -526,7 +535,7 @@ def test_late_loss_of_a_marker_is_refused_without_reporting_replacement(
     with warnings.catch_warnings(record=True) as emitted:
         warnings.simplefilter("always")
         with pytest.raises(ValueError, match="title"):
-            canonical.finalize_evalplan(BLANK_3HAK.read_bytes(), canonical.EvalPlanContent(title="changed"))
+            canonical.finalize_evalplan(BLANK_3HAK.read_bytes(), canonical.EvalPlanContent(title=_PLAIN_TITLE))
     assert not any("ref-form-range-replaced" in str(w.message) for w in emitted)
 
 
@@ -537,3 +546,10 @@ def test_a_title_like_notice_without_plan_sections_is_not_a_target(monkeypatch: 
     monkeypatch.setattr(table_patch, "fill_cells", lambda *a, **kw: pytest.fail("notice overwritten"))
     with pytest.raises(ValueError, match="title"):
         canonical.finalize_evalplan(data, canonical.EvalPlanContent(title="changed"))
+
+@pytest.mark.skipif(not BLANK_3HAK.is_file(), reason="public evaluation-plan blank fixture is unavailable")
+@pytest.mark.parametrize("subject", ["", "**", "교수학습운영 및"])
+def test_title_requires_a_subject_before_filling_the_two_fields(subject: str) -> None:
+    title = f"2026학년도 2학기 3학년 {subject} 평가계획"
+    with pytest.raises(ValueError, match="subject"):
+        canonical.finalize_evalplan(BLANK_3HAK.read_bytes(), canonical.EvalPlanContent(title=title))

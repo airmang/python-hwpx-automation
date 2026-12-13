@@ -3188,7 +3188,7 @@ def _title_cell(section: bytes, title: str) -> Any:
     return cells[0]
 
 
-def _title_controls(first: Any, cell: bytes) -> list[bytes]:
+def _title_controls(first: Any, cell: bytes) -> bool:
     """Preserve both anonymous fields or reject the target before writing."""
     paras = first.findall("./{*}subList/{*}p")
     fields = first.findall("./{*}subList/{*}p/{*}run/{*}ctrl/*")
@@ -3206,7 +3206,7 @@ def _title_controls(first: Any, cell: bytes) -> list[bytes]:
         raise ValueError("Unexpected evaluation-plan title paragraphs")
     if not fields and not first.findall(".//{*}ctrl"):
         _check_title_template(paras[0], plain=True)
-        return []
+        return False
     controls = re.findall(rb"<hp:ctrl>.*?</hp:ctrl>", cell, re.S)
     if (len(controls) != 4 or len(fields) != 4
             or len(first.findall(".//{*}ctrl")) != 4
@@ -3214,7 +3214,7 @@ def _title_controls(first: Any, cell: bytes) -> list[bytes]:
                    for n in fields[::2])):
         raise ValueError("Unsupported evaluation-plan title controls")
     _check_title_template(paras[0])
-    return controls
+    return True
 
 
 def _check_title_template(para: Any, *, plain: bool = False) -> None:
@@ -3247,52 +3247,77 @@ def _title_skeleton(cell: bytes) -> bytes:
     return re.sub(rb"<hp:linesegarray>.*?</hp:linesegarray>", b"", cell, flags=re.S)
 
 
+def _title_pieces(title: str) -> tuple[str, ...]:
+    match = re.fullmatch(
+        r"([0-9]{4}\s*학년도\s*[0-9]+\s*학기\s*)([0-9]+)(\s*학년\s*)"
+        r"(.+?)(\s*(?:교수\s*학습\s*운영\s*및\s*)?평가\s*계획)", title.strip(),
+    )
+    if (not match or not match[4].strip(" *「」")
+            or "".join(match[4].split()) == "교수학습운영및"):
+        raise ValueError("Cannot identify the grade and subject in the requested title")
+    return match.groups()
+
+
 def _verify_title_markers(cell: bytes, original: bytes, title: str) -> None:
-    """Allow recolouring and cache removal, but keep the text outside both fields."""
+    """A matching full title is insufficient if the two fields are empty or swapped."""
     from hwpx.table_patch import table_text
 
+    parts = re.split(rb"<hp:ctrl>.*?</hp:ctrl>", cell, flags=re.S)
     if (_title_skeleton(cell) != _title_skeleton(original)
-            or table_text(cell.partition(b"<hp:ctrl>")[0]).strip() != title.strip()):
+            or tuple(table_text(part) for part in parts) != _title_pieces(title)):
         raise ValueError("Evaluation-plan title moved a field or a decoration")
 
 
+def _fill_title_fields(original: bytes, title: str) -> bytes:
+    """Keep each value in its own CLICK_HERE. Hancom adds prompts to empty fields."""
+    from html import escape
+
+    parts = re.split(rb"(<hp:ctrl>.*?</hp:ctrl>)", original, flags=re.S)
+    if len(parts) != 9:
+        raise ValueError("Unexpected title field layout")
+    for i, value in enumerate(_title_pieces(title)):
+        part = parts[2 * i].replace(b"<hp:fwSpace/>", b"")
+        slots = list(re.finditer(rb"<hp:t>([^<]*)</hp:t>", part))
+        filled = [slot for slot in slots if slot[1].strip()]
+        if len(filled) != 1:
+            raise ValueError("Ambiguous evaluation-plan title text position")
+        # Clear the original padding around the decoration without moving it.
+        for slot in reversed(slots):
+            text = escape(value, quote=False).encode() if slot is filled[0] else b""
+            part = part[:slot.start(1)] + text + part[slot.end(1):]
+        parts[2 * i] = part
+    cell = _LINESEG_BLOCK.sub("", b"".join(parts).decode()).encode()
+    _verify_title_markers(cell, original, title)
+    return cell
+
+
 def _fill_final_cells(data: bytes, cells: list[dict[str, Any]], title: str) -> tuple[bytes, bytes | None]:
-    """Fit the heading outside its two empty fields. Other cells use ordinary batch filling."""
+    from hwpx import validate_editor_open_safety
     from hwpx.patch import rewrite_package_parts
     from hwpx.table_patch import fill_cells, table_text
 
     if not title:
         return _patch(fill_cells, data, cells).data, None
-    path = "Contents/section0.xml"
     section, start, end = _title_bounds(data)
     original = section[start:end]
-    controls = _title_controls(_title_cell(section, title), original)
-    slots = [f"<!--evalplan-title-{i}-->".encode() for i in range(len(controls))]
-    if controls:
-        # Preserve each control's exact location while fitting the display text.
-        # No intermediate package is returned or saved.
-        cell = original
-        for slot, ctrl in zip(slots, controls):
-            if slot in section:
-                raise ValueError("Conflicting title slot")
-            cell = cell.replace(ctrl, slot, 1)
-        data = rewrite_package_parts(data, {path: section[:start] + cell + section[end:]})
-
-    fill = _patch(fill_cells, data, cells)
-    if not fill.open_safety.get("ok"):
+    protected = None
+    if _title_controls(_title_cell(section, title), original):
+        protected = _fill_title_fields(original, title)
+        data = rewrite_package_parts(data, {"Contents/section0.xml": section[:start] + protected + section[end:]})
+    else:
+        cells = [{"table_index": 0, "row": 0, "col": 0, "text": title, "max_lines": 1}, *cells]
+    if cells:
+        fill = _patch(fill_cells, data, cells)
+        data = fill.data
+        safe = fill.open_safety.get("ok")
+    else:
+        safe = validate_editor_open_safety(data).ok
+    if not safe:
         raise ValueError("Evaluation-plan title failed the open-safety check")
-    section, start, end = _title_bounds(fill.data)
-    cell = section[start:end]
-    if table_text(cell).strip() != title.strip():
+    section, start, end = _title_bounds(data)
+    if table_text(section[start:end]).strip() != title.strip():
         raise ValueError("Evaluation-plan title did not match the requested text")
-    if not controls:
-        return fill.data, None
-    for slot, ctrl in zip(slots, controls):
-        if cell.count(slot) != 1:
-            raise ValueError("Missing title field position")
-        cell = cell.replace(slot, ctrl)
-    _verify_title_markers(cell, original, title)
-    return rewrite_package_parts(fill.data, {path: section[:start] + cell + section[end:]}), cell
+    return data, protected
 
 
 def finalize_evalplan(data: bytes, content: EvalPlanContent) -> tuple[bytes, dict[str, Any]]:
@@ -3432,9 +3457,6 @@ def finalize_evalplan(data: bytes, content: EvalPlanContent) -> tuple[bytes, dic
 
     # ---- title + §8 정의적 + teacher fills (paragraph count unchanged) -----------
     cells: list[dict[str, Any]] = []
-    if content.title:
-        # one line, as the form's title is (a long subject name shrinks, never wraps)
-        cells.append({"table_index": 0, "row": 0, "col": 0, "text": content.title, "max_lines": 1})
     # §8 정의적 능력 평가 표: replace the donor sample with the MD's 측면 rows (1:1).
     aff = re.findall(
         r"(\S+적 측면\([^)]*\))\s*[:：]\s*(.+?)(?=\s*-\s*\S+적 측면|$)", content.affective or ""
@@ -3448,7 +3470,7 @@ def finalize_evalplan(data: bytes, content: EvalPlanContent) -> tuple[bytes, dic
             cells.append({"table_index": aff_ti, "row": r, "col": 1, "text": desc.strip(), "max_lines": 4})
         report["affective_rows"] = min(len(aff), 3)
     protected_title = None
-    if cells:
+    if cells or content.title:
         data, protected_title = _fill_final_cells(data, cells, content.title)
     data = _tidy_affective(data, aff_ti if aff else None)
     data = _set_heading_texts(data, retitles, captions, report)
@@ -3502,7 +3524,7 @@ def _verified_final_title(data: bytes, title: str, protected_title: bytes | None
         raise ValueError("Final evaluation-plan title did not match the requested text")
     if protected_title is not None:
         _verify_title_markers(section[start:end], protected_title, title)
-        warnings.warn("ref-form-range-replaced: check the finalized title and its empty form fields",
+        warnings.warn("ref-form-range-replaced: check the grade and subject in the finalized title",
                       UserWarning, stacklevel=3)
     return True
 
