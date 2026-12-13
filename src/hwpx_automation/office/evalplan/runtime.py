@@ -3234,7 +3234,7 @@ def _check_title_template(para: Any, *, plain: bool = False) -> None:
     if plain:
         return
     if (len(groups) != 5 or not re.fullmatch(r"[0-9]{4}학년도[0-9]+학기", "".join(groups[0].split()))
-            or not re.fullmatch(r"[0-9*]+", groups[1])
+            or not re.fullmatch(r"[0-9]+|[*]+", groups[1])
             or groups[2].strip() != "학년" or not re.fullmatch(r"[*]+", groups[3])
             or "평가계획" not in "".join(groups[4].split())):
         raise ValueError("Not a blank evaluation-plan title")
@@ -3281,6 +3281,8 @@ def _fill_title_fields(original: bytes, title: str) -> bytes:
         filled = [slot for slot in slots if slot[1].strip()]
         if len(filled) != 1:
             raise ValueError("Ambiguous evaluation-plan title text position")
+        if i == 1 and filled[0][1].isdigit() and filled[0][1] != value.encode():
+            raise ValueError("Requested grade conflicts with the evaluation-plan title field")
         # Clear the original padding around the decoration without moving it.
         for slot in reversed(slots):
             text = escape(value, quote=False).encode() if slot is filled[0] else b""

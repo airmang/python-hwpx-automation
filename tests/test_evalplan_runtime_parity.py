@@ -380,7 +380,8 @@ def test_clean_title_keeps_anonymous_form_pairs_and_reports_the_written_text(bla
         cell = grid[0, 0]
         return table[cell.start:cell.end]
 
-    content = canonical.EvalPlanContent(title="2026학년도 2학기 3학년 「국어 & 수학」 평가계획")
+    grade = "3" if blank == BLANK_3HAK else "2"
+    content = canonical.EvalPlanContent(title=f"2026학년도 2학기 {grade}학년 「국어 & 수학」 평가계획")
     source = blank.read_bytes()
     with pytest.warns(UserWarning, match="ref-form-range-replaced"):
         output, report = canonical.finalize_evalplan(source, content)
@@ -395,7 +396,7 @@ def test_clean_title_keeps_anonymous_form_pairs_and_reports_the_written_text(bla
     # Hancom inserts a visible red prompt into each empty CLICK_HERE on open.
     segments = re.split(rb"<hp:ctrl>.*?</hp:ctrl>", after, flags=re.S)
     assert [table_text(x) for x in segments] == [
-        "2026학년도 2학기 ", "3", "학년 ", "「국어 & 수학」", " 평가계획",
+        "2026학년도 2학기 ", grade, "학년 ", "「국어 & 수학」", " 평가계획",
     ]
     # Once the two fields are filled, the result is no longer a blank template.
     with pytest.raises(ValueError, match="Not a blank evaluation-plan title"):
@@ -563,3 +564,13 @@ def test_title_requires_a_subject_before_filling_the_two_fields(subject: str) ->
     title = f"2026학년도 2학기 3학년 {subject} 평가계획"
     with pytest.raises(ValueError, match="subject"):
         canonical.finalize_evalplan(BLANK_3HAK.read_bytes(), canonical.EvalPlanContent(title=title))
+
+
+@pytest.mark.skipif(not BLANK_3HAK.is_file(), reason="public evaluation-plan blank fixture is unavailable")
+def test_a_numeric_grade_in_the_blank_cannot_be_overwritten(monkeypatch: pytest.MonkeyPatch) -> None:
+    from hwpx import table_patch
+
+    monkeypatch.setattr(table_patch, "fill_cells", lambda *a, **kw: pytest.fail("wrong grade reached writer"))
+    content = canonical.EvalPlanContent(title="2026학년도 2학기 2학년 수학 평가계획")
+    with pytest.raises(ValueError, match="grade conflicts"):
+        canonical.finalize_evalplan(BLANK_3HAK.read_bytes(), content)
