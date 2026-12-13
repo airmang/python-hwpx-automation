@@ -3236,21 +3236,28 @@ def _title_skeleton(cell: bytes) -> bytes:
     return re.sub(rb"<hp:linesegarray>.*?</hp:linesegarray>", b"", cell, flags=re.S)
 
 
-def _fill_final_cells(data: bytes, cells: list[dict[str, Any]], title: str) -> bytes:
-    """Fit the heading outside its two empty fields. Other cells use ordinary batch filling."""
-    import warnings
+def _verify_title_markers(cell: bytes, original: bytes, title: str) -> None:
+    """Allow recolouring and cache removal, but keep the text outside both fields."""
+    from hwpx.table_patch import table_text
 
+    if (_title_skeleton(cell) != _title_skeleton(original)
+            or table_text(cell.partition(b"<hp:ctrl>")[0]).strip() != title.strip()):
+        raise ValueError("Evaluation-plan title moved a field or a decoration")
+
+
+def _fill_final_cells(data: bytes, cells: list[dict[str, Any]], title: str) -> tuple[bytes, bytes | None]:
+    """Fit the heading outside its two empty fields. Other cells use ordinary batch filling."""
     from hwpx.patch import rewrite_package_parts
     from hwpx.table_patch import fill_cells, table_text
 
+    if not title:
+        return _patch(fill_cells, data, cells).data, None
     path = "Contents/section0.xml"
     section, start, end = _title_bounds(data)
     original = section[start:end]
     controls = _title_controls(_title_cell(section, title), original)
     slots = [f"<!--evalplan-title-{i}-->".encode() for i in range(len(controls))]
     if controls:
-        warnings.warn("ref-form-range-replaced: check the finalized title and its empty form fields",
-                      UserWarning, stacklevel=2)
         # Preserve each control's exact location while fitting the display text.
         # No intermediate package is returned or saved.
         cell = original
@@ -3268,15 +3275,13 @@ def _fill_final_cells(data: bytes, cells: list[dict[str, Any]], title: str) -> b
     if table_text(cell).strip() != title.strip():
         raise ValueError("Evaluation-plan title did not match the requested text")
     if not controls:
-        return fill.data
+        return fill.data, None
     for slot, ctrl in zip(slots, controls):
         if cell.count(slot) != 1:
             raise ValueError("Missing title field position")
         cell = cell.replace(slot, ctrl)
-    if (_title_skeleton(cell) != _title_skeleton(original)
-            or table_text(cell[:cell.index(controls[0])]).strip() != title.strip()):
-        raise ValueError("Evaluation-plan title moved a field or a decoration")
-    return rewrite_package_parts(fill.data, {path: section[:start] + cell + section[end:]})
+    _verify_title_markers(cell, original, title)
+    return rewrite_package_parts(fill.data, {path: section[:start] + cell + section[end:]}), cell
 
 
 def finalize_evalplan(data: bytes, content: EvalPlanContent) -> tuple[bytes, dict[str, Any]]:
@@ -3309,7 +3314,7 @@ def finalize_evalplan(data: bytes, content: EvalPlanContent) -> tuple[bytes, dic
         strip_runs_by_color,
     )
     from hwpx.opc.security import ArchiveReader
-    from hwpx.table_patch import fill_cells, strip_trailing_table_captions
+    from hwpx.table_patch import strip_trailing_table_captions
 
     from ..form_fill.classification import _tables
     from ..form_fill.guidance import is_form_instruction
@@ -3430,8 +3435,9 @@ def finalize_evalplan(data: bytes, content: EvalPlanContent) -> tuple[bytes, dic
             cells.append({"table_index": aff_ti, "row": r, "col": 0, "text": label, "max_lines": 3})
             cells.append({"table_index": aff_ti, "row": r, "col": 1, "text": desc.strip(), "max_lines": 4})
         report["affective_rows"] = min(len(aff), 3)
+    protected_title = None
     if cells:
-        data = _fill_final_cells(data, cells, content.title) if content.title else _patch(fill_cells, data, cells).data
+        data, protected_title = _fill_final_cells(data, cells, content.title)
     data = _tidy_affective(data, aff_ti if aff else None)
     data = _set_heading_texts(data, retitles, captions, report)
     if content.teacher:
@@ -3468,11 +3474,13 @@ def finalize_evalplan(data: bytes, content: EvalPlanContent) -> tuple[bytes, dic
     report["captions"] = len(cap.applied)
     # a (**) slot the MD gave no text for stays -- named here, never silently left
     report["placeholders_left"] = _placeholder_paragraphs(data)
-    report["title"] = _verified_final_title(data, content.title)
+    report["title"] = _verified_final_title(data, content.title, protected_title)
     return data, report
 
 
-def _verified_final_title(data: bytes, title: str) -> bool:
+def _verified_final_title(data: bytes, title: str, protected_title: bytes | None) -> bool:
+    import warnings
+
     from hwpx.table_patch import table_text
 
     if not title:
@@ -3480,6 +3488,10 @@ def _verified_final_title(data: bytes, title: str) -> bool:
     section, start, end = _title_bounds(data)
     if table_text(section[start:end]).strip() != title.strip():
         raise ValueError("Final evaluation-plan title did not match the requested text")
+    if protected_title is not None:
+        _verify_title_markers(section[start:end], protected_title, title)
+        warnings.warn("ref-form-range-replaced: check the finalized title and its empty form fields",
+                      UserWarning, stacklevel=3)
     return True
 
 

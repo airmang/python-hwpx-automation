@@ -494,3 +494,29 @@ def test_final_cleanup_cannot_silently_undo_the_title(monkeypatch: pytest.Monkey
                         lambda data: SimpleNamespace(data=source, applied=()))
     with pytest.raises(ValueError, match="Final evaluation-plan title"):
         canonical.finalize_evalplan(source, canonical.EvalPlanContent(title="changed"))
+
+
+@pytest.mark.skipif(not BLANK_3HAK.is_file(), reason="public evaluation-plan blank fixture is unavailable")
+def test_late_loss_of_a_marker_is_refused_without_reporting_replacement(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import re
+    import warnings
+    from types import SimpleNamespace
+
+    from hwpx import table_patch
+    from hwpx.patch import rewrite_package_parts
+
+    def lose_marker(data: bytes) -> SimpleNamespace:
+        path = "Contents/section0.xml"
+        section = table_patch.section_parts(data)[path]
+        damaged, count = re.subn(rb"<hp:ctrl><hp:fieldEnd.*?</hp:ctrl>", b"", section, count=1, flags=re.S)
+        assert count == 1
+        return SimpleNamespace(data=rewrite_package_parts(data, {path: damaged}), applied=())
+
+    monkeypatch.setattr(table_patch, "strip_trailing_table_captions", lose_marker)
+    with warnings.catch_warnings(record=True) as emitted:
+        warnings.simplefilter("always")
+        with pytest.raises(ValueError, match="title"):
+            canonical.finalize_evalplan(BLANK_3HAK.read_bytes(), canonical.EvalPlanContent(title="changed"))
+    assert not any("ref-form-range-replaced" in str(w.message) for w in emitted)
