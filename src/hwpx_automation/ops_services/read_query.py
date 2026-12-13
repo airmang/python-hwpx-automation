@@ -21,6 +21,7 @@ from ..upstream import (
     hwp5_conversion_report,
 )
 
+from ..office.school_terms import TEMPLATE_LOCK_KEYWORDS
 from .context import DocumentContext
 
 logger = logging.getLogger("hwpx_automation.hwpx_ops")
@@ -363,14 +364,9 @@ class ReadQueryService:
             r"\[[^\[\]]*(입력|작성|기재)[^\[\]]*\]",
             r"(본문 영역|제목을 입력하세요|날짜를 입력하세요|제20\d{2}년)",
         ]
-        default_lock_keywords = [
-            "로고",
-            "교훈",
-            "연락처",
-            "슬로건",
-            "학교장",
-            "직인",
-        ]
+        # 학교 낱말(교훈, 학교장)은 office.school_terms 에 있고, 기본값이 내는 결과가
+        # 바뀌지 않도록 여기서 더한다.
+        default_lock_keywords = ["로고", "연락처", "슬로건", "직인", *TEMPLATE_LOCK_KEYWORDS]
 
         compiled_patterns = [
             re.compile(pattern)

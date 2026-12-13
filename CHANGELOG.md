@@ -41,6 +41,21 @@
   `hwpx render-template 양식.hwpx 명단.csv --output-dir out`(행마다 한 개), `--inspect`(양식의 변수·조건·구간·문제). 종료 코드는
   0 다 됨, 1 만들지 않았거나 살펴볼 것이 있음, 2 사용법·입력 오류다.
 
+
+### Changed
+
+- 학교 양식에서 나온 낱말을 범용 기능의 기본값에서 `hwpx_automation.office.school_terms` 한곳으로 모았다. 양식 안내문
+  판정(`is_form_instruction`), 양식 구조 분석의 잠금 낱말, 운영계획서 점검(`inspect_operating_plan_quality`)의 기본값이 대상이고,
+  기본값이 내는 결과는 전과 같다. 공개 모듈 219 → 220.
+- 배포되는 `application_form` 디자인 프로필의 `source_basename`에 적혀 있던 실제 학교 문서 파일명을 중립 이름으로 바꿨다. 이 값은
+  읽는 코드가 없다.
+
+### Removed
+
+- `hwpx_automation.quality_generation`의 양식+브리프 생성 흐름(`analyze_quality_generation_workflow`,
+  `apply_quality_generation_workflow`와 그 내부 함수). MCP 도구는 5.0에서 이미 빠졌고 부르는 코드가 없었다. 모듈과, 제안서 도구가
+  쓰는 `create_quality_document_fallback`·`inspect_quality_fallback`은 그대로다.
+
 ### Fixed
 
 - Windows 렌더: 다른 프로그램이 자동화로 띄워 둔 한/글이 있으면 COM이 그 프로세스의 객체를 내주어, 렌더가 그 프로그램의
