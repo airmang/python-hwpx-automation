@@ -391,13 +391,22 @@ def _structured_with_warnings(
         updated = quality_contract.attach_tool_warnings(structured, lines)
         if updated is structured:
             return result
-        dumped = json.dumps(structured, ensure_ascii=False, indent=2)
-        content = [
-            mcp_types.TextContent(type="text", text=json.dumps(updated, ensure_ascii=False, indent=2))
-            if isinstance(item, mcp_types.TextContent) and item.text == dumped
-            else item
-            for item in content
-        ]
+        # FastMCP can omit optional nulls from the text mirror of a typed
+        # result. Keep those omissions and any independent text blocks intact.
+        required = {k: v for k, v in structured.items() if v is not None}
+        for index, item in enumerate(content):
+            if not isinstance(item, mcp_types.TextContent):
+                continue
+            try:
+                mirror = json.loads(item.text)
+            except ValueError:
+                continue
+            if not isinstance(mirror, dict) or not required.keys() <= mirror.keys():
+                continue
+            if any(k not in structured or structured[k] != v for k, v in mirror.items()):
+                continue
+            body = quality_contract.attach_tool_warnings(mirror, lines)
+            content[index] = item.model_copy(update={"text": json.dumps(body, ensure_ascii=False, indent=2)})
         return result.model_copy(update={"structuredContent": updated, "content": content})
     if not lines:
         return result

@@ -3162,8 +3162,9 @@ def _title_cell(section: bytes, title: str) -> Any:
         raise ValueError("Empty evaluation-plan title")
     root = parse_xml_stdlib(section)
     first_table = root.find(".//{*}tbl")
+    tables = root.findall("./{*}p/{*}run/{*}tbl")
     candidates = []
-    for table in root.findall("./{*}p/{*}run/{*}tbl"):
+    for table in tables:
         if table.get("rowCnt") != "1" or table.get("colCnt") != "1":
             continue
         text = "".join(t.text or "" for t in table.findall(".//{*}t"))
@@ -3171,6 +3172,16 @@ def _title_cell(section: bytes, title: str) -> Any:
             candidates.append(table)
     if len(candidates) != 1 or candidates[0] is not first_table:
         raise ValueError("Missing or ambiguous evaluation-plan title")
+    # A heading in an ordinary notice can have exactly the same wording.
+    # Both supported forms have two distinct section bands after the title.
+    bands = [
+        "".join("".join(t.text or "" for t in table.findall(".//{*}t")).split())
+        for table in tables[1:]
+        if table.get("rowCnt") == "1" and table.get("colCnt") == "2"
+    ]
+    if (len(tables) < 3 or tables[1].get("colCnt") != "2" or tables[1].get("rowCnt") != "1"
+            or bands[:2] != ["Ⅰ교수학습운영계획", "Ⅱ평가세부계획"]):
+        raise ValueError("Missing evaluation-plan sections after title")
     cells = candidates[0].findall("./{*}tr/{*}tc")
     if len(cells) != 1:
         raise ValueError("Invalid evaluation-plan title cell")
@@ -3289,7 +3300,8 @@ def finalize_evalplan(data: bytes, content: EvalPlanContent) -> tuple[bytes, dic
     submittable 채움본 without a bespoke driver script.
 
     A requested title requires a single-cell heading with an academic term,
-    grade and plan label in the first table. Unrecognised targets and partial
+    grade and plan label in the first table, followed by the teaching and
+    assessment section headings. Unrecognised targets and partial
     or occupied title fields raise ValueError before filling.
 
     Runs the recipe's mechanical steps -- fill the title / teacher / 정의적 cells,

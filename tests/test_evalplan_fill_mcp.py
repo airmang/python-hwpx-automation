@@ -278,3 +278,35 @@ def test_evalplan_required_render_failure_publishes_nothing(tmp_path, monkeypatc
 
     assert blank.read_bytes() == before
     assert not output.exists()
+
+
+def test_clean_title_warning_reaches_each_mcp_call_and_refusal_preserves_output(tmp_path):
+    import asyncio
+    import json
+
+    import mcp.types as mcp_types
+
+    blank = tmp_path / "blank.hwpx"
+    shutil.copy(BLANK, blank)
+    review = tmp_path / "review.md"
+    review.write_text(SYNTHETIC_MD, encoding="utf-8")
+    target = tmp_path / "filled.hwpx"
+
+    def call(source):
+        args = dict(filename=str(source), review_md=str(review), phase="clean", output=str(target))
+        request = SimpleNamespace(params=SimpleNamespace(name="apply_evalplan_fill", arguments=args))
+        return asyncio.run(server._strict_call_tool_handler(request))
+
+    for _ in range(2):
+        response = call(blank).root
+        result = response.structuredContent
+        assert result and result["ok"], response
+        lines = result.get("warnings", [])
+        assert sum("ref-form-range-replaced" in w for w in lines) == 1, lines
+        text = json.loads(response.content[0].text)
+        assert text["warnings"] == lines
+    assert blank.read_bytes() == BLANK.read_bytes()
+    before = target.read_bytes()
+    rejected = call(target)
+    assert isinstance(rejected, mcp_types.ErrorData), rejected
+    assert target.read_bytes() == before

@@ -245,3 +245,18 @@ def test_cell_memo_selection_change_reaches_the_tool_result(tmp_path: Path, text
         "filename": str(target), "table_index": 0, "row": 0, "col": 0, "text": text,
     })
     assert any(warning in message for message in result.get("warnings", [])), result
+
+
+def test_text_mirror_keeps_omitted_nulls_and_independent_blocks() -> None:
+    import json
+    from hwpx_automation import runtime
+
+    blocks = ['{"ok":true}', 'summary', '{"ok":false}', '{"ok":true,"other":1}']
+    result = mcp_types.CallToolResult(
+        structuredContent={"ok": True, "error": None, "warnings": None},
+        content=[mcp_types.TextContent(type="text", text=body) for body in blocks],
+    )
+    updated = runtime._structured_with_warnings(result, ["review"])
+    assert json.loads(updated.content[0].text) == {"ok": True, "warnings": ["review"]}
+    assert [item.text for item in updated.content[1:]] == blocks[1:]
+    assert updated.structuredContent == {"ok": True, "error": None, "warnings": ["review"]}

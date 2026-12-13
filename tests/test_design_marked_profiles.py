@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import inspect
 import io
 import re
 import zipfile
@@ -86,6 +87,10 @@ def test_compose_clones_roles_fills_slots_and_keeps_band_fill(tmp_path: Path) ->
 
     assert result.ok, result.errors
     assert result.style_coverage.ok
+    with HwpxDocument.open(data) as doc:
+        scoped = "scope" in inspect.signature(doc.tables.fix_page_overflow).parameters
+    expected = [] if scoped else ["Scoped table correction unavailable (table-page-overflow-unchecked)"]
+    assert result.warnings == expected
     section = _section_xml(data)
     assert "{{" not in section
     for text in ("Ⅰ", "추진 배경", "□ 추진 근거", " ㅇ 학교교육계획", "Ⅱ", "세부 계획", "□ 교원 연수"):
@@ -326,8 +331,6 @@ def test_harvested_skeleton_keeps_a_column_definition(tmp_path: Path) -> None:
 
 
 def test_composed_table_already_too_tall_before_follow_up_edits(tmp_path: Path) -> None:
-    import inspect
-
     with HwpxDocument.new() as doc:
         if "scope" not in inspect.signature(doc.tables.fix_page_overflow).parameters:
             pytest.skip("requires scoped correction")
@@ -343,3 +346,15 @@ def test_composed_table_already_too_tall_before_follow_up_edits(tmp_path: Path) 
         assert not table.treat_as_char and table.page_split == "CELL"
         assert table.cell(0, 2).text == lines
         assert doc.tables.fix_page_overflow(scope="edited") == ()
+
+
+def test_composed_table_reports_missing_scoped_correction_once(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from hwpx_automation.office.authoring.design import composer
+
+    _, profile = _harvest(tmp_path)
+    monkeypatch.setattr(composer, "flow_tables_cut_at_page_end", lambda doc: None)
+    _, table = compose_bytes(_plan({"role": "띠", "values": {"번호": "Ⅰ", "제목": "제목"}}), profile=profile)
+    _, text = compose_bytes(_plan({"role": "1단계", "text": "본문"}), profile=profile)
+    assert table.ok and text.ok
+    assert table.warnings == ["Scoped table correction unavailable (table-page-overflow-unchecked)"]
+    assert text.warnings == []

@@ -388,6 +388,9 @@ def test_clean_title_keeps_anonymous_form_pairs_and_reports_the_written_text(bla
         assert re.findall(pattern, after, re.S) == original
     assert re.findall(rb"<hp:t>([^<]+)</hp:t>", after) == [content.title.replace("&", "&amp;").encode()]
     assert after.index(b"2026") < after.index(b"<hp:fieldBegin")
+    # Once the two fields are empty, the result is no longer a blank template.
+    with pytest.raises(ValueError, match="title"):
+        canonical.finalize_evalplan(output, content)
 
 
 @pytest.mark.skipif(not BLANK_3HAK.is_file(), reason="public evaluation-plan blank fixture is unavailable")
@@ -416,9 +419,14 @@ def test_title_cleanup_never_consumes_an_unrelated_or_broken_field(change: str) 
         canonical.finalize_evalplan(source, canonical.EvalPlanContent(title="changed"))
 
 
-def _plain_table(text: str, size: int = 1) -> bytes:
+def _plain_table(text: str, size: int = 1, *, plan: bool = True) -> bytes:
     with hwpx.HwpxDocument.new() as doc:
         doc.add_table(size, size).cell(0, 0).text = text
+        if plan:
+            for numeral, heading in [("Ⅰ", "교수학습 운영 계획"), ("Ⅱ", "평가 세부 계획")]:
+                band = doc.add_table(1, 2)
+                band.cell(0, 0).text = numeral
+                band.cell(0, 1).text = heading
         return doc.to_bytes()
 
 
@@ -520,3 +528,12 @@ def test_late_loss_of_a_marker_is_refused_without_reporting_replacement(
         with pytest.raises(ValueError, match="title"):
             canonical.finalize_evalplan(BLANK_3HAK.read_bytes(), canonical.EvalPlanContent(title="changed"))
     assert not any("ref-form-range-replaced" in str(w.message) for w in emitted)
+
+
+def test_a_title_like_notice_without_plan_sections_is_not_a_target(monkeypatch: pytest.MonkeyPatch) -> None:
+    from hwpx import table_patch
+
+    data = _plain_table(_PLAIN_TITLE, plan=False)
+    monkeypatch.setattr(table_patch, "fill_cells", lambda *a, **kw: pytest.fail("notice overwritten"))
+    with pytest.raises(ValueError, match="title"):
+        canonical.finalize_evalplan(data, canonical.EvalPlanContent(title="changed"))

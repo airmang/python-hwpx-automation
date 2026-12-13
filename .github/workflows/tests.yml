@@ -66,6 +66,7 @@ jobs:
             tests/agent_runtime_parity/test_agent_table_page_flow.py \
             tests/test_design_marked_profiles.py \
             tests/test_tool_result_warnings.py \
+            tests/test_evalplan_fill_mcp.py::test_clean_title_warning_reaches_each_mcp_call_and_refusal_preserves_output \
             tests/test_evalplan_runtime_parity.py
           python - <<'PY'
           from pathlib import Path
