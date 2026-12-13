@@ -43,7 +43,7 @@ def test_canonical_evalplan_inventory_is_complete() -> None:
     expected = OWNER["canonical"]
 
     assert len(rows) == expected["pythonFiles"] == 2
-    assert sum(int(row["loc"]) for row in rows) == expected["loc"] == 3963
+    assert sum(int(row["loc"]) for row in rows) == expected["loc"] == 3960
     # 원장과 테스트에 같은 해시를 둔 이중 잠금이다. 원장만 고쳐서 통과시키는
     # 일을 막는다. 5.0 트레인에서 패키지가 hwpx_automation으로 바뀌며 파일
     # 내용이 달라져 함께 갱신했다. 이후 fill_evalplan이 산출 바이트로
@@ -56,7 +56,7 @@ def test_canonical_evalplan_inventory_is_complete() -> None:
     # 채움 모양 정리(한 칸 한 줄 한 항목, 견본 단락·행, 행 높이, 영역별 성취수준 표)로 LOC 3332→3758·해시를 갱신했다.
     # 제목 누름틀과 채움 결과를 확인하는 절차를 추가해 원장을 갱신했다.
     assert expected["manifestSha256"] == (
-        "4bc30e70283eec9a8f4c6871dc734a4fc4d73fd600c0ad3533ac422801652559"
+        "64ad23c7a6364f6b7fb13474235dca5c596ee9cc7db5a9bcf28ad5560fa9883b"
     )
     assert hashlib.sha256(payload).hexdigest() == expected["manifestSha256"]
     assert canonical.__all__ == runtime.__all__

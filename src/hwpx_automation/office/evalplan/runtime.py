@@ -3292,7 +3292,6 @@ def _fill_title_fields(original: bytes, title: str) -> bytes:
 
 
 def _fill_final_cells(data: bytes, cells: list[dict[str, Any]], title: str) -> tuple[bytes, bytes | None]:
-    from hwpx import validate_editor_open_safety
     from hwpx.patch import rewrite_package_parts
     from hwpx.table_patch import fill_cells, table_text
 
@@ -3306,13 +3305,11 @@ def _fill_final_cells(data: bytes, cells: list[dict[str, Any]], title: str) -> t
         data = rewrite_package_parts(data, {"Contents/section0.xml": section[:start] + protected + section[end:]})
     else:
         cells = [{"table_index": 0, "row": 0, "col": 0, "text": title, "max_lines": 1}, *cells]
-    if cells:
-        fill = _patch(fill_cells, data, cells)
-        data = fill.data
-        safe = fill.open_safety.get("ok")
-    else:
-        safe = validate_editor_open_safety(data).ok
-    if not safe:
+    # The table patch gate also checks the input when the title was the
+    # only edit and there are no ordinary cells left to fill.
+    fill = _patch(fill_cells, data, cells)
+    data = fill.data
+    if not fill.open_safety.get("ok"):
         raise ValueError("Evaluation-plan title failed the open-safety check")
     section, start, end = _title_bounds(data)
     if table_text(section[start:end]).strip() != title.strip():

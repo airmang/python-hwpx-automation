@@ -398,7 +398,7 @@ def test_clean_title_keeps_anonymous_form_pairs_and_reports_the_written_text(bla
         "2026학년도 2학기 ", "3", "학년 ", "「국어 & 수학」", " 평가계획",
     ]
     # Once the two fields are filled, the result is no longer a blank template.
-    with pytest.raises(ValueError, match="title"):
+    with pytest.raises(ValueError, match="Not a blank evaluation-plan title"):
         canonical.finalize_evalplan(output, content)
 
 
@@ -406,26 +406,32 @@ def test_clean_title_keeps_anonymous_form_pairs_and_reports_the_written_text(bla
 @pytest.mark.parametrize("change", ["unpaired", "named", "occupied", "missing-slot"])
 def test_title_cleanup_never_consumes_an_unrelated_or_broken_field(change: str) -> None:
     from hwpx.patch import rewrite_package_parts
-    from hwpx.table_patch import section_parts
 
     data = BLANK_3HAK.read_bytes()
     path = "Contents/section0.xml"
-    section = section_parts(data)[path]
+    section, start, end = canonical._title_bounds(data)
+    cell = section[start:end]
     if change == "missing-slot":
         import re
 
-        pairs = re.findall(rb"<hp:ctrl><hp:field(?:Begin|End).*?</hp:ctrl>", section, re.S)
-        altered = section.replace(pairs[2], b"", 1).replace(pairs[3], b"", 1)
+        pairs = re.findall(rb"<hp:ctrl><hp:field(?:Begin|End).*?</hp:ctrl>", cell, re.S)
+        altered = cell.replace(pairs[2], b"", 1).replace(pairs[3], b"", 1)
     elif change == "unpaired":
-        altered = section.replace(b'beginIDRef="', b'beginIDRef="9', 1)
+        altered = cell.replace(b'beginIDRef="', b'beginIDRef="9', 1)
     elif change == "occupied":
-        altered = section.replace(b"<hp:t>**</hp:t>", b"<hp:t>other</hp:t>", 1)
+        altered = cell.replace(b"<hp:t>**</hp:t>", b"<hp:t>other</hp:t>", 1)
     else:
-        altered = section.replace(b'type="CLICK_HERE" name=""', b'type="CLICK_HERE" name="other"', 1)
-    assert altered != section
-    source = rewrite_package_parts(data, {path: altered})
-    with pytest.raises(ValueError, match="title"):
-        canonical.finalize_evalplan(source, canonical.EvalPlanContent(title="changed"))
+        altered = cell.replace(b'type="CLICK_HERE" name=""', b'type="CLICK_HERE" name="other"', 1)
+    assert altered != cell
+    source = rewrite_package_parts(data, {path: section[:start] + altered + section[end:]})
+    reason = {
+        "unpaired": "Unpaired evaluation-plan title field",
+        "named": "Unsupported evaluation-plan title controls",
+        "occupied": "Not a blank evaluation-plan title",
+        "missing-slot": "Unsupported evaluation-plan title controls",
+    }[change]
+    with pytest.raises(ValueError, match=reason):
+        canonical.finalize_evalplan(source, canonical.EvalPlanContent(title="2026학년도 2학기 3학년 국어 평가계획"))
 
 
 def _plain_table(text: str, size: int = 1, *, plan: bool = True) -> bytes:
@@ -454,7 +460,7 @@ def test_unrelated_first_cell_is_refused_before_writing(
     data = _plain_table(label, size)
     monkeypatch.setattr(patch, "fill_cells", lambda *a, **kw: pytest.fail("wrong target"))
     with pytest.raises(ValueError, match="title"):
-        canonical.finalize_evalplan(data, canonical.EvalPlanContent(title="changed"))
+        canonical.finalize_evalplan(data, canonical.EvalPlanContent(title="2026학년도 2학기 3학년 국어 평가계획"))
 
 
 def test_plain_heading_is_recognised_and_the_result_is_read_back() -> None:
@@ -471,7 +477,7 @@ def test_no_success_when_title_fill_was_skipped(monkeypatch: pytest.MonkeyPatch)
     data = _plain_table(_PLAIN_TITLE)
     monkeypatch.setattr(canonical, "_patch", lambda *a, **kw: SimpleNamespace(data=data, open_safety={"ok": True}))
     with pytest.raises(ValueError, match="title did not match"):
-        canonical.finalize_evalplan(data, canonical.EvalPlanContent(title="changed"))
+        canonical.finalize_evalplan(data, canonical.EvalPlanContent(title="2026학년도 2학기 3학년 국어 평가계획"))
 
 
 @pytest.mark.parametrize("name", ["", "other"])
@@ -489,17 +495,21 @@ def test_single_title_field_without_decoration_is_never_consumed(name: str) -> N
     section = section_parts(data)[path]
     assert section.count(old.encode()) == 1
     source = rewrite_package_parts(data, {path: section.replace(old.encode(), replacement.encode())})
-    with pytest.raises(ValueError, match="title"):
-        canonical.finalize_evalplan(source, canonical.EvalPlanContent(title="changed"))
+    with pytest.raises(ValueError, match="Unsupported evaluation-plan title controls"):
+        canonical.finalize_evalplan(source, canonical.EvalPlanContent(title="2026학년도 2학기 3학년 국어 평가계획"))
 
 
 def test_competing_headings_are_not_resolved_by_table_order() -> None:
     with hwpx.HwpxDocument.new() as doc:
-        for subject in ("과학", "수학"):
-            doc.add_table(1, 1).cell(0, 0).text = _PLAIN_TITLE.replace("과학", subject)
+        doc.add_table(1, 1).cell(0, 0).text = _PLAIN_TITLE
+        for numeral, heading in [("Ⅰ", "교수학습 운영 계획"), ("Ⅱ", "평가 세부 계획")]:
+            band = doc.add_table(1, 2)
+            band.cell(0, 0).text = numeral
+            band.cell(0, 1).text = heading
+        doc.add_table(1, 1).cell(0, 0).text = _PLAIN_TITLE.replace("과학", "수학")
         source = doc.to_bytes()
-    with pytest.raises(ValueError, match="title"):
-        canonical.finalize_evalplan(source, canonical.EvalPlanContent(title="changed"))
+    with pytest.raises(ValueError, match="Missing or ambiguous evaluation-plan title"):
+        canonical.finalize_evalplan(source, canonical.EvalPlanContent(title="2026학년도 2학기 3학년 국어 평가계획"))
 
 
 def test_final_cleanup_cannot_silently_undo_the_title(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -510,7 +520,7 @@ def test_final_cleanup_cannot_silently_undo_the_title(monkeypatch: pytest.Monkey
     monkeypatch.setattr(table_patch, "strip_trailing_table_captions",
                         lambda data: SimpleNamespace(data=source, applied=()))
     with pytest.raises(ValueError, match="Final evaluation-plan title"):
-        canonical.finalize_evalplan(source, canonical.EvalPlanContent(title="changed"))
+        canonical.finalize_evalplan(source, canonical.EvalPlanContent(title="2026학년도 2학기 3학년 국어 평가계획"))
 
 
 @pytest.mark.skipif(not BLANK_3HAK.is_file(), reason="public evaluation-plan blank fixture is unavailable")
@@ -534,7 +544,7 @@ def test_late_loss_of_a_marker_is_refused_without_reporting_replacement(
     monkeypatch.setattr(table_patch, "strip_trailing_table_captions", lose_marker)
     with warnings.catch_warnings(record=True) as emitted:
         warnings.simplefilter("always")
-        with pytest.raises(ValueError, match="title"):
+        with pytest.raises(ValueError, match="title moved a field"):
             canonical.finalize_evalplan(BLANK_3HAK.read_bytes(), canonical.EvalPlanContent(title=_PLAIN_TITLE))
     assert not any("ref-form-range-replaced" in str(w.message) for w in emitted)
 
@@ -545,7 +555,7 @@ def test_a_title_like_notice_without_plan_sections_is_not_a_target(monkeypatch: 
     data = _plain_table(_PLAIN_TITLE, plan=False)
     monkeypatch.setattr(table_patch, "fill_cells", lambda *a, **kw: pytest.fail("notice overwritten"))
     with pytest.raises(ValueError, match="title"):
-        canonical.finalize_evalplan(data, canonical.EvalPlanContent(title="changed"))
+        canonical.finalize_evalplan(data, canonical.EvalPlanContent(title="2026학년도 2학기 3학년 국어 평가계획"))
 
 @pytest.mark.skipif(not BLANK_3HAK.is_file(), reason="public evaluation-plan blank fixture is unavailable")
 @pytest.mark.parametrize("subject", ["", "**", "교수학습운영 및"])
