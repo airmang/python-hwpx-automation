@@ -382,6 +382,19 @@ def _result_failure_error(
     )
 
 
+def _mirrors_result(text_value: Any, structured: Any) -> bool:
+    """FastMCP may omit null object fields, including inside arrays."""
+    if isinstance(text_value, dict) and isinstance(structured, dict):
+        return text_value.keys() <= structured.keys() and all(
+            _mirrors_result(text_value.get(key), value) for key, value in structured.items()
+        )
+    if isinstance(text_value, list) and isinstance(structured, list):
+        return len(text_value) == len(structured) and all(
+            _mirrors_result(a, b) for a, b in zip(text_value, structured)
+        )
+    return type(text_value) is type(structured) and text_value == structured
+
+
 def _structured_with_warnings(
     result: mcp_types.CallToolResult, lines: list[str]
 ) -> mcp_types.CallToolResult:
@@ -393,17 +406,14 @@ def _structured_with_warnings(
             return result
         # FastMCP can omit optional nulls from the text mirror of a typed
         # result. Keep those omissions and any independent text blocks intact.
-        required = {k: v for k, v in structured.items() if v is not None}
         for index, item in enumerate(content):
             if not isinstance(item, mcp_types.TextContent):
                 continue
             try:
                 mirror = json.loads(item.text)
-            except ValueError:
-                continue
-            if not isinstance(mirror, dict) or not required.keys() <= mirror.keys():
-                continue
-            if any(k not in structured or structured[k] != v for k, v in mirror.items()):
+                if not isinstance(mirror, dict) or not _mirrors_result(mirror, structured):
+                    continue
+            except (ValueError, RecursionError):
                 continue
             body = quality_contract.attach_tool_warnings(mirror, lines)
             content[index] = item.model_copy(update={"text": json.dumps(body, ensure_ascii=False, indent=2)})

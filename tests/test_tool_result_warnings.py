@@ -251,12 +251,13 @@ def test_text_mirror_keeps_omitted_nulls_and_independent_blocks() -> None:
     import json
     from hwpx_automation import runtime
 
-    blocks = ['{"ok":true}', 'summary', '{"ok":false}', '{"ok":true,"other":1}']
+    blocks = ['{"ok":true,"rows":[{"n":1}]}', 'summary', '{"ok":false}', '{"ok":true,"other":1}']
+    structured = {"ok": True, "rows": [{"n": 1, "note": None}], "error": None, "warnings": None}
     result = mcp_types.CallToolResult(
-        structuredContent={"ok": True, "error": None, "warnings": None},
+        structuredContent=structured,
         content=[mcp_types.TextContent(type="text", text=body) for body in blocks],
     )
     updated = runtime._structured_with_warnings(result, ["review"])
-    assert json.loads(updated.content[0].text) == {"ok": True, "warnings": ["review"]}
+    assert json.loads(updated.content[0].text) == {**json.loads(blocks[0]), "warnings": ["review"]}
     assert [item.text for item in updated.content[1:]] == blocks[1:]
-    assert updated.structuredContent == {"ok": True, "error": None, "warnings": ["review"]}
+    assert updated.structuredContent == {**structured, "warnings": ["review"]}
