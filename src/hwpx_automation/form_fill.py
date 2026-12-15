@@ -45,6 +45,7 @@ else:
 from . import quality as quality_contract
 from .core.content import (
     find_cell_by_label_in_doc,
+    find_cell_by_label_occurrence_in_doc,
     get_table_data,
     get_table_map_in_doc,
     set_cell_text,
@@ -647,7 +648,10 @@ def _build_mapping_analysis(doc: Any, canonical_input: dict[str, Any]) -> dict[s
             if native_mapping is not None:
                 resolved.append(native_mapping)
                 continue
+            occurrence_failure: dict[str, Any] | None = None
             matches = find_cell_by_label_in_doc(doc, label, direction=direction).get("matches", [])
+            if not matches:
+                matches, occurrence_failure = _occurrence_label_matches(doc, field, label, direction)
             if len(matches) == 1:
                 match = matches[0]
                 cell = match["target_cell"]
@@ -668,41 +672,7 @@ def _build_mapping_analysis(doc: Any, canonical_input: dict[str, Any]) -> dict[s
                     }
                 )
             elif not matches:
-                fuzzy_matches = _find_fuzzy_table_label_matches(doc, label, direction)
-                if len(fuzzy_matches) == 1:
-                    match = fuzzy_matches[0]
-                    cell = match["target_cell"]
-                    resolved.append(
-                        {
-                            "kind": "cell",
-                            "key": field.get("key"),
-                            "label": label,
-                            "matched_label": match["label_cell"].get("text", ""),
-                            "match_score": match["score"],
-                            "value": str(field.get("value", "")),
-                            "table_index": match["table_index"],
-                            "row": cell["row"],
-                            "col": cell["col"],
-                            "current_text": cell.get("text", ""),
-                            "stylePolicy": field.get("stylePolicy", "preserve-target"),
-                            "confidence": "medium",
-                            "confidenceGrade": _CONFIDENCE_LABEL_FUZZY,
-                            "method": "label-path-fuzzy",
-                        }
-                    )
-                else:
-                    unresolved.append(
-                        {
-                            "kind": "cell",
-                            "key": field.get("key"),
-                            "label": label,
-                            "value": str(field.get("value", "")),
-                            "reason": "label not found",
-                            "candidates": fuzzy_matches,
-                            "candidate_count": len(fuzzy_matches),
-                            "next_action": "provide explicit table_index/row/col target",
-                        }
-                    )
+                _resolve_unmatched_label(doc, field, label, direction, occurrence_failure, resolved, unresolved)
             else:
                 unresolved.append(
                     {
@@ -1010,6 +980,86 @@ def _resolved_cell_mapping(field: dict[str, Any], target: dict[str, Any], *, met
         "stylePolicy": field.get("stylePolicy", "preserve-target"),
         "confidence": "explicit",
         "method": method,
+    }
+
+
+def _resolve_unmatched_label(
+    doc: Any,
+    field: dict[str, Any],
+    label: str,
+    direction: str,
+    occurrence_failure: dict[str, Any] | None,
+    resolved: list[dict[str, Any]],
+    unresolved: list[dict[str, Any]],
+) -> None:
+    """A label no cell matches exactly: a failed ``label[n]`` selector, one close label, or unresolved."""
+
+    if occurrence_failure is not None:
+        unresolved.append(occurrence_failure)
+        return
+    fuzzy_matches = _find_fuzzy_table_label_matches(doc, label, direction)
+    if len(fuzzy_matches) == 1:
+        match = fuzzy_matches[0]
+        cell = match["target_cell"]
+        resolved.append(
+            {
+                "kind": "cell",
+                "key": field.get("key"),
+                "label": label,
+                "matched_label": match["label_cell"].get("text", ""),
+                "match_score": match["score"],
+                "value": str(field.get("value", "")),
+                "table_index": match["table_index"],
+                "row": cell["row"],
+                "col": cell["col"],
+                "current_text": cell.get("text", ""),
+                "stylePolicy": field.get("stylePolicy", "preserve-target"),
+                "confidence": "medium",
+                "confidenceGrade": _CONFIDENCE_LABEL_FUZZY,
+                "method": "label-path-fuzzy",
+            }
+        )
+    else:
+        unresolved.append(
+            {
+                "kind": "cell",
+                "key": field.get("key"),
+                "label": label,
+                "value": str(field.get("value", "")),
+                "reason": "label not found",
+                "candidates": fuzzy_matches,
+                "candidate_count": len(fuzzy_matches),
+                "next_action": "provide explicit table_index/row/col target",
+            }
+        )
+
+
+def _occurrence_label_matches(
+    doc: Any,
+    field: dict[str, Any],
+    label: str,
+    direction: str,
+) -> tuple[list[Any], dict[str, Any] | None]:
+    """Matches for ``이름[1]``, the occurrence selector fill_by_path takes for a label on several cells.
+
+    Returns ``(matches, None)``, with no matches when *label* is not such a selector, or
+    ``([], unresolved entry)`` when the selector names a label but cannot be followed.
+    """
+
+    occurrence = find_cell_by_label_occurrence_in_doc(doc, label, direction=direction)
+    if occurrence is None:
+        return [], None
+    if occurrence["matches"]:
+        return occurrence["matches"], None
+    return [], {
+        "kind": "cell",
+        "key": field.get("key"),
+        "label": label,
+        "value": str(field.get("value", "")),
+        "reason": occurrence["reason"],
+        "candidates": [],
+        "candidate_count": 0,
+        "next_action": "provide explicit table_index/row/col target",
     }
 
 
