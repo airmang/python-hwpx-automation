@@ -58,6 +58,10 @@
 
 ### Fixed
 
+- `analyze_form_fill`이 `fill_by_path`의 순번 경로(`이름[1] > right`)를 받는다. 전에는 같은 라벨이 여러 칸일 때 순번을 붙여도
+  `label not found`였다. 순번은 `fill_by_path`와 같게 세고, 범위를 넘거나 옆 칸이 없으면 같은 사유(`label occurrence out of range`,
+  `navigation out of bounds`)로 unresolved에 남긴다. 순번 없는 중복 라벨은 전처럼 `ambiguous label`이다. 이를 위해
+  `hwpx_automation.forms.find_cell_by_label_occurrence`를 더했다(#352).
 - Windows 렌더: 다른 프로그램이 자동화로 띄워 둔 한/글이 있으면 COM이 그 프로세스의 객체를 내주어, 렌더가 그 프로그램의
   저장하지 않은 문서를 덮어쓰고 한/글을 종료했다(#335). 이제 객체가 속한 프로세스를 확인해, 이미 있던 한/글이면 건드리지 않고
   놓은 뒤 전용 한/글을 따로 띄워 렌더하고 그것만 닫는다. 전용 한/글을 띄우지 못하면 렌더를 실패로 끝낸다

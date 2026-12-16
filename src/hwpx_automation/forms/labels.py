@@ -33,6 +33,7 @@ __all__ = [
     "TableLabelSearchResult",
     "fill_by_path",
     "find_cell_by_label",
+    "find_cell_by_label_occurrence",
     "form_slots",
 ]
 
@@ -418,6 +419,46 @@ def _parse_path(path: str) -> tuple[str | None, list[str], str | None]:
     if not raw_directions:
         return (label_text, [], "path must include at least one direction")
     return (label_text, raw_directions, None)
+
+
+def find_cell_by_label_occurrence(
+    doc: HwpxDocument,
+    selector: str,
+    direction: SearchDirection = "right",
+) -> dict[str, Any] | None:
+    """The target cell of a ``label[n]`` selector, counted as :func:`fill_by_path` counts it.
+
+    ``n`` starts at 1 and runs over every cell the label matches, in document order, whether or not
+    a cell lies beside it. Returns ``None`` when *selector* is not written ``label[n]`` or its label
+    matches nothing, so the caller goes on as for any unknown label. Otherwise ``matches`` holds the
+    one target (the shape :func:`find_cell_by_label` returns) or is empty with ``reason`` saying why,
+    in the words :func:`fill_by_path` uses.
+    """
+
+    if direction not in {"right", "down"}:
+        raise ValueError("direction must be one of: right, down")
+    occurrence = _OCCURRENCE_RE.match(selector)
+    if occurrence is None:
+        return None
+    index = _LabelIndex(_document_tables(doc))
+    if not index.find(occurrence["label"]):
+        return None
+    candidates, error = _select_label_candidates(index, selector)
+    if error is not None:
+        return {"matches": [], "count": 0, "reason": error}
+    matches: list[TableLabelMatch] = []
+    for candidate in candidates:
+        target = _move(candidate.table, candidate.row, candidate.col, direction)
+        if target is None:
+            return {"matches": [], "count": 0, "reason": "navigation out of bounds"}
+        matches.append(
+            {
+                "table_index": candidate.table_index,
+                "label_cell": {"row": candidate.row, "col": candidate.col, "text": candidate.text},
+                "target_cell": _cell_reference(candidate.table, target[0], target[1]),
+            }
+        )
+    return {"matches": matches, "count": len(matches), "reason": None}
 
 
 def find_cell_by_label(

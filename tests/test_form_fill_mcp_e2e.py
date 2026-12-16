@@ -352,6 +352,98 @@ def test_duplicate_label_analysis_blocks_apply_until_explicit_coordinate(tmp_pat
     assert server.get_table_text(str(destination), 0)["data"][0][1] == ""
 
 
+def _occurrence_field(key: str, path: str, value: str = "값") -> dict:
+    return {"key": key, "label": "이름", "value": value, "target": {"kind": "label-path", "path": path}}
+
+
+def test_analyze_form_fill_takes_the_occurrence_path_fill_by_path_takes(tmp_path: Path) -> None:
+    """`이름[1] > right` picks one of two `이름` cells in analyze as it does in fill_by_path (#352)."""
+
+    source = tmp_path / "occurrence-template.hwpx"
+    destination = tmp_path / "occurrence-filled.hwpx"
+    server.create_document(str(source))
+    server.add_table(str(source), 2, 4, [["이름", "", "이름", ""], ["소속", "", "비고", ""]])
+
+    analysis = server.analyze_form_fill(
+        str(source),
+        input_json={
+            "schemaVersion": "hwpx.formfill.v1",
+            "fields": [
+                _occurrence_field("first", "이름[1] > right", "홍길동"),
+                _occurrence_field("second", "이름[2] > right", "김철수"),
+                {"key": "bare", "label": "이름", "value": "값"},
+            ],
+        },
+        destination_filename=str(destination),
+    )
+
+    # A bare duplicate label is still refused as ambiguous; drop it and analyze again to apply.
+    assert [entry["key"] for entry in analysis["mappings"]["unresolved"]] == ["bare"]
+    assert analysis["mappings"]["unresolved"][0]["reason"] == "ambiguous label"
+    analysis = server.analyze_form_fill(
+        str(source),
+        input_json={
+            "schemaVersion": "hwpx.formfill.v1",
+            "fields": [
+                _occurrence_field("first", "이름[1] > right", "홍길동"),
+                _occurrence_field("second", "이름[2] > right", "김철수"),
+            ],
+        },
+        destination_filename=str(destination),
+    )
+    assert analysis["unresolved_count"] == 0
+    resolved = {entry["key"]: entry for entry in analysis["mappings"]["resolved"]}
+    assert (resolved["first"]["row"], resolved["first"]["col"]) == (0, 1)
+    assert (resolved["second"]["row"], resolved["second"]["col"]) == (0, 3)
+    assert resolved["first"]["method"] == "label-path"
+
+    result = server.apply_form_fill(analysis=analysis, confirm=True)
+    assert result["handoff_status"] == "ready"
+    assert server.get_table_text(str(destination), 0)["data"][0] == ["이름", "홍길동", "이름", "김철수"]
+
+    # The same paths land on the same cells through fill_by_path.
+    filled = server.fill_by_path(str(source), {"이름[1] > right": "홍길동", "이름[2] > right": "김철수"})
+    assert filled["applied_count"] == 2
+    assert server.get_table_text(str(source), 0)["data"][0] == ["이름", "홍길동", "이름", "김철수"]
+
+
+def test_analyze_form_fill_occurrence_path_failures_keep_fill_by_path_reasons(tmp_path: Path) -> None:
+    source = tmp_path / "occurrence-failures.hwpx"
+    server.create_document(str(source))
+    # The second 이름 is in the last column: nothing lies to its right.
+    server.add_table(str(source), 2, 3, [["이름", "", "이름"], ["소속", "", ""]])
+
+    analysis = server.analyze_form_fill(
+        str(source),
+        input_json={
+            "schemaVersion": "hwpx.formfill.v1",
+            "fields": [
+                _occurrence_field("beyond", "이름[3] > right"),
+                _occurrence_field("edge", "이름[2] > right"),
+                _occurrence_field("below", "이름[2] > down"),
+                _occurrence_field("unknown", "없는라벨[1] > right"),
+            ],
+        },
+        destination_filename=str(tmp_path / "occurrence-failures-out.hwpx"),
+    )
+
+    resolved = {entry["key"]: entry for entry in analysis["mappings"]["resolved"]}
+    unresolved = {entry["key"]: entry for entry in analysis["mappings"]["unresolved"]}
+    assert unresolved["beyond"]["reason"] == "label occurrence out of range: 3 of 2"
+    assert unresolved["edge"]["reason"] == "navigation out of bounds"
+    assert (resolved["below"]["row"], resolved["below"]["col"]) == (1, 2)
+    assert unresolved["unknown"]["reason"] == "label not found"
+
+    failed = {
+        entry["path"]: entry["reason"]
+        for entry in server.fill_by_path(str(source), {"이름[3] > right": "값", "이름[2] > right": "값"})["failed"]
+    }
+    assert failed == {
+        "이름[3] > right": unresolved["beyond"]["reason"],
+        "이름[2] > right": unresolved["edge"]["reason"],
+    }
+
+
 def test_docx_origin_normalizes_to_same_fill_result_as_structured_json(tmp_path: Path) -> None:
     source = tmp_path / "docx-template.hwpx"
     from_json = tmp_path / "from-json.hwpx"
