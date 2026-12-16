@@ -15,6 +15,7 @@ from hwpx.document import HwpxDocument
 from hwpx.tools.package_validator import validate_package
 
 from ...upstream import content_seed, date_new_document, request_seed
+from .. import school_terms as _school_terms
 from ..utilities.report_utils import (
     calculate_age,
     calculate_ratios,
@@ -4053,7 +4054,10 @@ def _front_matter_from_file_text(
 ) -> dict[str, Any]:
     evidence_lines = lines[:20]
     required_labels = {
-        "organization": ["기관", "신청 기관", "신청기관", "소속 기관", "소속기관", "학교명", "학 교 명"],
+        "organization": [
+            "기관", "신청 기관", "신청기관", "소속 기관", "소속기관",
+            *_school_terms.OPERATING_PLAN_ORGANIZATION_LABELS,
+        ],
         "date": ["작성일", "작성 일", "일자", "날짜"],
         "document_type": ["문서 유형", "문서유형", "문서 종류", "문서종류"],
     }
@@ -4091,7 +4095,10 @@ def _operating_plan_profile(profile: Mapping[str, Any] | None) -> dict[str, Any]
             "purpose": ["신청 목적", "운영 목적", "목적"],
             "operating_plan": ["운영 계획", "운영과제", "추진 전략"],
             "schedule_budget": ["추진 일정", "사업비 사용 계획", "예산"],
-            "curriculum": ["교육과정", "편제표", "교과"],
+            # 학교 신청서의 섹션. 낱말은 office.school_terms 에 있다.
+            _school_terms.OPERATING_PLAN_CURRICULUM_SECTION[0]: list(
+                _school_terms.OPERATING_PLAN_CURRICULUM_SECTION[1]
+            ),
             "expected_outcomes": ["기대 효과", "성과 관리", "성과"],
             "closing": ["제출", "확인", "검토", "서명", "마무리"],
         },
@@ -4107,7 +4114,7 @@ def _operating_plan_profile(profile: Mapping[str, Any] | None) -> dict[str, Any]
             r"□□□□",
             r"○○",
             r"\.\.\.",
-            r"\(학교상황",
+            *_school_terms.OPERATING_PLAN_PLACEHOLDER_PATTERNS,
             r"\(운영\s*목표\)",
         ],
         "min_text_chars": 900,

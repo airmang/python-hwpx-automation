@@ -1,0 +1,273 @@
+{
+  "_comment": "Names src imports from python-hwpx by module path. Kept in step with the core's public surface lock (tests/test_core_contract_imports.py). not_in_core_lock: experimental names and module objects the core does not promise.",
+  "imports": {
+    "hwpx.body_patch": [
+      "apply_body_ops",
+      "direct_paragraph_spans",
+      "recolor_runs_by_color",
+      "strip_runs_by_color"
+    ],
+    "hwpx.capabilities": [
+      "contract_document",
+      "contract_json_schema"
+    ],
+    "hwpx.document": [
+      "HwpxDocument"
+    ],
+    "hwpx.equation": [
+      "EQEDIT_MATHML_OPERATOR_COMMANDS",
+      "EquationConversionError",
+      "UnsupportedLatexError",
+      "eqedit_to_latex",
+      "latex_to_eqedit"
+    ],
+    "hwpx.errors": [
+      "Hwp5ConversionWarning",
+      "HwpxError",
+      "HwpxTypeError",
+      "HwpxValueError"
+    ],
+    "hwpx.experimental": [
+      "describe_capabilities",
+      "estimate_layout"
+    ],
+    "hwpx.form_fit": [
+      "FitEngine",
+      "FitPolicy",
+      "char_advance",
+      "estimate_text_width",
+      "indented_widths",
+      "resolve_slot_metrics",
+      "text_style_from_refs"
+    ],
+    "hwpx.form_fit.apply": [
+      "fit_cell_text"
+    ],
+    "hwpx.form_fit.engine": [
+      "FitEngine"
+    ],
+    "hwpx.form_fit.measure": [
+      "Confidence",
+      "DEFAULT_LINE_SPACING_RATIO",
+      "DEFAULT_SAFETY",
+      "GROSS_ROW_GROWTH_FACTOR",
+      "MIN_LINE_SPACING_RATIO",
+      "MIN_ROW_GROWTH_LINES",
+      "Measurement",
+      "SlotMetrics",
+      "char_advance",
+      "classify_char",
+      "estimate_lines",
+      "estimate_text_width",
+      "glyph_advance_em",
+      "measure",
+      "resolve_slot_metrics"
+    ],
+    "hwpx.form_fit.policy": [
+      "FitMode",
+      "FitPolicy",
+      "OverflowAction"
+    ],
+    "hwpx.form_fit.report": [
+      "FIELD_OVERFLOW",
+      "FitResult",
+      "to_form_report"
+    ],
+    "hwpx.layout": [
+      "lint_layout"
+    ],
+    "hwpx.mutation_report": [
+      "ChangedPart",
+      "MutationReport",
+      "PreservationCounts",
+      "PreservationSummary",
+      "member_diff_bytes",
+      "verification_from_open_safety",
+      "visual_value_from_status"
+    ],
+    "hwpx.opc.package": [
+      "HwpxPackage"
+    ],
+    "hwpx.opc.security": [
+      "ArchiveReader",
+      "HwpxSecurityError",
+      "MAX_ZIP_MIMETYPE_BYTES",
+      "ZipGuardLimits",
+      "parse_xml_stdlib"
+    ],
+    "hwpx.oxml": [
+      "HwpxOxmlParagraph",
+      "HwpxOxmlShape",
+      "HwpxOxmlTableCell",
+      "Style"
+    ],
+    "hwpx.oxml.memo": [
+      "HwpxOxmlMemo"
+    ],
+    "hwpx.oxml.namespaces": [
+      "HH",
+      "HP",
+      "OPF_NS",
+      "tag_local_name"
+    ],
+    "hwpx.oxml.objects": [
+      "wrap_object"
+    ],
+    "hwpx.oxml.paragraph": [
+      "HwpxOxmlParagraph"
+    ],
+    "hwpx.oxml.paragraph_heading": [
+      "heading_outline_level",
+      "outline_style_level"
+    ],
+    "hwpx.oxml.run": [
+      "HwpxOxmlRun",
+      "text_element_content"
+    ],
+    "hwpx.oxml.section_format": [
+      "PAGE_PORTRAIT"
+    ],
+    "hwpx.oxml.shape_position": [
+      "line_width_mm_for_units"
+    ],
+    "hwpx.oxml.table": [
+      "HwpxOxmlTable"
+    ],
+    "hwpx.oxml.table_sizes": [
+      "cell_margins_of"
+    ],
+    "hwpx.oxml.utils": [
+      "LINE_WIDTHS_MM"
+    ],
+    "hwpx.patch": [
+      "paragraph_chunks",
+      "paragraph_patch",
+      "rewrite_package_parts"
+    ],
+    "hwpx.plan": [
+      "PlanValidationError",
+      "apply_edit_plan"
+    ],
+    "hwpx.quality": [
+      "QualityPolicy",
+      "SavePipeline",
+      "VisualCompleteReport"
+    ],
+    "hwpx.quality.rendering": [
+      "EditMask",
+      "RenderBackend",
+      "VisualReport"
+    ],
+    "hwpx.table_patch": [
+      "ResolvedCellTarget",
+      "apply_table_ops",
+      "build_grid",
+      "cell_paragraph_spans",
+      "direct_table_cells",
+      "fill_cells",
+      "iter_table_spans",
+      "read_source_bytes",
+      "resolve_cell_target",
+      "section_parts",
+      "strip_trailing_table_captions",
+      "table_summary",
+      "table_text",
+      "verify_fill"
+    ],
+    "hwpx.templates": [
+      "blank_document_bytes"
+    ],
+    "hwpx.tools": [
+      "read_fidelity"
+    ],
+    "hwpx.tools.archive_cli": [
+      "input_file_problem"
+    ],
+    "hwpx.tools.doc_diff": [
+      "doc_diff"
+    ],
+    "hwpx.tools.exporter": [
+      "ListLabels",
+      "NoteLabels",
+      "number_text",
+      "table_grid_text"
+    ],
+    "hwpx.tools.id_integrity": [
+      "IdIntegrityReport",
+      "check_id_integrity"
+    ],
+    "hwpx.tools.idempotence": [
+      "IdempotenceReport",
+      "check_idempotent_pair"
+    ],
+    "hwpx.tools.package_reconcile": [
+      "PackageReconcileReport",
+      "reconcile_package_with_document"
+    ],
+    "hwpx.tools.package_validator": [
+      "EditorOpenSafetyReport",
+      "PackageValidationReport",
+      "is_editor_open_blocking_issue",
+      "validate_editor_open_safety",
+      "validate_package"
+    ],
+    "hwpx.tools.page_guard": [
+      "DocumentMetrics",
+      "collect_metrics",
+      "compare_metrics",
+      "main"
+    ],
+    "hwpx.tools.redline": [
+      "REDLINE_VERIFY_REPORT_VERSION",
+      "verify_redline"
+    ],
+    "hwpx.tools.repair": [
+      "repair_from_recovered",
+      "repair_repack"
+    ],
+    "hwpx.tools.template_analyzer": [
+      "CellSummary",
+      "CharPropertySummary",
+      "ColumnWidthSummary",
+      "FontFaceSummary",
+      "HeaderSummary",
+      "RunStyleReference",
+      "SectionLayoutSummary",
+      "TEMPLATE_ANALYSIS_SCHEMA_VERSION",
+      "TableSummary",
+      "TemplateAnalysis",
+      "analyze_template",
+      "extract_template_parts",
+      "main"
+    ],
+    "hwpx.tools.text_extractor": [
+      "AnnotationOptions",
+      "TextExtractor"
+    ],
+    "hwpx.tools.toc_author": [
+      "add_native_toc",
+      "add_page_crossref",
+      "ensure_body_styles_not_collected"
+    ],
+    "hwpx.tools.toc_fidelity": [
+      "structural_report",
+      "toc_verify"
+    ],
+    "hwpx.tools.validator": [
+      "ValidationReport",
+      "validate_document"
+    ]
+  },
+  "not_in_core_lock": {
+    "hwpx.experimental": [
+      "describe_capabilities",
+      "estimate_layout"
+    ],
+    "hwpx.tools": [
+      "read_fidelity"
+    ],
+    "hwpx.tools.archive_cli": [
+      "input_file_problem"
+    ]
+  }
+}

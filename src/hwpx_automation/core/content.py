@@ -528,6 +528,11 @@ def find_cell_by_label_in_doc(doc: HwpxDocument, label_text: str, direction: str
     return forms.find_cell_by_label(doc, label_text, direction=direction)
 
 
+def find_cell_by_label_occurrence_in_doc(doc: HwpxDocument, selector: str, direction: str = "right") -> dict | None:
+    """``라벨[n]`` 순번 선택자의 대상 셀을 fill_by_path와 같은 순번으로 찾는다."""
+    return forms.find_cell_by_label_occurrence(doc, selector, direction=direction)
+
+
 def fill_by_path_in_doc(doc: HwpxDocument, mappings: dict[str, str]) -> dict:
     """라벨 기반 경로 구문으로 표 셀을 채운다."""
     return forms.fill_by_path(doc, mappings)

@@ -91,7 +91,7 @@ EXPECTED_SERVICE_LINES = {
     # 8.0: the layout preview moved into this package (hwpx_automation.preview),
     # so the branches for a core without it went away (585 -> 549).
     "preview_export.py": 560,  # 087: page count is an estimate; preview artifacts publish through the workspace guard; screenshots are staged then published
-    "read_query.py": 606,
+    "read_query.py": 602,
     # Receipt-truthfulness repair: the written verification report copied the
     # domain payload's preservation claim verbatim, so an incoherent payload
     # printed a byteIdentical receipt onto a rewritten document. The seam now

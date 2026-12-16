@@ -380,14 +380,6 @@
       "reason": "the gate for temporary paths; its callers are listed here"
     },
     {
-      "file": "src/hwpx_automation/quality_generation.py",
-      "function": "_write_and_inspect",
-      "call": "save_through_pipeline",
-      "count": 1,
-      "class": "staging",
-      "reason": "the gate saves into a temporary file; publish_document_file publishes it"
-    },
-    {
       "file": "src/hwpx_automation/storage.py",
       "function": "HttpDocumentStorage.open_document",
       "call": "os.fdopen",

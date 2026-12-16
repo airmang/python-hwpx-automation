@@ -41,6 +41,21 @@
   `hwpx render-template 양식.hwpx 명단.csv --output-dir out`(행마다 한 개), `--inspect`(양식의 변수·조건·구간·문제). 종료 코드는
   0 다 됨, 1 만들지 않았거나 살펴볼 것이 있음, 2 사용법·입력 오류다.
 
+
+### Changed
+
+- 학교 양식에서 나온 낱말을 범용 기능의 기본값에서 `hwpx_automation.office.school_terms` 한곳으로 모았다. 양식 안내문
+  판정(`is_form_instruction`), 양식 구조 분석의 잠금 낱말, 운영계획서 점검(`inspect_operating_plan_quality`)의 기본값이 대상이고,
+  기본값이 내는 결과는 전과 같다. 공개 모듈 219 → 220.
+- 배포되는 `application_form` 디자인 프로필의 `source_basename`에 적혀 있던 실제 학교 문서 파일명을 중립 이름으로 바꿨다. 이 값은
+  읽는 코드가 없다.
+
+### Removed
+
+- `hwpx_automation.quality_generation`의 양식+브리프 생성 흐름(`analyze_quality_generation_workflow`,
+  `apply_quality_generation_workflow`와 그 내부 함수). MCP 도구는 5.0에서 이미 빠졌고 부르는 코드가 없었다. 모듈과, 제안서 도구가
+  쓰는 `create_quality_document_fallback`·`inspect_quality_fallback`은 그대로다.
+
 ### Fixed
 
 - 평가계획 정리 시 제목 표의 위치·구조·기존 문구와 교수학습 운영 계획·평가 세부 계획 구역을 확인합니다(구역 번호는 Ⅰ·Ⅱ, I·II,
@@ -49,7 +64,10 @@
   학년·과목 누름틀이 있는 양식에 한 학년과 과목을 가려낼 수 없는 제목(학년이나 학기가 없는 과목 단위 계획, 여러 학년 공통)을 주면
   제목만 그대로 두고 나머지를 완성하며, 결과의 `title`이 거짓이고 `evalplan-title-not-written` 경고가 나옵니다.
 - MCP 도구 응답에서 선택 항목이 생략되어도 텍스트와 구조화된 결과에 같은 경고를 전달합니다.
-
+- `analyze_form_fill`이 `fill_by_path`의 순번 경로(`이름[1] > right`)를 받는다. 전에는 같은 라벨이 여러 칸일 때 순번을 붙여도
+  `label not found`였다. 순번은 `fill_by_path`와 같게 세고, 범위를 넘거나 옆 칸이 없으면 같은 사유(`label occurrence out of range`,
+  `navigation out of bounds`)로 unresolved에 남긴다. 순번 없는 중복 라벨은 전처럼 `ambiguous label`이다. 이를 위해
+  `hwpx_automation.forms.find_cell_by_label_occurrence`를 더했다(#352).
 - Windows 렌더: 다른 프로그램이 자동화로 띄워 둔 한/글이 있으면 COM이 그 프로세스의 객체를 내주어, 렌더가 그 프로그램의
   저장하지 않은 문서를 덮어쓰고 한/글을 종료했다(#335). 이제 객체가 속한 프로세스를 확인해, 이미 있던 한/글이면 건드리지 않고
   놓은 뒤 전용 한/글을 따로 띄워 렌더하고 그것만 닫는다. 전용 한/글을 띄우지 못하면 렌더를 실패로 끝낸다
