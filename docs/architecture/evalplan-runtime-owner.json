@@ -11,17 +11,17 @@
   },
   "canonical": {
     "pythonFiles": 2,
-    "loc": 3758,
-    "manifestSha256": "77405876efb26c4c5112c9e5fd16b0e8b3958b4aace345ca57be6743011d76bc",
+    "loc": 3985,
+    "manifestSha256": "e2a0b1595ea9d3d35ac728643d026fb44451ac088dfdd432c7b95357e234b8e6",
     "nomenclatureRefrozenFrom": {
       "loc": 2833,
       "manifestSha256": "ba65da4b137cc6b9737b3a44f9a84fbdd04787454f47fa7d8ab3a86533f75e3a",
       "reason": "Canonical product ownership wording changed from MCP to automation; behavior is unchanged."
     },
     "refrozenFrom": {
-      "loc": 3332,
-      "manifestSha256": "cdfdff439115faa0a8b790d6279df8dcb962eac7a422bf93c87a7b7e6fc73d0c",
-      "reason": "평가계획 채움의 모양 정리(2026-12): 한 칸 한 줄 한 항목, 남는 견본 단락·행 정리, 행 높이, 영역별 성취수준 표, 세부기준 영역 제목, 정기시험 없는 계획의 정기시험 안내"
+      "loc": 3962,
+      "manifestSha256": "d429ac2276d02932205f3eee75506bfbb13eafa58eafa58783c8d1f0a76b161a",
+      "reason": "평가계획 제목 표와 누름틀 대상 검증 및 최종 결과 재확인, 가려낼 수 없는 제목은 제목만 건너뜀"
     }
   },
   "packageFiles": [

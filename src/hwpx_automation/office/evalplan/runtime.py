@@ -3135,9 +3135,217 @@ def _md_row_cells(
     return out
 
 
+def _title_bounds(data: bytes) -> tuple[bytes, int, int]:
+    from hwpx.table_patch import iter_table_spans, section_parts
+
+    path = "Contents/section0.xml"
+    section = section_parts(data).get(path, b"")
+    spans = iter_table_spans(section)
+    if not spans:
+        raise ValueError("Missing evaluation-plan title table")
+    part, _, grid, layout = _grid_of(data, 0)
+    if (part != path or not layout.ok or (layout.row_count, layout.col_count) != (1, 1)
+            or set(grid) != {(0, 0)}):
+        raise ValueError("Missing evaluation-plan title cell")
+    cell = grid[0, 0]
+    return section, spans[0][0] + cell.start, spans[0][0] + cell.end
+
+
+# A school can leave the term or the grade out of its own heading.
+_PLAN_HEADING = re.compile(r"[0-9]{4}학년도.*평가계획")
+# Schools number the two section bands as Ⅰ/Ⅱ, I/II or 1./2.
+_BAND_NUMBER = re.compile(r"^(?:[ⅠⅡ]|I{1,2}|[12])[.)]?")
+
+
+class _TitleNotSplit(ValueError):
+    """The requested title has no single grade and subject for the two fields."""
+
+
+def _title_cell(section: bytes, title: str) -> Any:
+    """Verify the actual target before passing any title edit to the core."""
+    from hwpx.opc.security import parse_xml_stdlib
+
+    if not title.strip():
+        raise ValueError("Empty evaluation-plan title")
+    root = parse_xml_stdlib(section)
+    first_table = root.find(".//{*}tbl")
+    tables = root.findall("./{*}p/{*}run/{*}tbl")
+    candidates = []
+    for table in tables:
+        if table.get("rowCnt") != "1" or table.get("colCnt") != "1":
+            continue
+        text = "".join(t.text or "" for t in table.findall(".//{*}t"))
+        if _PLAN_HEADING.fullmatch("".join(text.split())):
+            candidates.append(table)
+    if len(candidates) != 1 or candidates[0] is not first_table:
+        raise ValueError("Missing or ambiguous evaluation-plan title")
+    # A heading in an ordinary notice can have exactly the same wording.
+    # Both supported forms have two distinct section bands after the title.
+    bands = [
+        _BAND_NUMBER.sub("", "".join("".join(t.text or "" for t in table.findall(".//{*}t")).split()))
+        for table in tables[1:]
+        if table.get("rowCnt") == "1" and table.get("colCnt") == "2"
+    ]
+    if (len(tables) < 3 or tables[1].get("colCnt") != "2" or tables[1].get("rowCnt") != "1"
+            or bands[:2] != ["교수학습운영계획", "평가세부계획"]):
+        raise ValueError("Missing evaluation-plan sections after title")
+    cells = candidates[0].findall("./{*}tr/{*}tc")
+    if len(cells) != 1:
+        raise ValueError("Invalid evaluation-plan title cell")
+    return cells[0]
+
+
+def _title_controls(first: Any, cell: bytes) -> bool:
+    """Preserve both anonymous fields or reject the target before writing."""
+    paras = first.findall("./{*}subList/{*}p")
+    fields = first.findall("./{*}subList/{*}p/{*}run/{*}ctrl/*")
+    names = [node.tag.rsplit("}", 1)[-1] for node in fields]
+    if names != ["fieldBegin", "fieldEnd"] * (len(fields) // 2):
+        raise ValueError("Unpaired evaluation-plan title field")
+    ids: set[str] = set()
+    for begin, close in zip(fields[::2], fields[1::2]):
+        key = begin.get("id")
+        if (not key or key in ids or key != close.get("beginIDRef")
+                or begin.get("fieldid") != close.get("fieldid")):
+            raise ValueError("Unpaired evaluation-plan title field")
+        ids.add(key)
+    if len(paras) != 1 or len(first.findall(".//{*}p")) != 1:
+        raise ValueError("Unexpected evaluation-plan title paragraphs")
+    if not fields and not first.findall(".//{*}ctrl"):
+        _check_title_template(paras[0], plain=True)
+        return False
+    controls = re.findall(rb"<hp:ctrl>.*?</hp:ctrl>", cell, re.S)
+    if (len(controls) != 4 or len(fields) != 4
+            or len(first.findall(".//{*}ctrl")) != 4
+            or any(n.get("type") != "CLICK_HERE" or n.get("name") or n.get("dirty") != "1"
+                   for n in fields[::2])):
+        raise ValueError("Unsupported evaluation-plan title controls")
+    _check_title_template(paras[0])
+    return True
+
+
+def _check_title_template(para: Any, *, plain: bool = False) -> None:
+    groups = [""]
+    for item in para.findall("./{*}run/*"):
+        tag = item.tag.rsplit("}", 1)[-1]
+        if tag == "ctrl":
+            groups.append("")
+        elif tag == "t" and all(child.tag.endswith("}fwSpace") and not child.tail for child in item):
+            groups[-1] += item.text or ""
+        elif tag != "container" or item.find(".//{*}t") is not None:
+            raise ValueError("Unexpected content in evaluation-plan title")
+    # Position alone is not evidence, even for a heading without fields.
+    heading = "".join("".join(groups).split())
+    if not _PLAN_HEADING.fullmatch(heading):
+        raise ValueError("Unrecognised evaluation-plan title")
+    if plain:
+        return
+    if (len(groups) != 5 or not re.fullmatch(r"[0-9]{4}학년도[0-9]+학기", "".join(groups[0].split()))
+            or not re.fullmatch(r"[0-9]+|[*]+", groups[1])
+            or groups[2].strip() != "학년" or not re.fullmatch(r"[*]+", groups[3])
+            or "평가계획" not in "".join(groups[4].split())):
+        raise ValueError("Not a blank evaluation-plan title")
+
+
+def _title_skeleton(cell: bytes) -> bytes:
+    """Only direct text, fitted font references and the line cache can change."""
+    cell = re.sub(rb"<hp:t>[^<]*</hp:t>", b"<hp:t/>", cell.replace(b"<hp:fwSpace/>", b""))
+    cell = re.sub(rb'<hp:run charPrIDRef="[0-9]+"', b"<hp:run", cell)
+    return re.sub(rb"<hp:linesegarray>.*?</hp:linesegarray>", b"", cell, flags=re.S)
+
+
+def _title_pieces(title: str) -> tuple[str, ...]:
+    match = re.fullmatch(
+        r"([0-9]{4}\s*학년도\s*[0-9]+\s*학기\s*)([0-9]+)(\s*학년\s*)"
+        r"(.+?)(\s*(?:교수\s*학습\s*운영\s*및\s*)?평가\s*계획)", title.strip(),
+    )
+    if (not match or not match[4].strip(" *「」")
+            or "".join(match[4].split()) == "교수학습운영및"):
+        raise _TitleNotSplit("Cannot identify the grade and subject in the requested title")
+    return match.groups()
+
+
+def _verify_title_markers(cell: bytes, original: bytes, title: str) -> None:
+    """A matching full title is insufficient if the two fields are empty or swapped."""
+    from hwpx.table_patch import table_text
+
+    parts = re.split(rb"<hp:ctrl>.*?</hp:ctrl>", cell, flags=re.S)
+    if (_title_skeleton(cell) != _title_skeleton(original)
+            or tuple(table_text(part) for part in parts) != _title_pieces(title)):
+        raise ValueError("Evaluation-plan title moved a field or a decoration")
+
+
+def _fill_title_fields(original: bytes, title: str) -> bytes:
+    """Keep each value in its own CLICK_HERE. Hancom adds prompts to empty fields."""
+    from html import escape
+
+    parts = re.split(rb"(<hp:ctrl>.*?</hp:ctrl>)", original, flags=re.S)
+    if len(parts) != 9:
+        raise ValueError("Unexpected title field layout")
+    for i, value in enumerate(_title_pieces(title)):
+        part = parts[2 * i].replace(b"<hp:fwSpace/>", b"")
+        slots = list(re.finditer(rb"<hp:t>([^<]*)</hp:t>", part))
+        filled = [slot for slot in slots if slot[1].strip()]
+        if len(filled) != 1:
+            raise ValueError("Ambiguous evaluation-plan title text position")
+        if i == 1 and filled[0][1].isdigit() and filled[0][1] != value.encode():
+            raise ValueError("Requested grade conflicts with the evaluation-plan title field")
+        # Clear the original padding around the decoration without moving it.
+        for slot in reversed(slots):
+            text = escape(value, quote=False).encode() if slot is filled[0] else b""
+            part = part[:slot.start(1)] + text + part[slot.end(1):]
+        parts[2 * i] = part
+    cell = _LINESEG_BLOCK.sub("", b"".join(parts).decode()).encode()
+    _verify_title_markers(cell, original, title)
+    return cell
+
+
+_TITLE_LEFT = b"<title-left/>"
+
+
+def _fill_final_cells(data: bytes, cells: list[dict[str, Any]], title: str) -> tuple[bytes, bytes | None]:
+    from hwpx.patch import rewrite_package_parts
+    from hwpx.table_patch import fill_cells, table_text
+
+    if not title:
+        return _patch(fill_cells, data, cells).data, None
+    section, start, end = _title_bounds(data)
+    original = section[start:end]
+    protected = None
+    if _title_controls(_title_cell(section, title), original):
+        try:
+            _title_pieces(title)
+        except _TitleNotSplit:
+            # The form is the right one; only this wording cannot go into its
+            # grade and subject fields. Leave the heading and finish the rest.
+            return (_patch(fill_cells, data, cells).data if cells else data), _TITLE_LEFT
+        protected = _fill_title_fields(original, title)
+        data = rewrite_package_parts(data, {"Contents/section0.xml": section[:start] + protected + section[end:]})
+    else:
+        cells = [{"table_index": 0, "row": 0, "col": 0, "text": title, "max_lines": 1}, *cells]
+    # The table patch gate also checks the input when the title was the
+    # only edit and there are no ordinary cells left to fill.
+    fill = _patch(fill_cells, data, cells)
+    data = fill.data
+    if not fill.open_safety.get("ok"):
+        raise ValueError("Evaluation-plan title failed the open-safety check")
+    section, start, end = _title_bounds(data)
+    if table_text(section[start:end]).strip() != title.strip():
+        raise ValueError("Evaluation-plan title did not match the requested text")
+    return data, protected
+
+
 def finalize_evalplan(data: bytes, content: EvalPlanContent) -> tuple[bytes, dict[str, Any]]:
     """Deterministic post-fill cleanup: turn a *filled* donor 평가계획 form into a
     submittable 채움본 without a bespoke driver script.
+
+    A requested title requires a single-cell plan heading in the first table,
+    followed by the teaching and assessment section headings. Unrecognised
+    targets, partial or occupied title fields and a grade that conflicts with
+    the form raise ValueError before filling. A title that names no single
+    grade and subject cannot go into a form with grade and subject fields:
+    the heading is then left as it is, ``report["title"]`` is False and a
+    ``evalplan-title-not-written`` warning says so.
 
     Runs the recipe's mechanical steps -- fill the title / teacher / 정의적 cells,
     prune the donor's instruction scaffolding and orphaned sample headings (bounded
@@ -3161,7 +3369,7 @@ def finalize_evalplan(data: bytes, content: EvalPlanContent) -> tuple[bytes, dic
         strip_runs_by_color,
     )
     from hwpx.opc.security import ArchiveReader
-    from hwpx.table_patch import fill_cells, strip_trailing_table_captions
+    from hwpx.table_patch import strip_trailing_table_captions
 
     from ..form_fill.classification import _tables
     from ..form_fill.guidance import is_form_instruction
@@ -3267,10 +3475,6 @@ def finalize_evalplan(data: bytes, content: EvalPlanContent) -> tuple[bytes, dic
 
     # ---- title + §8 정의적 + teacher fills (paragraph count unchanged) -----------
     cells: list[dict[str, Any]] = []
-    if content.title:
-        # one line, as the form's title is (a long subject name shrinks, never wraps)
-        cells.append({"table_index": 0, "row": 0, "col": 0, "text": content.title, "max_lines": 1})
-        report["title"] = True
     # §8 정의적 능력 평가 표: replace the donor sample with the MD's 측면 rows (1:1).
     aff = re.findall(
         r"(\S+적 측면\([^)]*\))\s*[:：]\s*(.+?)(?=\s*-\s*\S+적 측면|$)", content.affective or ""
@@ -3283,8 +3487,9 @@ def finalize_evalplan(data: bytes, content: EvalPlanContent) -> tuple[bytes, dic
             cells.append({"table_index": aff_ti, "row": r, "col": 0, "text": label, "max_lines": 3})
             cells.append({"table_index": aff_ti, "row": r, "col": 1, "text": desc.strip(), "max_lines": 4})
         report["affective_rows"] = min(len(aff), 3)
-    if cells:
-        data = _patch(fill_cells, data, cells).data
+    protected_title = None
+    if cells or content.title:
+        data, protected_title = _fill_final_cells(data, cells, content.title)
     data = _tidy_affective(data, aff_ti if aff else None)
     data = _set_heading_texts(data, retitles, captions, report)
     if content.teacher:
@@ -3321,7 +3526,29 @@ def finalize_evalplan(data: bytes, content: EvalPlanContent) -> tuple[bytes, dic
     report["captions"] = len(cap.applied)
     # a (**) slot the MD gave no text for stays -- named here, never silently left
     report["placeholders_left"] = _placeholder_paragraphs(data)
+    report["title"] = _verified_final_title(data, content.title, protected_title)
     return data, report
+
+
+def _verified_final_title(data: bytes, title: str, protected_title: bytes | None) -> bool:
+    import warnings
+
+    from hwpx.table_patch import table_text
+
+    if not title:
+        return False
+    if protected_title == _TITLE_LEFT:
+        warnings.warn(
+            "evalplan-title-not-written: the form has grade and subject fields, and the title "
+            f"{title!r} names no single grade and subject; fill the heading by hand",
+            UserWarning, stacklevel=3)
+        return False
+    section, start, end = _title_bounds(data)
+    if table_text(section[start:end]).strip() != title.strip():
+        raise ValueError("Final evaluation-plan title did not match the requested text")
+    if protected_title is not None:
+        _verify_title_markers(section[start:end], protected_title, title)
+    return True
 
 
 def _unkept_cut_labels(texts: list[str], has_tbl: list[bool]) -> list[int]:

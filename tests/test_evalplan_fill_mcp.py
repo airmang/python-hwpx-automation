@@ -278,3 +278,59 @@ def test_evalplan_required_render_failure_publishes_nothing(tmp_path, monkeypatc
 
     assert blank.read_bytes() == before
     assert not output.exists()
+
+
+def test_clean_title_warning_reaches_each_mcp_call_and_refusal_preserves_output(tmp_path, monkeypatch):
+    import asyncio
+    import json
+
+    import mcp.types as mcp_types
+
+    blank = tmp_path / "blank.hwpx"
+    shutil.copy(BLANK, blank)
+    review = tmp_path / "review.md"
+    review.write_text(SYNTHETIC_MD, encoding="utf-8")
+    # A subject-level plan names no grade, so the form's grade field cannot take it.
+    no_grade = tmp_path / "no-grade.md"
+    assert "2학기 3학년 " in SYNTHETIC_MD
+    no_grade.write_text(SYNTHETIC_MD.replace("2학기 3학년 ", "2학기 ", 1), encoding="utf-8")
+    target = tmp_path / "filled.hwpx"
+
+    def call(source, md=review):
+        args = dict(filename=str(source), review_md=str(md), phase="clean", output=str(target))
+        request = SimpleNamespace(params=SimpleNamespace(name="apply_evalplan_fill", arguments=args))
+        return asyncio.run(server._strict_call_tool_handler(request))
+
+    for _ in range(2):
+        response = call(blank, no_grade).root
+        result = response.structuredContent
+        assert result and result["ok"], response
+        lines = result.get("warnings", [])
+        assert sum("evalplan-title-not-written" in w for w in lines) == 1, lines
+        text = json.loads(response.content[0].text)
+        assert text["warnings"] == lines
+    # A title the form can take is a plain success, with no title warning.
+    written = call(blank).root.structuredContent
+    assert written and written["ok"]
+    assert not any("title" in w for w in written.get("warnings", [])), written
+    assert blank.read_bytes() == BLANK.read_bytes()
+    before = target.read_bytes()
+    # MCP sanitizes ValueError messages. Observe the real refusal before masking.
+    from hwpx_automation.office import evalplan
+
+    fill = evalplan.fill_evalplan
+    refusals = []
+
+    def observe_fill(*args, **kwargs):
+        try:
+            return fill(*args, **kwargs)
+        except ValueError as exc:
+            refusals.append(str(exc))
+            raise
+
+    monkeypatch.setattr(evalplan, "fill_evalplan", observe_fill)
+    rejected = call(target)
+    assert isinstance(rejected, mcp_types.ErrorData), rejected
+    assert rejected.data["errorCode"] == "INVALID_ARGUMENT"
+    assert refusals == ["Not a blank evaluation-plan title"]
+    assert target.read_bytes() == before

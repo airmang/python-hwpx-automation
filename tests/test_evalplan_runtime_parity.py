@@ -38,6 +38,7 @@ import dataclasses
 import hashlib
 import io
 import json
+import warnings
 import zipfile
 from pathlib import Path
 
@@ -185,11 +186,14 @@ GOLDEN = json.loads((_FIXTURES / "evalplan.golden.json").read_text(encoding="utf
 # The layout tidy (2026-12, see ``_check_layout_2026_12``) moved the "all" and both clean
 # digests again (before: ``545dca10…`` all, ``a23eceaf…`` clean synthetic, ``0507b5ba…``
 # clean detailed).
+# The title now places the grade and subject inside their two CLICK_HERE
+# ranges. Only the first cell changed in the two clean samples (8bd4aafb,
+# 4d4240f8). Empty ranges made Hancom show two red prompts after opening.
 CORE_PARTS_SHA256 = {
     "structural:synthetic": "2fd5242eefa6dfec4b1e084770b41c7a13ba5482406ac89765fe4462746235ee",
     "all:synthetic": "4e1b31682be8aa1f397da5e347def7a3b1ed04cf0d513a6698f13baa38e551f3",
-    "clean:synthetic": "8bd4aafb253bb4b1f9ff30829000573c73ae2a9ca1d678919f4fb40fe9dbdd32",
-    "clean:detailed": "4d4240f8d15e95d0923005f7c66b4305bb9a4598a8db2251f212075dd02af9f6",
+    "clean:synthetic": "7c138c20b6d9878bd86b6daa33e1465effcee6c4d9a21bbe371abe7347a5f9d7",
+    "clean:detailed": "092ceb28734450fd968b2982907b209aa9b251da230a2501aff9875f42eddb42",
 }
 
 FINALIZE_KEYS_205 = ("ai_slot_filled", "placeholder_lines_deleted", "placeholders_left")
@@ -361,3 +365,257 @@ def test_missing_input_refusal_matches_frozen_core() -> None:
         GOLDEN["missingInputError"]["type"],
         GOLDEN["missingInputError"]["message"],
     )
+
+
+@pytest.mark.parametrize("blank", [BLANK_3HAK, BLANK_3HAK.with_name("blank_form_1-2hak.hwpx")])
+def test_clean_title_keeps_anonymous_form_pairs_and_reports_the_written_text(blank: Path) -> None:
+    import re
+
+    from hwpx.table_patch import table_text
+
+    if not blank.is_file():
+        pytest.skip("public evaluation-plan blank fixture is unavailable")
+
+    def raw_cell(data: bytes) -> bytes:
+        _, table, grid, _ = canonical._grid_of(data, 0)
+        cell = grid[0, 0]
+        return table[cell.start:cell.end]
+
+    grade = "3" if blank == BLANK_3HAK else "2"
+    content = canonical.EvalPlanContent(title=f"2026학년도 2학기 {grade}학년 「국어 & 수학」 평가계획")
+    source = blank.read_bytes()
+    with warnings.catch_warnings():
+        # A verified title is a plain success: nothing is left for the user to check.
+        warnings.simplefilter("error")
+        output, report = canonical.finalize_evalplan(source, content)
+    assert report["title"]
+    before, after = raw_cell(source), raw_cell(output)
+    for tag, count in [(b"ctrl", 4), (b"container", 2)]:
+        pattern = rb"<hp:" + tag + rb"[^>]*>.*?</hp:" + tag + rb">"
+        original = re.findall(pattern, before, re.S)
+        assert len(original) == count
+        assert re.findall(pattern, after, re.S) == original
+
+    # Hancom inserts a visible red prompt into each empty CLICK_HERE on open.
+    segments = re.split(rb"<hp:ctrl>.*?</hp:ctrl>", after, flags=re.S)
+    assert [table_text(x) for x in segments] == [
+        "2026학년도 2학기 ", grade, "학년 ", "「국어 & 수학」", " 평가계획",
+    ]
+    # Once the two fields are filled, the result is no longer a blank template.
+    with pytest.raises(ValueError, match="Not a blank evaluation-plan title"):
+        canonical.finalize_evalplan(output, content)
+
+
+@pytest.mark.skipif(not BLANK_3HAK.is_file(), reason="public evaluation-plan blank fixture is unavailable")
+@pytest.mark.parametrize("change", ["unpaired", "named", "occupied", "missing-slot"])
+def test_title_cleanup_never_consumes_an_unrelated_or_broken_field(change: str) -> None:
+    from hwpx.patch import rewrite_package_parts
+
+    data = BLANK_3HAK.read_bytes()
+    path = "Contents/section0.xml"
+    section, start, end = canonical._title_bounds(data)
+    cell = section[start:end]
+    if change == "missing-slot":
+        import re
+
+        pairs = re.findall(rb"<hp:ctrl><hp:field(?:Begin|End).*?</hp:ctrl>", cell, re.S)
+        altered = cell.replace(pairs[2], b"", 1).replace(pairs[3], b"", 1)
+    elif change == "unpaired":
+        altered = cell.replace(b'beginIDRef="', b'beginIDRef="9', 1)
+    elif change == "occupied":
+        altered = cell.replace(b"<hp:t>**</hp:t>", b"<hp:t>other</hp:t>", 1)
+    else:
+        altered = cell.replace(b'type="CLICK_HERE" name=""', b'type="CLICK_HERE" name="other"', 1)
+    assert altered != cell
+    source = rewrite_package_parts(data, {path: section[:start] + altered + section[end:]})
+    reason = {
+        "unpaired": "Unpaired evaluation-plan title field",
+        "named": "Unsupported evaluation-plan title controls",
+        "occupied": "Not a blank evaluation-plan title",
+        "missing-slot": "Unsupported evaluation-plan title controls",
+    }[change]
+    with pytest.raises(ValueError, match=reason):
+        canonical.finalize_evalplan(source, canonical.EvalPlanContent(title="2026학년도 2학기 3학년 국어 평가계획"))
+
+
+def _plain_table(
+    text: str, size: int = 1, *, plan: bool = True,
+    bands: tuple[str, str] = ("Ⅰ 교수학습 운영 계획", "Ⅱ 평가 세부 계획"),
+) -> bytes:
+    with hwpx.HwpxDocument.new() as doc:
+        doc.add_table(size, size).cell(0, 0).text = text
+        if plan:
+            for label in bands:
+                numeral, _, heading = label.rpartition(" 교수") if "교수" in label else label.rpartition(" 평가")
+                band = doc.add_table(1, 2)
+                band.cell(0, 0).text = numeral
+                band.cell(0, 1).text = label[len(numeral):].strip()
+        return doc.to_bytes()
+
+
+_PLAIN_TITLE = "2026학년도 1학기 3학년 과학 평가계획"
+
+
+@pytest.mark.parametrize(("label", "size"), [
+    ("담당자", 2), ("담당자", 1), ("평가계획 담당자", 1),
+    ("", 1), (_PLAIN_TITLE, 2), ("평가계획", 1),
+])
+def test_unrelated_first_cell_is_refused_before_writing(
+    label: str, size: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import hwpx.table_patch as patch
+
+    data = _plain_table(label, size)
+    monkeypatch.setattr(patch, "fill_cells", lambda *a, **kw: pytest.fail("wrong target"))
+    with pytest.raises(ValueError, match="title"):
+        canonical.finalize_evalplan(data, canonical.EvalPlanContent(title="2026학년도 2학기 3학년 국어 평가계획"))
+
+
+def test_plain_heading_is_recognised_and_the_result_is_read_back() -> None:
+    title = "2026학년도 2학기 3학년 과학 평가계획"
+    result, report = canonical.finalize_evalplan(_plain_table(_PLAIN_TITLE), canonical.EvalPlanContent(title=title))
+    assert report["title"] is True
+    with hwpx.HwpxDocument.open(result) as doc:
+        assert doc.tables[0].cell(0, 0).text == title
+
+
+def test_no_success_when_title_fill_was_skipped(monkeypatch: pytest.MonkeyPatch) -> None:
+    from types import SimpleNamespace
+
+    data = _plain_table(_PLAIN_TITLE)
+    monkeypatch.setattr(canonical, "_patch", lambda *a, **kw: SimpleNamespace(data=data, open_safety={"ok": True}))
+    with pytest.raises(ValueError, match="title did not match"):
+        canonical.finalize_evalplan(data, canonical.EvalPlanContent(title="2026학년도 2학기 3학년 국어 평가계획"))
+
+
+@pytest.mark.parametrize("name", ["", "other"])
+def test_single_title_field_without_decoration_is_never_consumed(name: str) -> None:
+    from hwpx.patch import rewrite_package_parts
+    from hwpx.table_patch import section_parts
+
+    data = _plain_table(_PLAIN_TITLE)
+    path = "Contents/section0.xml"
+    old = f"<hp:t>{_PLAIN_TITLE}</hp:t>"
+    replacement = (
+        f'<hp:ctrl><hp:fieldBegin id="32" type="CLICK_HERE" name="{name}" dirty="1" fieldid="11"/></hp:ctrl>'
+        + old + '<hp:ctrl><hp:fieldEnd beginIDRef="32" fieldid="11"/></hp:ctrl>'
+    )
+    section = section_parts(data)[path]
+    assert section.count(old.encode()) == 1
+    source = rewrite_package_parts(data, {path: section.replace(old.encode(), replacement.encode())})
+    with pytest.raises(ValueError, match="Unsupported evaluation-plan title controls"):
+        canonical.finalize_evalplan(source, canonical.EvalPlanContent(title="2026학년도 2학기 3학년 국어 평가계획"))
+
+
+def test_competing_headings_are_not_resolved_by_table_order() -> None:
+    with hwpx.HwpxDocument.new() as doc:
+        doc.add_table(1, 1).cell(0, 0).text = _PLAIN_TITLE
+        for numeral, heading in [("Ⅰ", "교수학습 운영 계획"), ("Ⅱ", "평가 세부 계획")]:
+            band = doc.add_table(1, 2)
+            band.cell(0, 0).text = numeral
+            band.cell(0, 1).text = heading
+        doc.add_table(1, 1).cell(0, 0).text = _PLAIN_TITLE.replace("과학", "수학")
+        source = doc.to_bytes()
+    with pytest.raises(ValueError, match="Missing or ambiguous evaluation-plan title"):
+        canonical.finalize_evalplan(source, canonical.EvalPlanContent(title="2026학년도 2학기 3학년 국어 평가계획"))
+
+
+def test_final_cleanup_cannot_silently_undo_the_title(monkeypatch: pytest.MonkeyPatch) -> None:
+    from types import SimpleNamespace
+    from hwpx import table_patch
+
+    source = _plain_table(_PLAIN_TITLE)
+    monkeypatch.setattr(table_patch, "strip_trailing_table_captions",
+                        lambda data: SimpleNamespace(data=source, applied=()))
+    with pytest.raises(ValueError, match="Final evaluation-plan title"):
+        canonical.finalize_evalplan(source, canonical.EvalPlanContent(title="2026학년도 2학기 3학년 국어 평가계획"))
+
+
+@pytest.mark.skipif(not BLANK_3HAK.is_file(), reason="public evaluation-plan blank fixture is unavailable")
+def test_late_loss_of_a_marker_is_refused_without_reporting_replacement(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import re
+    import warnings
+    from types import SimpleNamespace
+
+    from hwpx import table_patch
+    from hwpx.patch import rewrite_package_parts
+
+    def lose_marker(data: bytes) -> SimpleNamespace:
+        path = "Contents/section0.xml"
+        section = table_patch.section_parts(data)[path]
+        damaged, count = re.subn(rb"<hp:ctrl><hp:fieldEnd.*?</hp:ctrl>", b"", section, count=1, flags=re.S)
+        assert count == 1
+        return SimpleNamespace(data=rewrite_package_parts(data, {path: damaged}), applied=())
+
+    monkeypatch.setattr(table_patch, "strip_trailing_table_captions", lose_marker)
+    with warnings.catch_warnings(record=True) as emitted:
+        warnings.simplefilter("always")
+        with pytest.raises(ValueError, match="title moved a field"):
+            canonical.finalize_evalplan(BLANK_3HAK.read_bytes(), canonical.EvalPlanContent(title=_PLAIN_TITLE))
+    assert not emitted
+
+
+def test_a_title_like_notice_without_plan_sections_is_not_a_target(monkeypatch: pytest.MonkeyPatch) -> None:
+    from hwpx import table_patch
+
+    data = _plain_table(_PLAIN_TITLE, plan=False)
+    monkeypatch.setattr(table_patch, "fill_cells", lambda *a, **kw: pytest.fail("notice overwritten"))
+    with pytest.raises(ValueError, match="title"):
+        canonical.finalize_evalplan(data, canonical.EvalPlanContent(title="2026학년도 2학기 3학년 국어 평가계획"))
+
+@pytest.mark.skipif(not BLANK_3HAK.is_file(), reason="public evaluation-plan blank fixture is unavailable")
+@pytest.mark.parametrize("title", [
+    "2026학년도 2학기 3학년  평가계획",
+    "2026학년도 2학기 3학년 ** 평가계획",
+    "2026학년도 2학기 3학년 교수학습운영 및 평가계획",
+    "2026학년도 1학기 공통수학1 평가계획",
+    "2026학년도 3학년 국어 평가계획",
+    "2026학년도 1학기 2~3학년 음악 평가계획",
+])
+@pytest.mark.parametrize("blank", [BLANK_3HAK, BLANK_3HAK.with_name("blank_form_1-2hak.hwpx")])
+def test_a_title_without_one_grade_and_subject_is_left_and_the_rest_is_finished(blank: Path, title: str) -> None:
+    from hwpx.table_patch import table_text
+
+    def heading(data: bytes) -> str:
+        section, start, end = canonical._title_bounds(data)
+        return table_text(section[start:end])
+
+    source = blank.read_bytes()
+    with pytest.warns(UserWarning, match="evalplan-title-not-written") as caught:
+        output, report = canonical.finalize_evalplan(source, canonical.EvalPlanContent(title=title))
+    assert len(caught) == 1
+    assert report["title"] is False
+    assert heading(output) == heading(source)
+    # The cleanup that does not depend on the title still ran.
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        without, _ = canonical.finalize_evalplan(source, canonical.EvalPlanContent())
+    assert output == without
+
+
+@pytest.mark.parametrize("bands", [
+    ("I 교수학습 운영 계획", "II 평가 세부 계획"),
+    ("1. 교수학습 운영 계획", "2. 평가 세부 계획"),
+    ("교수학습 운영 계획", "평가 세부 계획"),
+])
+@pytest.mark.parametrize("heading", [_PLAIN_TITLE, "2026학년도 1학기 과학 평가계획"])
+def test_a_schools_own_numbering_and_heading_wording_are_accepted(bands: tuple[str, str], heading: str) -> None:
+    title = "2026학년도 1학기 공통수학1 평가계획"
+    result, report = canonical.finalize_evalplan(
+        _plain_table(heading, bands=bands), canonical.EvalPlanContent(title=title)
+    )
+    assert report["title"]
+    with hwpx.HwpxDocument.open(result) as doc:
+        assert doc.tables[0].cell(0, 0).text == title
+
+
+@pytest.mark.skipif(not BLANK_3HAK.is_file(), reason="public evaluation-plan blank fixture is unavailable")
+def test_a_numeric_grade_in_the_blank_cannot_be_overwritten(monkeypatch: pytest.MonkeyPatch) -> None:
+    from hwpx import table_patch
+
+    monkeypatch.setattr(table_patch, "fill_cells", lambda *a, **kw: pytest.fail("wrong grade reached writer"))
+    content = canonical.EvalPlanContent(title="2026학년도 2학기 2학년 수학 평가계획")
+    with pytest.raises(ValueError, match="grade conflicts"):
+        canonical.finalize_evalplan(BLANK_3HAK.read_bytes(), content)
