@@ -44,6 +44,11 @@
 
 ### Changed
 
+- 발행 뒤 점검이 Claude 번들이 고정한 python-hwpx·python-hwpx-automation 판을 PyPI의 같은 메이저 최신 판과 견준다(`bundleCurrent`).
+  번들이 뒤처져 있으면 주간·수동 점검이 실패하고 두 판 번호를 알린다. 지금까지는 같은 마이너 줄의 패치만 봐서, 번들이 7.1.0에
+  머문 채 코어가 7.3.2까지 나가도 통과했다. 발행 직후의 점검은 번들을 올리기 전이라 이 단계를 건너뛴다(`--allow-stale-bundle`).
+  README와 사용 사례 문서의 "공개 트레인" 옆에, 그 조합이 실제 설치까지 확인한 마지막 조합이며 최신 판은 PyPI에서 확인하라는
+  안내를 더했다.
 - 학교 양식에서 나온 낱말을 범용 기능의 기본값에서 `hwpx_automation.office.school_terms` 한곳으로 모았다. 양식 안내문
   판정(`is_form_instruction`), 양식 구조 분석의 잠금 낱말, 운영계획서 점검(`inspect_operating_plan_quality`)의 기본값이 대상이고,
   기본값이 내는 결과는 전과 같다. 공개 모듈 219 → 220.

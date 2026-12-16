@@ -19,6 +19,7 @@
 > [!NOTE]
 > 발행 승인된 후보 (release-approved; 원격 발행 대기): `python-hwpx 7.3.1` · `python-hwpx-automation 8.3.2` · `hwpx-plugin 8.3.2`.
 > 현재 공개 트레인은 `python-hwpx 7.0.3` · `python-hwpx-automation 8.0.2` · `hwpx-plugin 8.0.2`입니다.
+> 이 조합은 실제 설치까지 확인한 마지막 조합이며 최신 판이 아닐 수 있습니다. 최신 판은 PyPI의 [python-hwpx](https://pypi.org/project/python-hwpx/)와 [python-hwpx-automation](https://pypi.org/project/python-hwpx-automation/)에서 확인하세요.
 > 2026-11-29에 공개 발행과 실제 Claude Code·Codex marketplace 새 설치를 관찰했습니다.
 > [설치 검증 영수증](https://github.com/airmang/python-hwpx-automation/blob/main/plugins-src/references/release-2026-11-29-layout-preview.md)
 

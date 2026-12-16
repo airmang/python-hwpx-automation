@@ -3,7 +3,10 @@ name: Post-release check
 # Checks the published release the way a user meets it: PyPI clean install,
 # the README example of the release tag, the MCP handshake against the tag's
 # tool contract, a deep-path validation, the Claude bundle exported to
-# plugins-dist, and whether that bundle carries the newest core patch.
+# plugins-dist, whether that bundle carries the newest core patch, and (on the
+# weekly and manual runs) whether it pins the newest core and automation that
+# PyPI serves. The run right after a release skips the last one: the bundle is
+# exported after the upload.
 # scripts/post_release_check.py documents each step. Read-only: it publishes
 # nothing and needs no secrets.
 
@@ -49,11 +52,13 @@ jobs:
         env:
           AUTOMATION: ${{ inputs.automation }}
           CORE: ${{ inputs.core }}
+          EVENT: ${{ github.event_name }}
         run: |
           set -euo pipefail
           args=(--report post-release-report.json)
           if [ -n "${AUTOMATION:-}" ]; then args+=(--automation "${AUTOMATION}"); fi
           if [ -n "${CORE:-}" ]; then args+=(--core "${CORE}"); fi
+          if [ "${EVENT}" = "workflow_run" ]; then args+=(--allow-stale-bundle); fi
           python scripts/post_release_check.py "${args[@]}"
       - name: Keep the report
         if: always()

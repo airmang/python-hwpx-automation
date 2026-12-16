@@ -19,6 +19,11 @@ Everything here comes from the outside: PyPI, the release tag and the exported
    ``.mcp.json`` says and answers the same handshake with its pinned versions.
 6. ``corePin``   — the core version the bundle pins is the newest PyPI patch of
    its minor line; a core patch the bundle does not carry is reported.
+7. ``bundleCurrent`` — the core and automation versions the bundle pins are the
+   newest PyPI releases of their major lines.  A bundle left behind is what a
+   new plugin user installs, so it fails the run and names the versions.
+   ``--allow-stale-bundle`` skips it for the run that follows a release, where
+   the bundle can only be exported after the upload.
 
 Needs ``git`` (tags and the dist branch fetched), ``uv`` and network access.
 Coordinates default to ``releaseState.currentPublic`` in ``src/hwpx_automation/identity.json``.
@@ -134,6 +139,22 @@ def newest_patch(versions: list[str], pinned: str) -> str | None:
         tuple(int(part) for part in m.groups())
         for m in (_FINAL.match(v) for v in versions)
         if m is not None and (m.group(1), m.group(2)) == line
+    ]
+    if not candidates:
+        return None
+    return ".".join(str(part) for part in max(candidates))
+
+
+def newest_in_major(versions: list[str], pinned: str) -> str | None:
+    """The newest final release of *pinned*'s major line among *versions*."""
+
+    match = _FINAL.match(pinned)
+    if match is None:
+        return None
+    candidates = [
+        tuple(int(part) for part in m.groups())
+        for m in (_FINAL.match(v) for v in versions)
+        if m is not None and m.group(1) == match.group(1)
     ]
     if not candidates:
         return None
@@ -339,6 +360,17 @@ class Checker:
         _expect(checks, "bundleCoreIsNewestPatch", pinned, newest)
         return checks
 
+    def bundle_current(self) -> dict[str, Any]:
+        pins = self.bundle_pins()
+        checks: dict[str, Any] = {}
+        for name, key in (("python-hwpx", "bundleCoreIsNewestInMajor"),
+                          ("python-hwpx-automation", "bundleAutomationIsNewestInMajor")):
+            pinned = pins.get(name)
+            if pinned is None:
+                raise CheckFailed(f"the Claude bundle pins no {name} version")
+            _expect(checks, key, pinned, newest_in_major(pypi_releases(name), pinned))
+        return checks
+
     def run(self) -> dict[str, Any]:
         self.step("install", self.install)
         installed = self.steps["install"]["ok"]
@@ -350,6 +382,8 @@ class Checker:
         if not self.args.skip_bundle:
             self.step("bundle", self.bundle)
         self.step("corePin", self.core_pin)
+        if not self.args.allow_stale_bundle:
+            self.step("bundleCurrent", self.bundle_current)
         return {
             "ok": all(step["ok"] for step in self.steps.values()),
             "automation": self.args.automation,
@@ -371,6 +405,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--python", default="3.12", help="interpreter for the clean environment")
     parser.add_argument("--timeout", type=int, default=900, help="seconds allowed per MCP handshake")
     parser.add_argument("--skip-bundle", action="store_true", help="skip starting the Claude bundle")
+    parser.add_argument("--allow-stale-bundle", action="store_true",
+                        help="do not fail when the Claude bundle pins older versions than PyPI serves")
     parser.add_argument("--report", type=Path)
     args = parser.parse_args(argv)
     automation, core = public_coordinates(json.loads((ROOT / "src" / "hwpx_automation" / "identity.json").read_text(encoding="utf-8")))
