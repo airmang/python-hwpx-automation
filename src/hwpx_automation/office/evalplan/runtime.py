@@ -3151,7 +3151,14 @@ def _title_bounds(data: bytes) -> tuple[bytes, int, int]:
     return section, spans[0][0] + cell.start, spans[0][0] + cell.end
 
 
-_PLAN_HEADING = re.compile(r"[0-9]{4}학년도[0-9]+학기[0-9*]+학년.+평가계획")
+# A school can leave the term or the grade out of its own heading.
+_PLAN_HEADING = re.compile(r"[0-9]{4}학년도.*평가계획")
+# Schools number the two section bands as Ⅰ/Ⅱ, I/II or 1./2.
+_BAND_NUMBER = re.compile(r"^(?:[ⅠⅡ]|I{1,2}|[12])[.)]?")
+
+
+class _TitleNotSplit(ValueError):
+    """The requested title has no single grade and subject for the two fields."""
 
 
 def _title_cell(section: bytes, title: str) -> Any:
@@ -3175,12 +3182,12 @@ def _title_cell(section: bytes, title: str) -> Any:
     # A heading in an ordinary notice can have exactly the same wording.
     # Both supported forms have two distinct section bands after the title.
     bands = [
-        "".join("".join(t.text or "" for t in table.findall(".//{*}t")).split())
+        _BAND_NUMBER.sub("", "".join("".join(t.text or "" for t in table.findall(".//{*}t")).split()))
         for table in tables[1:]
         if table.get("rowCnt") == "1" and table.get("colCnt") == "2"
     ]
     if (len(tables) < 3 or tables[1].get("colCnt") != "2" or tables[1].get("rowCnt") != "1"
-            or bands[:2] != ["Ⅰ교수학습운영계획", "Ⅱ평가세부계획"]):
+            or bands[:2] != ["교수학습운영계획", "평가세부계획"]):
         raise ValueError("Missing evaluation-plan sections after title")
     cells = candidates[0].findall("./{*}tr/{*}tc")
     if len(cells) != 1:
@@ -3254,7 +3261,7 @@ def _title_pieces(title: str) -> tuple[str, ...]:
     )
     if (not match or not match[4].strip(" *「」")
             or "".join(match[4].split()) == "교수학습운영및"):
-        raise ValueError("Cannot identify the grade and subject in the requested title")
+        raise _TitleNotSplit("Cannot identify the grade and subject in the requested title")
     return match.groups()
 
 
@@ -3293,6 +3300,9 @@ def _fill_title_fields(original: bytes, title: str) -> bytes:
     return cell
 
 
+_TITLE_LEFT = b"<title-left/>"
+
+
 def _fill_final_cells(data: bytes, cells: list[dict[str, Any]], title: str) -> tuple[bytes, bytes | None]:
     from hwpx.patch import rewrite_package_parts
     from hwpx.table_patch import fill_cells, table_text
@@ -3303,6 +3313,12 @@ def _fill_final_cells(data: bytes, cells: list[dict[str, Any]], title: str) -> t
     original = section[start:end]
     protected = None
     if _title_controls(_title_cell(section, title), original):
+        try:
+            _title_pieces(title)
+        except _TitleNotSplit:
+            # The form is the right one; only this wording cannot go into its
+            # grade and subject fields. Leave the heading and finish the rest.
+            return (_patch(fill_cells, data, cells).data if cells else data), _TITLE_LEFT
         protected = _fill_title_fields(original, title)
         data = rewrite_package_parts(data, {"Contents/section0.xml": section[:start] + protected + section[end:]})
     else:
@@ -3323,10 +3339,13 @@ def finalize_evalplan(data: bytes, content: EvalPlanContent) -> tuple[bytes, dic
     """Deterministic post-fill cleanup: turn a *filled* donor 평가계획 form into a
     submittable 채움본 without a bespoke driver script.
 
-    A requested title requires a single-cell heading with an academic term,
-    grade and plan label in the first table, followed by the teaching and
-    assessment section headings. Unrecognised targets and partial
-    or occupied title fields raise ValueError before filling.
+    A requested title requires a single-cell plan heading in the first table,
+    followed by the teaching and assessment section headings. Unrecognised
+    targets, partial or occupied title fields and a grade that conflicts with
+    the form raise ValueError before filling. A title that names no single
+    grade and subject cannot go into a form with grade and subject fields:
+    the heading is then left as it is, ``report["title"]`` is False and a
+    ``evalplan-title-not-written`` warning says so.
 
     Runs the recipe's mechanical steps -- fill the title / teacher / 정의적 cells,
     prune the donor's instruction scaffolding and orphaned sample headings (bounded
@@ -3518,13 +3537,17 @@ def _verified_final_title(data: bytes, title: str, protected_title: bytes | None
 
     if not title:
         return False
+    if protected_title == _TITLE_LEFT:
+        warnings.warn(
+            "evalplan-title-not-written: the form has grade and subject fields, and the title "
+            f"{title!r} names no single grade and subject; fill the heading by hand",
+            UserWarning, stacklevel=3)
+        return False
     section, start, end = _title_bounds(data)
     if table_text(section[start:end]).strip() != title.strip():
         raise ValueError("Final evaluation-plan title did not match the requested text")
     if protected_title is not None:
         _verify_title_markers(section[start:end], protected_title, title)
-        warnings.warn("ref-form-range-replaced: check the grade and subject in the finalized title",
-                      UserWarning, stacklevel=3)
     return True
 
 
