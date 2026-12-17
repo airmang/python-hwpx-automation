@@ -1,0 +1,64 @@
+name: Plugins dist refresh
+
+# Keeps the exported plugin bundles on the engines PyPI serves.
+#
+# The Claude bundle pins exact engine versions, so a user's install cannot
+# follow PyPI by itself. Until 2026-11-21 a daily bot in airmang/hwpx-plugins
+# moved the pins; it was lost when the plugin source moved here, the export
+# became a manual run, and the bundle stayed on python-hwpx 7.1.0 while core
+# went to 7.3.2. This workflow is that bot again:
+#
+#   1. `plan` compares the pins on plugins-dist with PyPI
+#      (scripts/bundle_refresh_plan.py). It publishes nothing.
+#   2. `export` runs only when the bundle is behind. It calls plugins-dist.yml
+#      with publish: true for the newest automation tag. That workflow moves
+#      the core pin to the newest core, builds and validates every bundle,
+#      starts the Claude bundle's MCP server from its lock, and pushes
+#      plugins-dist only when all of that passed.
+#
+# It runs after every successful Release (a new automation), daily (a core
+# release in the other repository) and on demand.
+
+on:
+  workflow_run:
+    workflows: [Release]
+    types: [completed]
+  schedule:
+    - cron: "41 2 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: plugins-dist-refresh
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      stale: ${{ steps.plan.outputs.stale }}
+      tag: ${{ steps.plan.outputs.tag }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Fetch the exported bundles
+        run: git fetch origin plugins-dist:refs/remotes/origin/plugins-dist
+      - name: Compare the bundle's pins with PyPI
+        id: plan
+        run: python scripts/bundle_refresh_plan.py
+
+  export:
+    needs: plan
+    if: needs.plan.outputs.stale == 'true'
+    permissions:
+      contents: write
+    uses: ./.github/workflows/plugins-dist.yml
+    with:
+      tag: ${{ needs.plan.outputs.tag }}
+      publish: true
