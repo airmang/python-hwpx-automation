@@ -22,7 +22,29 @@ refresh = importlib.util.module_from_spec(_SPEC)
 sys.modules["bundle_refresh_plan"] = refresh
 _SPEC.loader.exec_module(refresh)
 
+_HSPEC = importlib.util.spec_from_file_location(
+    "hermes_catalog_entry", ROOT / "scripts" / "hermes_catalog_entry.py"
+)
+assert _HSPEC is not None and _HSPEC.loader is not None
+hermes = importlib.util.module_from_spec(_HSPEC)
+sys.modules["hermes_catalog_entry"] = hermes
+_HSPEC.loader.exec_module(hermes)
+
 WORKFLOWS = ROOT / ".github" / "workflows"
+OLD_SHA = "f701da91b5f9b1a2bbd380f56adb8724bb9ed1a4"
+NEW_SHA = "0123456789abcdef0123456789abcdef01234567"
+PUBLISHED_ENTRY = (
+    "name: hwpx-plugin\n"
+    "repo: https://github.com/airmang/python-hwpx-automation\n"
+    f"sha: {OLD_SHA}\n"
+    "subdir: hermes-plugin/hwpx-plugin\n"
+    'description: "Runs `uv run --frozen` from the bundled uv.lock '
+    "(python-hwpx-automation[mcp,preview]==8.1.0, python-hwpx[preview]==7.1.0, every package "
+    'sha256-pinned); no self-updater."\n'
+    'requires_hermes: ">=0.23.0"\n'
+    'version: "8.1.0"\n'
+    "readme: false\n"
+)
 PINS = (
     '"python-hwpx-automation[mcp,preview]==8.1.0",\n'
     '"python-hwpx[preview]==7.1.0",\n'
@@ -67,6 +89,46 @@ def test_current_bundle_is_left_alone_and_never_moves_back_or_across_a_major() -
 def test_a_bundle_without_both_pins_is_an_error_not_a_quiet_pass() -> None:
     with pytest.raises(refresh.PlanError):
         refresh.read_pins('"python-hwpx[preview]==7.1.0",\n')
+
+
+def test_hermes_entry_moves_the_pin_version_and_described_engines_and_nothing_else() -> None:
+    pins = {"python-hwpx": "7.3.2", "python-hwpx-automation": "8.4.0"}
+    entry = hermes.updated_entry(PUBLISHED_ENTRY, sha=NEW_SHA, version="8.4.0", pins=pins)
+    assert entry == (
+        PUBLISHED_ENTRY.replace(OLD_SHA, NEW_SHA)
+        .replace('version: "8.1.0"', 'version: "8.4.0"')
+        .replace("python-hwpx-automation[mcp,preview]==8.1.0", "python-hwpx-automation[mcp,preview]==8.4.0")
+        .replace("python-hwpx[preview]==7.1.0", "python-hwpx[preview]==7.3.2")
+    )
+    assert 'requires_hermes: ">=0.23.0"' in entry
+    assert hermes.published_sha(entry) == NEW_SHA
+
+    text = hermes.note(old_sha=OLD_SHA, new_sha=NEW_SHA, version="8.4.0", pins=pins, entry=entry)
+    assert f"compare/{OLD_SHA}...{NEW_SHA}" in text
+    assert f"sha: {NEW_SHA}" in text
+
+
+def test_hermes_entry_refuses_a_short_sha_and_an_entry_it_cannot_read() -> None:
+    pins = {"python-hwpx": "7.3.2", "python-hwpx-automation": "8.4.0"}
+    with pytest.raises(hermes.EntryError):
+        hermes.updated_entry(PUBLISHED_ENTRY, sha=NEW_SHA[:12], version="8.4.0", pins=pins)
+    with pytest.raises(hermes.EntryError):
+        hermes.updated_entry(PUBLISHED_ENTRY.replace(f"sha: {OLD_SHA}\n", ""), sha=NEW_SHA, version="8.4.0", pins=pins)
+    with pytest.raises(hermes.EntryError):
+        hermes.updated_entry(
+            PUBLISHED_ENTRY.replace(", python-hwpx[preview]==7.1.0", ""), sha=NEW_SHA, version="8.4.0", pins=pins
+        )
+
+
+def test_hermes_catalogue_job_writes_only_an_issue_in_this_repository() -> None:
+    text = (WORKFLOWS / "plugins-dist-refresh.yml").read_text(encoding="utf-8")
+    job = text[text.index("  hermes-catalog:"):]
+    assert "issues: write" in job
+    assert "contents: read" in job
+    assert "if: steps.entry.outputs.stale == 'true'" in job
+    assert '--repo "${GITHUB_REPOSITORY}"' in job
+    assert "gh pr" not in job
+    assert "git push" not in job
 
 
 def test_refresh_workflow_exports_only_a_stale_bundle_and_only_through_the_export_workflow() -> None:
