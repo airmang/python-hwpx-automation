@@ -20,6 +20,12 @@ def _vendor_module():
     name = "vendor_claude_engine"
     if name in sys.modules:
         return sys.modules[name]
+    if sys.version_info < (3, 11):
+        # The build script runs on 3.12 in CI and reads the lock with tomllib; the check used here
+        # needs none of it, and tomli (a dependency on 3.10) is the same parser.
+        import tomli
+
+        sys.modules.setdefault("tomllib", tomli)
     spec = importlib.util.spec_from_file_location(
         name, ROOT / "plugins-src" / "scripts" / "vendor_claude_engine.py"
     )
