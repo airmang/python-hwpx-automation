@@ -4,10 +4,8 @@
       "command": "uv",
       "args": [
         "run",
-        "--frozen",
-        "--project",
-        "${CLAUDE_PLUGIN_ROOT}/server",
-        "hwpx-automation-mcp"
+        "--script",
+        "${CLAUDE_PLUGIN_ROOT}/scripts/hwpx_launch.py"
       ],
       "env": {
         "HWPX_PLUGIN_ROOT": "${CLAUDE_PLUGIN_ROOT}",

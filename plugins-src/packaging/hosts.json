@@ -127,6 +127,10 @@
           "dest": "server/uv.lock"
         },
         {
+          "template": "templates/hwpx_launch.py",
+          "dest": "scripts/hwpx_launch.py"
+        },
+        {
           "template": "templates/claude.icon.svg",
           "dest": ".claude-plugin/icon.svg"
         }

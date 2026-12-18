@@ -6,6 +6,9 @@
 
 ### Added
 
+- `mcp_server_health`의 `stackUpdate`에 `bundleBehind`(`bundle`·`engine`·`update`)가 더해진다. 플러그인 번들의 버전
+  (`HWPX_SKILL_VERSION`)이 실행 중인 python-hwpx-automation보다 마이너 줄 이상 뒤처졌을 때만 나오고, 호스트별 갱신 명령을
+  담는다. 엔진은 런처가 올리지만 번들(작업 안내)은 호스트가 갱신해야 하기 때문이다. 뒤처지지 않았으면 결과는 전과 같다.
 - 새 버전 안내: `hwpx-automation-mcp`가 시작할 때 설치된 python-hwpx-automation이 PyPI 최신 버전보다 뒤처졌는지 확인한다.
   뒤처졌으면 표준 오류에 한 줄을 쓰고, `mcp_server_health`의 `stackUpdate`(런처가 관리하지 않는 런타임, `NOT_MANAGED`)에
   `updateAvailable`(`installed`·`latest`·`upgrade`)을 더한다. 뒤처지지 않았으면 결과는 전과 같다. 서버 시작을 늦추지 않고,
