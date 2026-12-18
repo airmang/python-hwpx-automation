@@ -631,7 +631,7 @@ def _stranded_heading_findings(layout: Any, marks: _Marks) -> list[PageFitFindin
                     findings.append(PageFitFinding(
                         "stranded_heading", "warning",
                         f"{last[0] + 1}쪽 끝에 제목만 남고, 뒤따르는 내용은 "
-                        + (f"다음 단에서 시작합니다." if same_page else f"{first[0] + 1}쪽에서 시작합니다."),
+                        + ("다음 단에서 시작합니다." if same_page else f"{first[0] + 1}쪽에서 시작합니다."),
                         hint="제목 문단에 '다음 문단과 함께'를 켜거나, 제목 앞에서 쪽을 나누거나, 앞의 분량을 조정하세요.",
                         page=last[0] + 1, section=section, paragraph=paragraph,
                         detail={"nextParagraph": follower, "nextPage": first[0] + 1,
