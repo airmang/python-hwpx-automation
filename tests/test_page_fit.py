@@ -775,3 +775,10 @@ def test_keep_with_next_alone_does_not_make_a_paragraph_a_heading() -> None:
     document.paragraphs[-1].outline_level = 0
     document.add_paragraph("본문")
     assert _stranded(check_page_fit(document)) == []
+
+
+def test_keep_with_next_on_the_heading_does_not_reach_past_an_empty_spacer() -> None:
+    # 한/글 2024 실측(2026-12-18): 켠 제목은 바로 다음 문단(빈 문단)과만 묶여, 본문이 넘어가도 남는다.
+    document, heading = _with_heading(FULL_PAGE - 2, keep=True, spacer=True)
+    (finding,) = _stranded(check_page_fit(document))
+    assert finding.paragraph == heading and finding.detail["nextPage"] == 2
