@@ -938,6 +938,7 @@ def validate_skill_files_match(host: dict, skill_dir: Path, recorded: set[Path])
 
 
 CLAUDE_LOCK_MAX_BYTES = 256 * 1024
+CLAUDE_LAUNCHER = "hwpx_launch.py"
 
 
 def validate_vendored_engine() -> None:
@@ -1118,10 +1119,36 @@ def validate_claude_locked_runtime(out: Path, identity: dict) -> None:
         box is not None and box.group(1) == box.group(2) and float(box.group(1)) >= 128,
         "claude: .claude-plugin/icon.svg must be a square SVG of at least 128px",
     )
+    shipped = sorted(path.name for path in (out / "scripts").iterdir()) if (out / "scripts").is_dir() else []
     require(
-        not (out / "scripts").exists(),
-        "claude: the locked runtime bundle must not ship the managed launcher scripts",
+        shipped == [CLAUDE_LAUNCHER],
+        f"claude: scripts/ must hold the launcher {CLAUDE_LAUNCHER} only (found {shipped})",
     )
+    require(
+        (out / "scripts" / CLAUDE_LAUNCHER).read_bytes() == (PACKAGING / "templates" / CLAUDE_LAUNCHER).read_bytes(),
+        f"claude: scripts/{CLAUDE_LAUNCHER} differs from its template",
+    )
+
+
+def validate_claude_directory_config(bundled: dict, console: str) -> None:
+    """templates/claude-directory.mcp.json: the locked start for a Claude plugin directory build.
+
+    The directory's review requires every fetched package to be pinned in the command or
+    through a committed uv.lock run with --frozen, so a directory build swaps this file in
+    for .mcp.json. It is not shipped in any bundle here; it must stay the locked command
+    and otherwise match the bundled config.
+    """
+    path = PACKAGING / "templates" / "claude-directory.mcp.json"
+    servers = load_json(path).get("mcpServers", {})
+    require(set(servers) == {"hwpx"}, f"{path}: must expose only the canonical host key")
+    server = servers["hwpx"]
+    require(
+        server.get("command") == "uv"
+        and server.get("args") == ["run", "--frozen", "--project", "${CLAUDE_PLUGIN_ROOT}/server", console],
+        f"{path}: must run the canonical console from the locked server project",
+    )
+    require(server.get("env") == bundled.get("env"), f"{path}: env differs from the bundled .mcp.json")
+    require("cwd" not in server, f"{path}: must preserve project cwd")
 
 
 def validate_no_placeholder(path: Path, host_id: str) -> None:
@@ -1282,12 +1309,15 @@ def validate_host(host: dict, config: dict, identity: dict) -> None:
         )
         command = server.get("command", "")
         if host["id"] == "claude":
-            # Claude plugin directory lints require every fetched package to be pinned
-            # in the command itself or through a committed uv.lock run with --frozen.
-            require(command == "uv", "claude: .mcp.json must start the locked runtime with uv")
+            # The bundle starts through its launcher, which runs the newest engines inside
+            # the install window (>= the pins in server/pyproject.toml, < next major) and
+            # refreshes them in the background. Exact pins kept every install on the day
+            # it was made: Claude Code leaves third-party marketplaces un-updated by
+            # default and the Antigravity CLI has no update command.
+            require(command == "uv", "claude: .mcp.json must start the launcher with uv")
             require(
-                server.get("args") == ["run", "--frozen", "--project", "${CLAUDE_PLUGIN_ROOT}/server", automation["mcpConsole"]],
-                "claude: .mcp.json must run the canonical console from the locked server project",
+                server.get("args") == ["run", "--script", "${CLAUDE_PLUGIN_ROOT}/scripts/" + CLAUDE_LAUNCHER],
+                "claude: .mcp.json must run the bundle launcher",
             )
             redirects = [
                 key for key in server.get("env", {})
@@ -1298,6 +1328,7 @@ def validate_host(host: dict, config: dict, identity: dict) -> None:
                 f"claude: .mcp.json env must not redirect the package index or registry: {redirects}",
             )
             require("cwd" not in server, "claude: .mcp.json must preserve project cwd")
+            validate_claude_directory_config(server, automation["mcpConsole"])
             validate_claude_locked_runtime(out, identity)
         if host["id"] == "hermes-plugin":
             validate_hermes_plugin_runtime(out, mcp_data, server, automation["mcpConsole"])

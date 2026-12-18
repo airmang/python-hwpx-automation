@@ -62,9 +62,9 @@ codex plugin add hwpx-plugin@hwpx
 표 라벨 칸 채우기·새 문서 만들기에는 `pydantic`(2.11 이상)도 있어야 합니다. ChatGPT에서는 결과를 늘 새
 `.hwpx` 파일로 돌려주고 `.hwp`는 읽기만 합니다.
 
-Claude Code는 런타임(`python-hwpx`·`python-hwpx-automation`)을 번들의 `server/uv.lock`에 잠긴 정확한 버전으로
-`uv run --frozen`으로 실행합니다. 잠긴 버전은 아래 표의 검증 좌표가 아니라 설치 제약 창 안에서 갱신 절차가 마지막으로 올린 조합이며,
-값은 번들의 `server/pyproject.toml`에 적혀 있습니다. **[`uv`](https://docs.astral.sh/uv/getting-started/installation/)가 설치되어 있어야** MCP 서버가 시작됩니다(Windows: `winget install --id=astral-sh.uv -e`). 엔진 판은 유지보수자가 python-hwpx-automation을 배포한 뒤 `plugins-dist` 작업(손으로 실행)에서 그 판에 맞춰 다시 잠그고 검증해 플러그인 업데이트로 전달합니다.
+Claude Code(와 같은 번들을 쓰는 Antigravity)는 번들 런처 `scripts/hwpx_launch.py`로 런타임(`python-hwpx`·`python-hwpx-automation`)을 띄웁니다.
+런처는 번들의 `server/pyproject.toml`에 적힌 조합 이상, 같은 메이저 안의 최신을 쓰고 하루 1회 뒤에서 새 판을 받아 둡니다.
+`HWPX_STACK_CHANNEL=verified`를 두면 `server/uv.lock`에 잠긴 조합만 `uv run --frozen`으로 실행합니다. **[`uv`](https://docs.astral.sh/uv/getting-started/installation/)가 설치되어 있어야** MCP 서버가 시작됩니다(Windows: `winget install --id=astral-sh.uv -e`). 잠긴 조합은 `plugins-dist` 작업이 새 판에 맞춰 다시 잠그고 검증해 플러그인 업데이트로 전달합니다.
 Codex에서는 설치 뒤 번들 런처가 런타임을 하루 1회 같은 메이저 안의 최신으로 스스로 갱신합니다. 끄려면 `HWPX_STACK_AUTO_UPDATE=0`, 검증 좌표에 고정하려면
 `HWPX_STACK_CHANNEL=verified`를 MCP 서버 환경에 둡니다. Codex 번들의 MCP 서버는 `bash`로 런처를 실행하므로,
 **Windows에서는 `bash`(Git for Windows의 Git Bash 또는 WSL)가 `PATH`에 있어야** 시작됩니다. `bash`가 없으면 서버가 뜨지 않습니다. 스킬 번들 자체의 갱신은 호스트가 맡습니다 —
@@ -176,10 +176,10 @@ codex plugin marketplace upgrade
 
 ## 관리 런타임의 갱신 시점
 
-Codex는 관리 런처를 실행합니다. Claude Code는 관리 런처 대신 `server/uv.lock`으로 잠긴 런타임을
-플러그인 폴더의 `server/.venv`에 설치합니다. 창 안의 새 엔진을 매일 찾아 올리는 봇은 없습니다. 유지보수자가 python-hwpx-automation을 배포한 뒤 `plugins-dist`
-작업을 손으로 돌려 잠금을 새 판으로 올리고 검증한 것만 플러그인 업데이트로 내보내므로, Claude Code에서 플러그인 자동 업데이트를 켜 두면 그 판을 받습니다.
-그 사이에 나온 python-hwpx 패치 판은 다음 내보내기까지 Claude Code 번들에 들어가지 않습니다.
+Codex는 관리 런처를 실행합니다. Claude Code 번들은 어느 운영체제에서나 도는 런처 `scripts/hwpx_launch.py`를 실행합니다.
+이 런처는 시작할 때 네트워크를 기다리지 않고 uv가 지난번에 받아 둔 조합으로 서버를 띄우며, 마지막 점검에서 24시간(설정 가능)이
+지났으면 뒤에서 같은 메이저 안의 새 조합을 받아 둡니다. 새 조합은 다음 서버 시작부터 쓰입니다. Codex 런처와 달리 새 조합을
+따로 자체 점검하지는 않습니다. 플러그인 업데이트는 작업 안내(스킬)와 잠긴 조합을 새로 가져올 뿐, 엔진을 올리는 데 필요하지 않습니다.
 Codex 런처는 시작할 때 마지막 점검에서
 24시간(설정 가능)이 지났으면 백그라운드로 갱신을 시도합니다. 검증한 새 세대는
 다음 서버 시작부터 사용하며 실행 중인 서버를 교체하지 않습니다. 계속 켜 두거나

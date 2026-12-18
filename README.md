@@ -101,6 +101,12 @@ codex plugin add hwpx-plugin@hwpx
 플러그인은 새 세션부터 쓰입니다. 예전 주소 `airmang/hwpx-plugins`로 설치한 플러그인도 같은 번들을 받으므로
 그대로 업데이트됩니다.
 
+**엔진은 늘 최신입니다.** 플러그인은 시작할 때 python-hwpx와 이 패키지를 같은 메이저 안의 최신으로 쓰고, 하루에 한 번
+뒤에서 새 버전을 받아 둡니다. 따로 올릴 필요가 없습니다. 작업 안내(스킬)는 플러그인을 갱신해야 새로 받습니다.
+`claude plugin marketplace update hwpx && claude plugin update hwpx-plugin@hwpx`(Claude Code. `/plugin` → Marketplaces →
+`hwpx`에서 자동 업데이트를 켜 두면 이것도 필요 없습니다) 또는 `codex plugin marketplace upgrade`(Codex)입니다.
+8.3.2 이전에 설치한 Claude Code 플러그인은 엔진이 설치한 날의 버전에 잠겨 있으므로 이 명령을 한 번 실행해야 합니다.
+
 ### 웹 채팅과 Antigravity
 
 - **claude.ai**: 플러그인 → 추가 → 마켓플레이스 추가 → 저장소에서 추가에 `airmang/python-hwpx-automation`을 넣고
@@ -113,6 +119,9 @@ codex plugin add hwpx-plugin@hwpx
   ```bash
   agy plugin install https://github.com/airmang/python-hwpx-automation/tree/plugins-dist/claude/hwpx-plugin
   ```
+
+  Antigravity CLI에는 플러그인 갱신 명령이 없습니다. 엔진은 플러그인이 스스로 최신으로 받지만, 작업 안내(스킬)를
+  새로 받으려면 같은 명령으로 다시 설치합니다.
 
 ### 설치하고 바로 시켜 보기
 

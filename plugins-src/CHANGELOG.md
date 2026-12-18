@@ -2,6 +2,17 @@
 
 ## [Unreleased]
 
+- Claude Code 번들이 잠긴 런타임 대신 번들 런처 `scripts/hwpx_launch.py`로 서버를 띄웁니다. 런처는 `server/pyproject.toml`에
+  적힌 조합 이상, 같은 메이저 안의 최신 python-hwpx·python-hwpx-automation을 `uv tool run`으로 실행하고, 하루에 한 번
+  (`HWPX_STACK_UPDATE_INTERVAL_HOURS`) 뒤에서 새 판을 받아 둡니다. 시작은 네트워크를 기다리지 않습니다. 전에는 엔진이
+  `server/uv.lock`에 잠겨 있어서, 자동 업데이트가 기본으로 꺼진 Claude Code와 갱신 명령이 없는 Antigravity CLI에서는 설치한
+  날의 엔진이 그대로 남았습니다. `HWPX_STACK_CHANNEL=verified`는 전처럼 잠긴 조합을 `uv run --frozen`으로 실행하고,
+  `HWPX_STACK_AUTO_UPDATE=0`은 뒤에서 받는 일을 끕니다. Windows·macOS·Linux에서 같은 파이썬 런처가 돕니다(`bash` 불필요).
+- Claude 플러그인 디렉터리용 잠긴 시작 설정은 `packaging/templates/claude-directory.mcp.json`에 남깁니다. 디렉터리 심사는
+  받는 패키지를 모두 고정하도록 요구하므로, 디렉터리용 빌드는 `.mcp.json`을 이 파일로 바꿉니다. Hermes 카탈로그용 번들도
+  카탈로그 규칙 때문에 잠긴 런타임을 그대로 씁니다.
+- 스킬 안내: `mcp_server_health`의 `stackUpdate.bundleBehind`가 있으면 번들 갱신 명령을 한 번 안내합니다.
+
 ## [8.3.2] - 2026-12-09
 
 - 플러그인 판이 8.3.2가 됩니다. 같은 판의 python-hwpx-automation(8.3.2)과 python-hwpx 7.3.1을 검증 좌표로 삼고, 도구 계약과

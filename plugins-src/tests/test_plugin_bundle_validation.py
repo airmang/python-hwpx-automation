@@ -198,17 +198,25 @@ def test_codex_bundle_embeds_the_common_managed_launcher() -> None:
     assert "HWPX_STACK_AUTO_UPDATE" in server["env_vars"]
 
 
-def test_claude_mcp_command_runs_the_locked_runtime() -> None:
-    config = json.loads(
-        (ROOT / "plugins/claude/hwpx-plugin/.mcp.json").read_text(encoding="utf-8")
-    )
+def test_claude_mcp_command_runs_the_bundle_launcher() -> None:
+    bundle = ROOT / "plugins/claude/hwpx-plugin"
+    config = json.loads((bundle / ".mcp.json").read_text(encoding="utf-8"))
     assert set(config["mcpServers"]) == {"hwpx"}
     config = config["mcpServers"]["hwpx"]
     assert config["command"] == "uv"
-    assert config["args"] == ["run", "--frozen", "--project", "${CLAUDE_PLUGIN_ROOT}/server", "hwpx-automation-mcp"]
-    assert not [key for key in config["env"] if key.startswith(("UV_", "PIP_"))]  # directory lint: no index redirects
+    assert config["args"] == ["run", "--script", "${CLAUDE_PLUGIN_ROOT}/scripts/hwpx_launch.py"]
+    assert not [key for key in config["env"] if key.startswith(("UV_", "PIP_"))]  # no index redirects
     assert "cwd" not in config
-    assert not (ROOT / "plugins/claude/hwpx-plugin/scripts").exists()
+    assert [path.name for path in (bundle / "scripts").iterdir()] == ["hwpx_launch.py"]
+
+
+def test_claude_directory_config_keeps_the_locked_start() -> None:
+    """A Claude plugin directory build swaps this in: the directory review wants every package pinned."""
+    bundled = json.loads((ROOT / "plugins/claude/hwpx-plugin/.mcp.json").read_text(encoding="utf-8"))
+    locked = json.loads((ROOT / "packaging/templates/claude-directory.mcp.json").read_text(encoding="utf-8"))
+    server = locked["mcpServers"]["hwpx"]
+    assert server["args"] == ["run", "--frozen", "--project", "${CLAUDE_PLUGIN_ROOT}/server", "hwpx-automation-mcp"]
+    assert server["env"] == bundled["mcpServers"]["hwpx"]["env"]
 
 
 def test_hermes_plugin_runs_the_locked_runtime_in_the_session_workspace() -> None:
