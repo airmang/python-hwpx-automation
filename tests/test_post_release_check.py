@@ -31,6 +31,28 @@ def test_newest_patch_stays_on_the_pinned_minor_line() -> None:
     assert check.newest_patch(versions, "7.0.3rc1") is None
 
 
+def test_newest_in_major_crosses_minor_lines_but_not_majors() -> None:
+    versions = ["7.0.3", "7.1.0", "7.3.2", "7.4.0rc1", "8.0.0", "6.12.0"]
+    assert check.newest_in_major(versions, "7.1.0") == "7.3.2"
+    assert check.newest_in_major(versions, "7.3.2") == "7.3.2"
+    assert check.newest_in_major(versions, "8.0.0") == "8.0.0"
+    assert check.newest_in_major(versions, "9.0.0") is None
+    assert check.newest_in_major(versions, "7.1.0rc1") is None
+
+
+def test_bundle_left_behind_fails_unless_the_run_follows_a_release(monkeypatch) -> None:
+    checker = check.Checker.__new__(check.Checker)
+    checker.bundle_pins = lambda: {"python-hwpx": "7.1.0", "python-hwpx-automation": "8.1.0"}
+    served = {"python-hwpx": ["7.1.0", "7.3.2"], "python-hwpx-automation": ["8.1.0"]}
+    monkeypatch.setattr(check, "pypi_releases", lambda name: served[name])
+    checks = checker.bundle_current()
+    assert checks["bundleCoreIsNewestInMajor"] == {"ok": False, "actual": "7.1.0", "expected": "7.3.2"}
+    assert checks["bundleAutomationIsNewestInMajor"]["ok"] is True
+
+    text = WORKFLOW.read_text(encoding="utf-8")
+    assert 'if [ "${EVENT}" = "workflow_run" ]; then args+=(--allow-stale-bundle); fi' in text
+
+
 def test_default_coordinates_are_the_observed_public_ones() -> None:
     identity = json.loads(
         (ROOT / "src" / "hwpx_automation" / "identity.json").read_text(encoding="utf-8")

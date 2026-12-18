@@ -1,7 +1,5 @@
-name: Plugins dist (draft)
+name: Plugins dist
 
-# DRAFT — manual only. Not wired into release.yml yet.
-#
 # Builds the host bundles from plugins-src/ for an automation release tag that
 # PyPI already serves, and commits them to the orphan branch `plugins-dist`.
 # The hwpx-plugins catalogue lists each host bundle as a `git-subdir` source:
@@ -11,6 +9,11 @@ name: Plugins dist (draft)
 # so installs keep the address `hwpx-plugin@hwpx` and no cross-repository
 # token is needed: this workflow only writes to this repository.
 #
+# Runs by hand (workflow_dispatch) and from plugins-dist-refresh.yml
+# (workflow_call), which starts it when the exported bundle pins older engines
+# than PyPI serves. Either way nothing is pushed unless every bundle validates
+# and the Claude bundle's MCP server starts from its lock.
+#
 # Tags: the plugin release is tagged `hwpx-plugin--v<version>` on the dist
 # commit (Claude Code's `claude plugin tag` convention). It must never be
 # `v<version>`: release.yml publishes to PyPI on `v*` and `[0-9]*`, and this
@@ -18,17 +21,11 @@ name: Plugins dist (draft)
 # package keeps its own `chatgpt-plugin-v<version>` line.
 #
 # Re-export: the same plugin version can be exported again (for example after
-# the follow-up commit that promotes the release state changes the bundled
-# README and product-identity.json). The new dist commit is added to
-# plugins-dist, and an existing `hwpx-plugin--v<version>` tag, local or remote,
-# is left where it is: it is neither moved nor pushed again.
-#
-# Wiring (owner decision, step 5): add to release.yml, after `release`:
-#   plugins-dist:
-#     needs: release
-#     uses: ./.github/workflows/plugins-dist.yml
-#     with: { tag: "${{ github.ref_name }}", publish: true }
-# and add `workflow_call` with the same inputs below.
+# a core-only release, or after the follow-up commit that promotes the release
+# state changes the bundled README and product-identity.json). The new dist
+# commit is added to plugins-dist, and an existing `hwpx-plugin--v<version>`
+# tag, local or remote, is left where it is: it is neither moved nor pushed
+# again.
 
 on:
   workflow_dispatch:
@@ -46,6 +43,22 @@ on:
         type: string
       publish:
         description: Push plugins-dist and, when it is new, the hwpx-plugin--v tag (false = build and upload an artifact only)
+        required: false
+        default: false
+        type: boolean
+  workflow_call:
+    inputs:
+      tag:
+        description: Automation release tag already published (e.g. v8.0.0)
+        required: true
+        type: string
+      source_ref:
+        description: Ref to build plugins-src from (default the tag); it must contain the tag
+        required: false
+        default: ""
+        type: string
+      publish:
+        description: Push plugins-dist and, when it is new, the hwpx-plugin--v tag
         required: false
         default: false
         type: boolean
@@ -128,6 +141,12 @@ jobs:
           # The ChatGPT lock pins the published wheels: refresh it now that PyPI has them.
           python scripts/build_chatgpt_skill.py --refresh-lock
           python scripts/build_chatgpt_skill.py --check
+
+      # The gate of an unattended export: the bundle a user would install must
+      # start and answer the MCP handshake with the versions it pins.
+      - name: Start the Claude bundle from its lock
+        working-directory: src-tree/plugins-src
+        run: python scripts/claude_locked_runtime_smoke.py
 
       - name: Assemble the dist tree
         env:

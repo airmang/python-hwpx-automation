@@ -49,6 +49,20 @@
 
 ### Changed
 
+- 플러그인 번들이 PyPI를 따라간다. `plugins-dist-refresh` 워크플로가 발행 직후와 매일, `plugins-dist`가 고정한 python-hwpx·
+  python-hwpx-automation을 PyPI의 같은 메이저 최신 판과 견주고(`scripts/bundle_refresh_plan.py`), 뒤처졌을 때만 번들을 다시
+  내보낸다. 코어만 새로 나와도 같은 automation 태그로 다시 내보내 코어 고정을 올린다. 내보내기(`plugins-dist.yml`)는 이제 다른
+  워크플로가 부를 수 있고, 올리기 전에 Claude 번들의 MCP 서버를 잠금 파일대로 띄워 본다. 검증이나 시동이 실패하면 아무것도 올리지
+  않는다. 플러그인 소스를 이 저장소로 옮길 때(2026-11-21) 없어진 매일 갱신 봇을 대신한다.
+- Hermes 플러그인 카탈로그 항목을 올릴 때를 알린다. 그 카탈로그는 커밋 SHA 하나를 고정하고 사람이 검토한 PR로만 바뀌므로
+  `plugins-dist`에 새 번들을 올려도 Hermes 사용자에게는 닿지 않는다. `plugins-dist-refresh`가 공개된 항목의 SHA를 Hermes 번들의
+  최신 커밋과 견주고, 다르면 제출할 항목 전체와 검토자에게 줄 커밋 범위를 이 저장소의 이슈 하나로 올린다
+  (`scripts/hermes_catalog_entry.py`). 다른 저장소에는 아무것도 열지 않는다.
+- 발행 뒤 점검이 Claude 번들이 고정한 python-hwpx·python-hwpx-automation 판을 PyPI의 같은 메이저 최신 판과 견준다(`bundleCurrent`).
+  번들이 뒤처져 있으면 주간·수동 점검이 실패하고 두 판 번호를 알린다. 지금까지는 같은 마이너 줄의 패치만 봐서, 번들이 7.1.0에
+  머문 채 코어가 7.3.2까지 나가도 통과했다. 발행 직후의 점검은 번들을 올리기 전이라 이 단계를 건너뛴다(`--allow-stale-bundle`).
+  README와 사용 사례 문서의 "공개 트레인" 옆에, 그 조합이 실제 설치까지 확인한 마지막 조합이며 최신 판은 PyPI에서 확인하라는
+  안내를 더했다.
 - 학교 양식에서 나온 낱말을 범용 기능의 기본값에서 `hwpx_automation.office.school_terms` 한곳으로 모았다. 양식 안내문
   판정(`is_form_instruction`), 양식 구조 분석의 잠금 낱말, 운영계획서 점검(`inspect_operating_plan_quality`)의 기본값이 대상이고,
   기본값이 내는 결과는 전과 같다. 공개 모듈 219 → 220.
@@ -63,6 +77,11 @@
 
 ### Fixed
 
+- 읽기 결과 가림(`mask_read_result`와 그 도우미)을 `hwpx_automation.masking`으로 옮겼다. 8.2.0부터 `agent_document`와
+  `minimal_profile`이 이 함수들을 MCP 서버 층(`handlers._shared`)에서 가져왔는데, Claude 번들에 싣는 엔진은 서버 층을 빼고
+  만들기 때문에 8.2.0~8.3.1로는 번들을 만들 수 없었고 번들이 8.1.0에 머물렀다. 동작과 `handlers._shared`에서 가져오는 이름은
+  그대로다. `tests/test_engine_import_boundary.py`가 같은 경계를 소스에서 검사한다(지금까지는 잠금 파일이 가리키는 옛 wheel만
+  검사했다).
 - 평가계획 정리 시 제목 표의 위치·구조·기존 문구와 교수학습 운영 계획·평가 세부 계획 구역을 확인합니다(구역 번호는 Ⅰ·Ⅱ, I·II,
   1.·2. 모두 받습니다). 엉뚱한 표이거나 누름틀이 맞지 않거나 학년이 양식과 다르면 쓰기 전에 ValueError로 중단합니다. 학년과 과목을
   원래 누름틀에 넣어 한/글 편집 화면에 빈칸 안내가 나타나지 않게 합니다. 후처리 뒤 제목과 누름틀별 값을 다시 읽어 성공 여부를 확인합니다.

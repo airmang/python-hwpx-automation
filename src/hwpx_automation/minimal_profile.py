@@ -71,7 +71,7 @@ def _public_payload(structured: dict[str, Any], *, masked: bool) -> dict[str, An
     went wrong with the client's file, never where the server keeps it (:func:`~hwpx_automation.errors.public_text`)."""
 
     from .errors import public_text
-    from .handlers._shared import mask_read_result
+    from .masking import mask_read_result
 
     if masked:
         structured = mask_read_result(structured, True)

@@ -235,7 +235,7 @@ class ScopedIdempotencyStore(MutableMapping[str, Any]):
 def _mask_agent_document_runs(document: HwpxAgentDocument) -> None:
     """Mask full untruncated text across all records and sibling runs before projection/querying."""
 
-    from .handlers._shared import _mask_pii_text, _mask_texts_as_one
+    from .masking import _mask_pii_text, _mask_texts_as_one
 
     records = document._records
     masked_run_paths: set[str] = set()
@@ -301,7 +301,7 @@ def read_document_node(
             parent_path = node.path.rsplit("/text[", 1)[0]
             parent_record = document._records.get(parent_path)
             if parent_record is not None and parent_record.kind == "paragraph":
-                from .handlers._shared import _mask_texts_as_one
+                from .masking import _mask_texts_as_one
 
                 full_text = str(parent_record.native.text or "")
                 start = int(payload["summary"].get("start", 0))
