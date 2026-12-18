@@ -395,11 +395,20 @@ def _stack_update_block() -> dict[str, Any]:
     The bundled launcher writes update-state.json and passes its path as
     HWPX_STACK_UPDATE_STATE. Without it the runtime is not launcher-managed
     (pip install, editable checkout, plain uvx) and the block says so; it
-    never guesses.
+    never guesses. Such a runtime adds ``updateAvailable`` when the daily
+    PyPI check knows a release newer than the installed one.
     """
     path = os.environ.get("HWPX_STACK_UPDATE_STATE")
     if not path:
-        return {"available": False, "reason": "NOT_MANAGED"}
+        block: dict[str, Any] = {"available": False, "reason": "NOT_MANAGED"}
+        # Nothing upgrades this runtime by itself. When the daily PyPI check
+        # (mcp_cli) knows a newer release, say so where the agent can read it.
+        from ..mcp_cli import update_available
+
+        news = update_available()
+        if news is not None:
+            block["updateAvailable"] = {"python-hwpx-automation": news}
+        return block
     try:
         with open(path, encoding="utf-8") as handle:
             state = json.load(handle)

@@ -16,17 +16,12 @@ def test_readme_host_config_is_parseable_and_resolves_distribution_explicitly() 
     host = next(config for config in configs if "mcpServers" in config)
     server = host["mcpServers"]["hwpx"]
 
-    # The installable quickstart follows observed public truth while a new
-    # candidate is being prepared; publication promotion advances it.
-    identity = json.loads(
-        (ROOT / "src/hwpx_automation/identity.json").read_text(encoding="utf-8")
-    )
-    version = identity["releaseState"]["currentPublic"]["primaryApplication"]
-
+    # ``@latest``: uvx asks PyPI for the newest release on every start and falls back to the
+    # cached one offline. An exact pin here went stale and kept every reader on an old server.
     assert server["command"] == "uvx"
     assert server["args"] == [
         "--from",
-        f"python-hwpx-automation[mcp]=={version}",
+        "python-hwpx-automation[mcp]@latest",
         "hwpx-automation-mcp",
     ]
     assert "HWPX_AUTOMATION_WORKSPACE_ROOTS" in server["env"]
