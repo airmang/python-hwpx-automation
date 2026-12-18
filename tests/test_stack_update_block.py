@@ -81,3 +81,35 @@ def test_invalid_runtime_state_fails_closed(tmp_path, monkeypatch, runtime):
     path.write_text(json.dumps({**STATE, "runtime": runtime}))
     monkeypatch.setenv("HWPX_STACK_UPDATE_STATE", str(path))
     assert mcp_server_health()["stackUpdate"]["reason"] == "STATE_INVALID"
+
+
+@pytest.mark.parametrize(
+    ("bundle", "engine", "behind"),
+    [
+        ("8.1.0", "8.3.1", True),
+        ("8.1.0+core.7.1.0.automation.8.1.0", "8.3.1", True),
+        ("7.9.0", "8.0.0", True),
+        ("8.3.0", "8.3.2", False),  # a patch behind: the export trails a release by a day
+        ("8.3.2", "8.3.2", False),
+        ("8.4.0", "8.3.2", False),
+        ("unknown", "8.3.2", False),
+        ("8.1.0", "8.4.0.dev1", False),  # editable checkout
+    ],
+)
+def test_health_says_when_the_plugin_bundle_trails_the_engine(
+    monkeypatch: pytest.MonkeyPatch, bundle: str, engine: str, behind: bool
+) -> None:
+    from hwpx_automation.handlers import quality_render
+
+    monkeypatch.delenv("HWPX_STACK_UPDATE_STATE", raising=False)
+    monkeypatch.setenv("HWPX_NO_UPDATE_CHECK", "1")
+    monkeypatch.setenv("HWPX_SKILL_VERSION", bundle)
+    monkeypatch.setattr(quality_render, "_package_version", lambda name: engine)
+    block = quality_render._stack_update_block()
+    if behind:
+        assert block["bundleBehind"]["bundle"] == bundle
+        assert block["bundleBehind"]["engine"] == engine
+        assert "claude plugin update hwpx-plugin@hwpx" in block["bundleBehind"]["update"]
+        assert "codex plugin marketplace upgrade" in block["bundleBehind"]["update"]
+    else:
+        assert "bundleBehind" not in block

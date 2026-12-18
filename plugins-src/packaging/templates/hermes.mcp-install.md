@@ -42,7 +42,7 @@ mcp_servers:
 
 같은 메이저 안의 최신으로 옮기려면 `uv tool upgrade python-hwpx-automation`을 실행합니다. 설치할 때
 준 범위(`{{HWPX_AUTOMATION_RANGE}}`, `{{HWPX_CORE_RANGE}}`)를 그대로 지키며 같은 가상환경을 제자리에서 갱신하고, 다음 서버
-시작부터 적용됩니다. 자동 갱신은 번들 런처 `scripts/hwpx-automation-mcp`(Claude Code·Codex 번들)
+시작부터 적용됩니다. 자동 갱신은 번들 런처(Codex의 `scripts/hwpx-automation-mcp`, Claude Code의 `scripts/hwpx_launch.py`)
 경로만 제공합니다.
 
 예전 안내처럼 `command`가 `uvx`인 설정은 버전 조합이 바뀔 때마다 uv 캐시에 임시 가상환경을 새로

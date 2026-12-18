@@ -24,6 +24,16 @@ APPROVED_SUPPORT_SCRIPTS = frozenset(
 )
 
 
+# The Claude bundle's MCP launcher: it starts the published engines and edits no document.
+# Only a byte-identical copy of the template is exempt.
+BUNDLE_LAUNCHER = Path("packaging") / "templates" / "hwpx_launch.py"
+
+
+def _is_bundle_launcher(root: Path, path: Path) -> bool:
+    template = root / BUNDLE_LAUNCHER
+    return template.is_file() and path.read_bytes() == template.read_bytes()
+
+
 def _vendored_engine_files(root: Path) -> set[Path]:
     """Published engine source unpacked by scripts/vendor_claude_engine.py, byte-identical to VENDOR.json.
 
@@ -92,6 +102,8 @@ def evaluate(root: Path) -> dict[str, Any]:
         if "examples" in parts or path.resolve() in vendored:
             continue
         if "scripts" in parts and path.name in APPROVED_SUPPORT_SCRIPTS:
+            continue
+        if "scripts" in parts and path.name == BUNDLE_LAUNCHER.name and _is_bundle_launcher(root, path):
             continue
         violations.append(f"unapproved Python implementation in skill bundle: {relative}")
     approved = _approved_script_paths(root)
