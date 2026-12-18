@@ -39,6 +39,28 @@ def test_new_skill_runtime_implementation_fails_closed(tmp_path) -> None:
     assert any("unapproved Python implementation" in item for item in report["violations"])
 
 
+def test_host_adapter_is_exempt_only_at_its_own_path(tmp_path) -> None:
+    dashboard = tmp_path / "plugins" / "hermes-plugin" / "hwpx-plugin" / "dashboard"
+    dashboard.mkdir(parents=True)
+    (dashboard / "plugin_api.py").write_text("router = None\n", encoding="utf-8")
+    assert boundary.evaluate(tmp_path)["ok"]
+
+    (dashboard / "helpers.py").write_text("", encoding="utf-8")
+    elsewhere = tmp_path / "plugins" / "codex" / "hwpx-plugin" / "dashboard"
+    elsewhere.mkdir(parents=True)
+    (elsewhere / "plugin_api.py").write_text("", encoding="utf-8")
+    report = boundary.evaluate(tmp_path)
+    assert len(report["violations"]) == 2
+
+    (dashboard / "helpers.py").unlink()
+    (elsewhere / "plugin_api.py").unlink()
+    (dashboard / "plugin_api.py").write_text(
+        "import zipfile\nzipfile.ZipFile('x.hwpx', 'w')\n", encoding="utf-8"
+    )
+    report = boundary.evaluate(tmp_path)
+    assert any("writes a ZIP archive itself" in item for item in report["violations"])
+
+
 def test_only_unmodified_vendored_engine_source_is_exempt(tmp_path) -> None:
     import hashlib
     import json
