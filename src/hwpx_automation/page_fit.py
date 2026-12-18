@@ -97,6 +97,7 @@ _STATUS_OF_CODE: dict[str, PageFitStatus] = {
     "object_wider_than_body": "clipped",
     "table_row_split": "split_risk",
     "table_stranded_row": "split_risk",
+    "stranded_heading": "split_risk",
     "orphan_tail": "orphan_tail",
     "page_count_under": "underflow",
 }
@@ -240,7 +241,7 @@ def check_page_fit(
 
     layout = estimate_layout(document)
     limits = _Limits(max_pages, expected_pages, tail_lines, tail_ratio)
-    estimated = _estimated_report(layout, limits)
+    estimated = _estimated_report(layout, limits, _paragraph_marks(document))
     if isinstance(oracle, str) and oracle == "off":
         return estimated
     mode: OracleMode = oracle if isinstance(oracle, str) else "required"  # type: ignore[assignment]
@@ -294,7 +295,7 @@ def _nearly_full(fill: float | None, page_count: int, limits: _Limits, basis: Pa
                            detail={"fillRatio": fill}, basis=basis)]
 
 
-def _estimated_report(layout: Any, limits: _Limits) -> PageFitReport:
+def _estimated_report(layout: Any, limits: _Limits, marks: "_Marks | str | None" = None) -> PageFitReport:
     """조판 추정만으로 본 결과."""
 
     estimate = layout.estimate
@@ -312,6 +313,10 @@ def _estimated_report(layout: Any, limits: _Limits) -> PageFitReport:
         findings.extend(_table_findings(table, pages, approximate))
     for placed in layout.objects:
         findings.extend(_object_findings(placed, pages, approximate))
+    if isinstance(marks, str):
+        approximate.append(marks)
+    elif marks is not None:
+        findings.extend(_stranded_heading_findings(layout, marks))
     tail, fill, lines = _last_page(layout, pages, page_count, limits.tail_lines, limits.tail_ratio)
     findings.extend(tail)
     findings.extend(_nearly_full(fill, page_count, limits, "layout_estimate"))
@@ -543,6 +548,97 @@ def _object_findings(placed: Any, pages: dict[int, Any], approximate: list[str])
             page=placed.page + 1, detail={**detail, "overhangMm": _mm(over_right)}, **where,
         )]
     return []
+
+
+#: 제목으로 보는 문단 스타일 이름의 앞머리(개요 수준이 없는 문단에만 쓴다).
+_HEADING_STYLE_PREFIXES = ("개요", "제목", "outline", "heading", "title")
+
+#: (구역, 문단) -> (제목인가, 이 문단 앞에서 일부러 쪽·단을 나눴는가).
+_Marks = dict[tuple[int, int], tuple[bool, bool]]
+
+
+def _paragraph_marks(document: Any) -> "_Marks | str":
+    """본문 문단마다 제목인지, 앞에서 일부러 나눴는지. 읽지 못하면 그 까닭(문자열)."""
+
+    try:
+        from hwpx import HwpxDocument
+
+        opened = document if isinstance(document, HwpxDocument) else HwpxDocument.open(document)
+        marks: _Marks = {}
+        for section_index, section in enumerate(opened.sections):
+            for index, paragraph in enumerate(section.paragraphs):
+                style = paragraph.style
+                name = (getattr(style, "name", None) or "").strip().lower()
+                heading = paragraph.outline_level > 0 or name.startswith(_HEADING_STYLE_PREFIXES)
+                broken = bool(
+                    paragraph.page_break or paragraph.page_break_before
+                    or paragraph.element.get("columnBreak") == "1"
+                )
+                marks[(section_index, index)] = (heading, broken)
+        return marks
+    except Exception as error:  # 점검의 다른 항목은 조판 추정만으로 선다
+        return f"stranded-heading check skipped: paragraph shapes could not be read ({type(error).__name__})"
+
+
+def _stranded_heading_findings(layout: Any, marks: _Marks) -> list[PageFitFinding]:
+    """쪽·단 끝에 제목만 남고, 뒤따르는 내용이 다음 쪽·단에서 시작하는 경우.
+
+    제목은 개요 수준이 있거나 제목 스타일인 문단이다(``keepWithNext`` 만으로는 제목으로 보지 않는다).
+    뒤따르는 내용은 빈 문단을 건너뛴 다음 문단이고, 그것이 또 제목이어도 같다(제목 둘이 쪽을 사이에
+    두고 갈리면 앞의 제목이 남은 것이다). 그 사이에서 일부러 쪽·단을 나눴으면 문제로 보지 않는다.
+    구역이 바뀌는 자리도 보지 않는다."""
+
+    blocks: dict[tuple[int, int], tuple[int, int]] = {}  # 표·개체가 시작하는 (쪽, 단)
+    for table in layout.tables:
+        rows = [row for row in table.rows if row.page is not None]
+        if rows:
+            start = (rows[0].page, getattr(rows[0], "column", None) or 0)
+            key = (table.section, table.paragraph)
+            blocks[key] = min(blocks.get(key, start), start)
+    for placed in layout.objects:
+        if placed.page is not None and placed.wrap not in _FLOATING_WRAPS:
+            start = (placed.page, placed.column or 0)
+            key = (placed.section, placed.paragraph)
+            blocks[key] = min(blocks.get(key, start), start)
+
+    # 구역마다 문단 순서대로: (문단, 첫 자리, 마지막 자리, 내용이 있는가)
+    by_section: dict[int, list[tuple[int, tuple[int, int], tuple[int, int], bool]]] = {}
+    for placed in layout.paragraphs:
+        lines = [line for line in placed.lines if not line.hidden]
+        if not lines:
+            continue
+        key = (placed.section, placed.paragraph)
+        first = (lines[0].position.page, lines[0].position.column)
+        last = (lines[-1].position.page, lines[-1].position.column)
+        has_text = any(line.text is None or line.text.strip() for line in lines)
+        if key in blocks:
+            first = min(first, blocks[key]) if has_text else blocks[key]
+        by_section.setdefault(placed.section, []).append((placed.paragraph, first, last, has_text or key in blocks))
+
+    findings: list[PageFitFinding] = []
+    for section, paragraphs in by_section.items():
+        paragraphs.sort()
+        for position, (paragraph, _, last, has_content) in enumerate(paragraphs):
+            if not has_content or not marks.get((section, paragraph), (False, False))[0]:
+                continue
+            for follower, first, _, follower_has_content in paragraphs[position + 1:]:
+                if marks.get((section, follower), (False, False))[1]:
+                    break  # 일부러 나눈 자리
+                if not follower_has_content:
+                    continue  # 간격으로 둔 빈 문단
+                if first > last:
+                    same_page = first[0] == last[0]
+                    findings.append(PageFitFinding(
+                        "stranded_heading", "warning",
+                        f"{last[0] + 1}쪽 끝에 제목만 남고, 뒤따르는 내용은 "
+                        + (f"다음 단에서 시작합니다." if same_page else f"{first[0] + 1}쪽에서 시작합니다."),
+                        hint="제목 문단에 '다음 문단과 함께'를 켜거나, 제목 앞에서 쪽을 나누거나, 앞의 분량을 조정하세요.",
+                        page=last[0] + 1, section=section, paragraph=paragraph,
+                        detail={"nextParagraph": follower, "nextPage": first[0] + 1,
+                                "column": last[1], "nextColumn": first[1]},
+                    ))
+                break
+    return findings
 
 
 def _last_page(

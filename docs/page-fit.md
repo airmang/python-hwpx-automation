@@ -92,6 +92,7 @@ if not report.ok:
 | | `object_wider_than_body` | 글자처럼 취급한 그림·도형이 본문 폭을 넘음 |
 | `split_risk` | `table_row_split` | 행이 쪽 경계에서 중간에 잘렸는데, 한쪽에 10 mm 이하만 남았거나 한 쪽에 다 들어갈 낮은 행임 |
 | | `table_stranded_row` | 세 행 이상인 표의 첫 행만 쪽 끝에 남거나 마지막 행만 다음 쪽으로 넘어감 |
+| | `stranded_heading` | 쪽(단) 끝에 제목만 남고, 뒤따르는 내용(빈 문단은 건너뛴 다음 문단·표·개체)이 다음 쪽(단)에서 시작함. 제목은 개요 수준이 있거나 제목 스타일(`개요 N`·`제목`·`Outline`·`Heading`·`Title`)인 문단이다. 그 사이에서 일부러 쪽·단을 나눴거나 구역이 바뀌면 보지 않는다 |
 | `orphan_tail` | `orphan_tail` | 여러 쪽 문서의 마지막 쪽에 짜투리(또는 빈 문단)만 넘어감 |
 | `underflow` | `page_count_under` | `expected_pages`보다 쪽 수가 적음 |
 | `fit` | — | 추정으로 본 문제가 없음 |

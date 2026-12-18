@@ -16,6 +16,11 @@
   실측으로 판정하고, 표·개체 경계는 계속 추정에서 오며 발견 항목마다 `basis`로 구분한다. `auto`는 한/글이 없으면 추정 결과에
   까닭(`oracle.reason`)을 붙이고, `required`는 재지 못하면 `unverified`(종료 코드 3)다. 기본값 `off`의 판정은 1단계와 같고,
   결과에 `estimatedPageCount`·`oracle` 키와 발견 항목의 `basis`가 더해진다.
+- 쪽 맞춤 점검(#339): 쪽이나 단 끝에 제목만 남고 뒤따르는 내용이 다음 쪽·단에서 시작하면 `stranded_heading`
+  경고(`status: split_risk`)를 낸다. 제목은 개요 수준이 있거나 제목 스타일인 문단이고(`keepWithNext`만으로는 제목으로 보지
+  않는다), 빈 간격 문단은 건너뛰며, 일부러 쪽·단을 나눈 자리와 구역이 바뀌는 자리는 보지 않는다. 발견 항목에 제목의 쪽·문단과
+  `detail.nextParagraph`·`nextPage`가 실린다. 판정은 조판 추정에서 온다(`basis: layout_estimate`). 결과의 모양과 다른 판정은
+  그대로다. 문단 모양을 읽지 못한 문서는 이 항목만 건너뛰고 `approximate`에 까닭을 적는다.
 - 양식 템플릿 엔진(#342, 1단계): 양식에 적어 둔 `{{변수}}`를 dict·JSON·pandas 데이터로 채워 문서를 만든다.
   `hwpx_automation.template.render_template(양식, 데이터, output=...)`은 문서 한 개를, `render_many(양식, 행들, output_dir=...)`는
   행마다 한 개를 만들고, `inspect_template(양식)`은 변수 목록과 변수로 읽히지 않는 `{{` 표시를 알려 준다. 중첩 키(`{{학생.이름}}`,
