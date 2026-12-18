@@ -249,7 +249,7 @@ Cursor·Windsurf는 각 에디터의 MCP 설정 파일입니다.
       "command": "uvx",
       "args": [
         "--from",
-        "python-hwpx-automation[mcp]==8.0.2",
+        "python-hwpx-automation[mcp]@latest",
         "hwpx-automation-mcp"
       ],
       "env": {
@@ -259,6 +259,11 @@ Cursor·Windsurf는 각 에디터의 MCP 설정 파일입니다.
   }
 }
 ```
+
+`@latest`는 서버를 띄울 때마다 PyPI의 최신 버전을 쓰게 합니다(오프라인이면 받아 둔 버전으로 뜹니다). 그래서 새 버전이
+나와도 설정을 고칠 필요가 없습니다. 버전을 고정해야 하면 `python-hwpx-automation[mcp]==X.Y.Z`로 적으세요. `pip`나
+`uv tool`로 설치한 서버는 스스로 올라가지 않으므로, 뒤처지면 서버가 시작할 때 표준 오류에 한 줄로 알리고
+`mcp_server_health`의 `stackUpdate.updateAvailable`에도 싣습니다([새 버전 안내](#새-버전-안내)).
 
 `HWPX_AUTOMATION_WORKSPACE_ROOTS`에는 문서가 있는 폴더(절대 경로나 `~`)를 적으세요. Windows는 `"[\"C:\\\\hwpx\"]"`처럼
 씁니다. 비워 두면 GUI 클라이언트가 서버를 시스템 폴더에서 띄우는 바람에 모든 문서 경로가 막히므로, 처음부터 적어 두기를
@@ -350,6 +355,7 @@ handshake는 core/automation/plugin 버전+해시 skew를 fail-closed로 차단�
 | `HWPX_AUTOMATION_QUALITY` | 전역 기본 저장 게이트 정책(`transparent`/`strict`). 도구별 `quality`가 우선 | `transparent` |
 | `HWPX_AUTOMATION_REQUIRE_CAPABILITY` | `0`이면 capability skew fail-closed를 끔(진단/전문가용) | `1` |
 | `HWPX_AUTOMATION_WORKFLOW_STORE` | durable workflow SQLite 경로. 기존 `HWPX_WORKFLOW_STORE`보다 우선 | 기존 6.x 상태 경로 |
+| `HWPX_NO_UPDATE_CHECK` | `1`이면 새 버전 안내와 하루 한 번의 PyPI 조회를 끔. python-hwpx와 같은 변수 | unset |
 | `LOG_LEVEL` | 로그 레벨 | `INFO` |
 
 동일 suffix의 기존 `HWPX_MCP_*` 키는 fallback으로 유지되며, 두 키가
@@ -359,6 +365,22 @@ handshake는 core/automation/plugin 버전+해시 skew를 fail-closed로 차단�
 
 경로는 기본적으로 workspace 밖 traversal과 symlink escape를 거부하고, URL 입력은 HTTPS·공개 IP만
 허용합니다. 원자 rename을 제공하지 않는 호스트의 동시성 주의사항은 [하드닝 가이드](https://github.com/airmang/python-hwpx-automation/blob/main/docs/hardening_guide_ko.md)를 보세요.
+
+## 새 버전 안내
+
+이미 깔린 서버는 스스로 올라가지 않아서, AI 에이전트가 옛 버전으로 계속 일하기 쉽습니다. 그래서 `hwpx-automation-mcp`는
+시작할 때 설치된 버전이 PyPI 최신 버전보다 뒤처졌는지 확인합니다.
+
+- 뒤처졌으면 표준 오류에 `[python-hwpx-automation] 새 버전이 있습니다: X (설치된 버전 Y). 올리기: ...` 한 줄을 씁니다.
+  에이전트는 서버의 표준 오류를 보지 못하므로 `mcp_server_health`의 `stackUpdate.updateAvailable`에도 설치된 버전, 최신
+  버전, 올리는 방법을 싣습니다. 뒤처지지 않았으면 이 키는 없습니다.
+- 서버 시작을 늦추지 않습니다. PyPI 공개 JSON을 하루에 한 번만 읽고, 그 밖에는 아무것도 보내지 않습니다. 오프라인이면
+  조용히 넘어갑니다. 결과는 python-hwpx와 같은 캐시 파일(`~/.cache/python-hwpx/update-check.json`, Windows는
+  `%LOCALAPPDATA%\python-hwpx`)에 둡니다.
+- `HWPX_NO_UPDATE_CHECK=1`로 끕니다. `CI`가 설정된 곳, 개발 설치, 플러그인 런처가 런타임을 직접 올리는 곳
+  (`HWPX_STACK_UPDATE_STATE`)에서는 스스로 꺼집니다.
+- 올리는 방법: `uvx` 설정은 위처럼 `python-hwpx-automation[mcp]@latest`로, `pip`는
+  `pip install -U "python-hwpx-automation[mcp]"`, `uv tool`은 `uv tool upgrade python-hwpx-automation`.
 
 ## 릴리스 상태
 

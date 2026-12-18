@@ -260,7 +260,7 @@ MCP 설정 예시:
       "command": "uvx",
       "args": [
         "--from",
-        "python-hwpx-automation[mcp]==8.0.2",
+        "python-hwpx-automation[mcp]@latest",
         "hwpx-automation-mcp"
       ]
     }

@@ -135,8 +135,9 @@ def _exact_pins(path: Path) -> list[tuple[str, str, str]]:
 
 
 def test_public_documents_pin_only_the_public_coordinates() -> None:
-    # The same rule as the README host config (test_readme_mcp_config): an
-    # installable pin follows what is observed public; promotion advances it.
+    # An installable pin follows what is observed public; promotion advances it.
+    # The MCP host config pins nothing (``@latest``, test_readme_mcp_config), so
+    # the pins left are the isolated render-pdf commands.
     public = IDENTITY["releaseState"]["currentPublic"]
     expected = {
         "python-hwpx": public["pythonHwpx"],
@@ -145,7 +146,7 @@ def test_public_documents_pin_only_the_public_coordinates() -> None:
     pins = [pin for path in _public_documents() for pin in _exact_pins(path)]
 
     assert any(where.startswith("README.md:") for where, _, _ in pins)  # the pattern still finds pins
-    assert any(where.startswith("docs/use-cases.md:") for where, _, _ in pins)
+    assert any(where.startswith("docs/render-pdf.md:") for where, _, _ in pins)
     stale = [
         f"{where}: {distribution}=={version} (public is {expected[distribution]})"
         for where, distribution, version in pins

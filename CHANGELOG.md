@@ -6,6 +6,13 @@
 
 ### Added
 
+- 새 버전 안내: `hwpx-automation-mcp`가 시작할 때 설치된 python-hwpx-automation이 PyPI 최신 버전보다 뒤처졌는지 확인한다.
+  뒤처졌으면 표준 오류에 한 줄을 쓰고, `mcp_server_health`의 `stackUpdate`(런처가 관리하지 않는 런타임, `NOT_MANAGED`)에
+  `updateAvailable`(`installed`·`latest`·`upgrade`)을 더한다. 뒤처지지 않았으면 결과는 전과 같다. 서버 시작을 늦추지 않고,
+  PyPI 공개 JSON을 하루에 한 번만 읽으며, 오프라인이면 조용하다. `HWPX_NO_UPDATE_CHECK=1`로 끄고, `CI`·개발 설치·플러그인
+  런처가 관리하는 런타임에서는 스스로 꺼진다. MCP 도구 계약은 그대로다.
+- README와 use-cases의 MCP 설정 예시가 `python-hwpx-automation[mcp]==8.0.2` 고정 대신 `python-hwpx-automation[mcp]@latest`를
+  쓴다. 예시를 그대로 쓴 사람이 서버를 띄울 때마다 최신 버전을 받는다(오프라인이면 받아 둔 버전).
 - 쪽 맞춤 점검(#339, 1단계): 만든 문서가 의도한 쪽 수 안에 들어오는지, 마지막 쪽에 짜투리 줄만 넘어갔는지, 표·그림이 쪽 경계에서
   어색하게 잘리거나 본문 폭을 넘는지를 한/글 없이 조판 추정으로 판정한다. `hwpx_automation.page_fit.check_page_fit(문서,
   max_pages=N)`과 명령 `hwpx check-page-fit out.hwpx --max-pages N --json`(종료 코드 0 맞음, 1 안 맞음, 2 입력 오류, 3 확인 못 함).
