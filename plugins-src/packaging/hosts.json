@@ -208,6 +208,18 @@
         {
           "template": "templates/claude-runtime/uv.lock",
           "dest": "server/uv.lock"
+        },
+        {
+          "template": "templates/hermes-plugin.desktop.plugin.js",
+          "dest": "desktop/plugin.js"
+        },
+        {
+          "template": "templates/hermes-plugin.dashboard.manifest.json",
+          "dest": "dashboard/manifest.json"
+        },
+        {
+          "template": "templates/hermes-plugin.dashboard.plugin_api.py",
+          "dest": "dashboard/plugin_api.py"
         }
       ]
     }
