@@ -689,3 +689,96 @@ def test_cli_oracle_modes(saved, monkeypatch) -> None:
     assert code == page_fit.EXIT_UNVERIFIED and json.loads(out)["oracle"]["used"] is False
     code, out, _ = _run(path, "--max-pages", "1", "--oracle", "auto")
     assert code == page_fit.EXIT_FIT and "한/글 실측 안 함: no Hancom reachable" in out
+
+
+# --- 쪽 끝에 남은 제목 ------------------------------------------------------
+
+
+def _with_heading(fillers: int, *, keep: bool = False, spacer: bool = False, follower: str = "text",
+                  break_before: bool = False) -> tuple[HwpxDocument, int]:
+    """한 줄 문단 *fillers* 개 뒤에 제목과 뒤따르는 내용. (문서, 제목 문단 번호)."""
+
+    document = _document(fillers)
+    heading = document.add_paragraph("제목")
+    heading.outline_level = 1
+    heading.keep_with_next = keep
+    if spacer:
+        document.add_paragraph("")
+    if follower == "heading":
+        second = document.add_paragraph("작은 제목")
+        second.outline_level = 2
+        second.keep_with_next = keep
+        document.add_paragraph("본문")
+    elif follower == "table":
+        _flowing_table(document, 3)
+    else:
+        body = document.add_paragraph("본문")
+        if break_before:
+            body.page_break = True
+    return document, fillers
+
+
+def _stranded(report: page_fit.PageFitReport) -> list[page_fit.PageFitFinding]:
+    return [finding for finding in report.findings if finding.code == "stranded_heading"]
+
+
+def test_a_heading_left_alone_at_the_page_end_is_a_split_risk() -> None:
+    document, heading = _with_heading(FULL_PAGE - 1)
+    report = check_page_fit(document)
+
+    (finding,) = _stranded(report)
+    assert report.status == "split_risk"
+    assert (finding.severity, finding.page, finding.section, finding.paragraph) == ("warning", 1, 0, heading)
+    assert finding.detail["nextPage"] == 2 and finding.detail["nextParagraph"] == heading + 1
+    assert finding.basis == "layout_estimate"
+
+
+@pytest.mark.parametrize("fillers", [FULL_PAGE - 3, FULL_PAGE])
+def test_a_heading_on_the_page_of_what_follows_it_is_not_stranded(fillers: int) -> None:
+    document, _ = _with_heading(fillers)
+    assert _stranded(check_page_fit(document)) == []
+
+
+def test_keep_with_next_moves_the_heading_so_nothing_is_stranded() -> None:
+    document, _ = _with_heading(FULL_PAGE - 1, keep=True)
+    assert _stranded(check_page_fit(document)) == []
+
+
+def test_an_empty_spacer_between_does_not_hide_a_stranded_heading() -> None:
+    document, heading = _with_heading(FULL_PAGE - 2, spacer=True)
+    (finding,) = _stranded(check_page_fit(document))
+    assert finding.paragraph == heading and finding.detail["nextParagraph"] == heading + 2
+
+
+def test_a_table_starting_on_the_next_page_strands_the_heading() -> None:
+    document, heading = _with_heading(FULL_PAGE - 1, follower="table")
+    (finding,) = _stranded(check_page_fit(document))
+    assert finding.paragraph == heading
+
+
+def test_of_two_headings_apart_the_first_is_the_stranded_one() -> None:
+    document, heading = _with_heading(FULL_PAGE - 1, follower="heading")
+    (finding,) = _stranded(check_page_fit(document))
+    assert finding.paragraph == heading
+
+
+def test_a_break_made_on_purpose_is_not_a_stranded_heading() -> None:
+    document, _ = _with_heading(FULL_PAGE - 10, break_before=True)
+    report = check_page_fit(document)
+    assert report.page_count == 2
+    assert _stranded(report) == []
+
+
+def test_keep_with_next_alone_does_not_make_a_paragraph_a_heading() -> None:
+    document = _document(FULL_PAGE - 1)
+    document.add_paragraph("그냥 문단").keep_with_next = False
+    document.paragraphs[-1].outline_level = 0
+    document.add_paragraph("본문")
+    assert _stranded(check_page_fit(document)) == []
+
+
+def test_keep_with_next_on_the_heading_does_not_reach_past_an_empty_spacer() -> None:
+    # 한/글 2024 실측(2026-12-18): 켠 제목은 바로 다음 문단(빈 문단)과만 묶여, 본문이 넘어가도 남는다.
+    document, heading = _with_heading(FULL_PAGE - 2, keep=True, spacer=True)
+    (finding,) = _stranded(check_page_fit(document))
+    assert finding.paragraph == heading and finding.detail["nextPage"] == 2
