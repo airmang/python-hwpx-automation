@@ -20,6 +20,11 @@ from xml.etree import ElementTree as _ET
 
 import pytest
 
+# The update check (hwpx_automation.mcp_cli, hwpx._update_check) asks PyPI once a day and writes a
+# cache under the home directory. Tests must not depend on the network or leave files behind; the
+# check's own tests switch it back on with a temporary cache directory.
+os.environ["HWPX_NO_UPDATE_CHECK"] = "1"
+
 # Keep legacy global alias used by existing tests.
 builtins.ET = _ET
 
