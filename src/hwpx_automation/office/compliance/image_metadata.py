@@ -22,6 +22,8 @@ import zipfile
 from pathlib import PurePosixPath
 from typing import Any
 
+from hwpx.opc.security import ArchiveReader
+
 __all__ = [
     "IMAGE_LOCATION_SCAN_VERSION",
     "MAX_IMAGE_BYTES",
@@ -226,17 +228,19 @@ _REASONS = {
 }
 
 
-def _read_limited(package: zipfile.ZipFile, info: zipfile.ZipInfo, limit: int) -> bytes | None:
-    """The entry's bytes, or None when it is (or unpacks to) more than *limit*."""
+def _read_limited(package: ArchiveReader, info: zipfile.ZipInfo, limit: int) -> bytes | None:
+    """The entry's bytes, or None when it is more than *limit*.
+
+    The read goes through core's archive reader, which also counts every member against the
+    archive's own total; a member it refuses or cannot inflate raises.
+    """
     if info.file_size > limit:
         return None
-    with package.open(info) as stream:
-        data = stream.read(limit + 1)
-    return None if len(data) > limit else data
+    return package.read(info, limit=limit)
 
 
 def _package_references(
-    package: zipfile.ZipFile, infos: list[zipfile.ZipInfo],
+    package: ArchiveReader, infos: list[zipfile.ZipInfo],
 ) -> tuple[set[str], dict[str, str], set[str]]:
     """(item ids the document's XML refers to, item id by part path, encrypted part paths)."""
     references: set[bytes] = set()
@@ -246,7 +250,10 @@ def _package_references(
         lowered = info.filename.lower()
         if not lowered.endswith((".xml", ".hpf")):
             continue
-        text = _read_limited(package, info, _MAX_XML_BYTES)
+        try:
+            text = _read_limited(package, info, _MAX_XML_BYTES)
+        except Exception:  # an XML part that cannot be read names no reference
+            text = None
         if text is None:
             continue
         if lowered == "meta-inf/manifest.xml":
@@ -273,11 +280,11 @@ def _is_candidate(part: str) -> bool:
     return in_bin_data or pure.suffix.lower().lstrip(".") in _PICTURE_EXTENSIONS
 
 
-def _stored_status(package: zipfile.ZipFile, info: zipfile.ZipInfo, limit: int) -> tuple[str, str] | None:
+def _stored_status(package: ArchiveReader, info: zipfile.ZipInfo, limit: int) -> tuple[str, str] | None:
     """``(status, format)`` of one stored part; None when it is not a picture at all."""
     try:
         data = _read_limited(package, info, limit)
-    except Exception:  # a broken ZIP entry; nothing of its content is reported
+    except Exception:  # a broken entry, or one past the archive's limits; no content is reported
         return DAMAGED, ""
     if data is None:
         return LIMIT_EXCEEDED, ""
@@ -305,12 +312,12 @@ def scan_image_location_metadata(
     Raises :class:`ValueError` when *path* is not a ZIP package (a ``.hwp`` file, for one).
     """
     try:
-        package = zipfile.ZipFile(os.fspath(path))
+        package = ArchiveReader(os.fspath(path))
     except zipfile.BadZipFile:
         raise ValueError("not an HWPX (ZIP) package; picture metadata was not read") from None
     images: list[dict[str, Any]] = []
     with package:
-        infos = [info for info in package.infolist() if not info.is_dir()]
+        infos = package.infos()
         used, id_of_part, encrypted = _package_references(package, infos)
         for info in infos:
             part = info.filename
