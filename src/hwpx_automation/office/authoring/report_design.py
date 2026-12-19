@@ -8,7 +8,9 @@ Plans without ``design`` continue through the existing authoring routes.
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass
+from decimal import Decimal
 import math
+import re
 from typing import Annotated, Any, Literal, Mapping, Sequence, Union
 import unicodedata
 
@@ -178,13 +180,13 @@ class _DesignTable(_DesignModel):
     header: Annotated[list[Text80], Field(min_length=1, max_length=6)]
     rows: Annotated[list[list[Union[Annotated[str, Field(max_length=300)], Number]]],
                     Field(min_length=1, max_length=20)]
-    widths_mm: Annotated[list[ColumnWidth], Field(min_length=1, max_length=6)] | None = None
+    widths_mm: Annotated[list[ColumnWidth], Field(min_length=1, max_length=6)] | Literal["auto"] | None = None
 
     @model_validator(mode="after")
     def _rectangular(self) -> "_DesignTable":
         if any(len(row) != len(self.header) for row in self.rows):
             raise ValueError("each table row must have the same number of cells as header")
-        if self.widths_mm is not None:
+        if isinstance(self.widths_mm, list):
             if len(self.widths_mm) != len(self.header):
                 raise ValueError("widths_mm must have one width per header column")
             if any(width < 12 for width in self.widths_mm) or sum(self.widths_mm) > 170.01:
@@ -337,20 +339,141 @@ def steps_geometry(items: Sequence[Mapping[str, Any]]) -> tuple[float, float]:
     return width, height
 
 
-def table_column_widths(header: Sequence[Any], widths_mm: Sequence[Any] | None) -> list[float]:
+TABLE_MIN_COLUMN_MM = 12.0
+TABLE_HEADER_PT = 9.3
+TABLE_BODY_PT = 9.5
+_TABLE_CELL_PADDING_MM = 4.0
+#: A text column is not squeezed below this (or below its own one-line width, when that is less).
+_TABLE_TEXT_FLOOR_MM = 20.0
+_MM_PER_PT = 25.4 / 72
+#: Counts, amounts, percentages and dates: values a reader expects on one line.
+_ONE_LINE_VALUE = re.compile(
+    r"[+\-−△▲▽▼]?[\d,.]+\s*(?:%|％|원|천원|만원|억원|명|개|건|회|점|시간|일|개월|년|월|차시|학급|학년|반|쪽|권|부|대|kg|km|cm|mm|m)?"
+    r"|\d{2,4}\s*[.\-/년]\s*\d{1,2}\s*(?:[.\-/월]\s*\d{1,2}\s*[.일]?)?(?:\s*\([월화수목금토일]\))?"
+    r"|\d{1,2}\s*:\s*\d{2}(?:\s*[~\-]\s*\d{1,2}\s*:\s*\d{2})?"
+    r"|[-–—]?"
+)
+
+
+def table_cell_text(value: Any) -> str:
+    """The text a ``table`` body cell shows: numbers get thousands separators."""
+    if isinstance(value, (float, int, Decimal)) and not isinstance(value, bool):
+        number = Decimal(str(value))
+        if number == number.to_integral_value():
+            return f"{number:,.0f}"
+        return f"{number:,f}".rstrip("0").rstrip(".")
+    return str(value)
+
+
+def _one_line_mm(text: str, size_pt: float) -> float:
+    """Width one unwrapped cell needs, on the same character units as ``estimate_lines``."""
+    units = max(sum(1.05 if unicodedata.east_asian_width(c) in {"W", "F"}
+                    else 0.32 if c.isspace() else 0.62 for c in line)
+                for line in str(text).split("\n"))
+    return units * size_pt * _MM_PER_PT + _TABLE_CELL_PADDING_MM + 0.5  # slack for rounding
+
+
+def _fit_widths(wanted: Sequence[float], floors: Sequence[float], total: float) -> list[float]:
+    """Shrink ``wanted`` in proportion until it sums to ``total``, no column below its floor."""
+    widths = list(wanted)
+    fixed: set[int] = set()
+    while True:
+        free = [i for i in range(len(widths)) if i not in fixed]
+        room = total - sum(widths[i] for i in fixed)
+        need = sum(wanted[i] for i in free)
+        if not free or need <= room:
+            return widths
+        hit = [i for i in free if wanted[i] * room / need < floors[i]]
+        if not hit:
+            for i in free:
+                widths[i] = wanted[i] * room / need
+            return widths
+        for i in hit:
+            widths[i] = floors[i]
+        fixed.update(hit)
+
+
+def auto_table_column_widths(header: Sequence[Any], rows: Sequence[Sequence[Any]]) -> list[float]:
+    """Column widths in mm chosen from the header and body text; an estimate, not Hancom's layout.
+
+    Columns holding only counts, amounts or dates keep the width of their widest value, so those
+    stay on one line; text columns share what is left in proportion to their longest line. Every
+    column is at least 12 mm and the widths total 170 mm.
+    """
+    count = len(header)
+    minimum = TABLE_MIN_COLUMN_MM
+    if count * minimum >= REPORT_WIDTH_MM:
+        return [REPORT_WIDTH_MM / count] * count
+    body = [[table_cell_text(row[i]) for row in rows] for i in range(count)]
+    one_line = [all(_ONE_LINE_VALUE.fullmatch(cell.strip()) for cell in cells) for cells in body]
+    cells_mm = [max((_one_line_mm(cell, TABLE_BODY_PT) for cell in cells), default=minimum) for cells in body]
+    head_mm = [_one_line_mm(str(label), TABLE_HEADER_PT) for label in header]
+    # A one-line column takes its values' width; its header may wrap, but not below one word.
+    wanted = [max(minimum, cells_mm[i], min(head_mm[i], _TABLE_TEXT_FLOOR_MM)) if one_line[i]
+              else max(minimum, cells_mm[i], head_mm[i]) for i in range(count)]
+    floors = [wanted[i] if one_line[i] else max(minimum, min(wanted[i], _TABLE_TEXT_FLOOR_MM))
+              for i in range(count)]
+    if sum(floors) > REPORT_WIDTH_MM:  # too many one-line columns: they give way too
+        floors = [minimum] * count
+    widths = _fit_widths(wanted, floors, REPORT_WIDTH_MM)
+    spare = REPORT_WIDTH_MM - sum(widths)
+    short = [max(0.0, head_mm[i] - widths[i]) for i in range(count)]
+    if spare > 0 and sum(short) > 0:  # room left over first unwraps the headers
+        share = min(1.0, spare / sum(short))
+        widths = [width + short[i] * share for i, width in enumerate(widths)]
+        spare = REPORT_WIDTH_MM - sum(widths)
+    if spare > 1e-9:  # then fills the body width; text columns take it
+        grow = [i for i in range(count) if not one_line[i]] or list(range(count))
+        base = sum(widths[i] for i in grow)
+        for i in grow:
+            widths[i] += spare * widths[i] / base
+    widths = [math.floor(width * 100) / 100 for width in widths]
+    return [max(minimum, width) for width in widths]
+
+
+def table_column_widths(header: Sequence[Any], widths_mm: Sequence[Any] | str | None,
+                        rows: Sequence[Sequence[Any]] | None = None) -> list[float]:
+    """Explicit widths are kept; ``"auto"`` sizes by content; omitted splits 170 mm evenly."""
+    if widths_mm == "auto":
+        return auto_table_column_widths(header, rows or [])
     widths = widths_mm or [REPORT_WIDTH_MM / len(header)] * len(header)
     return [float(width) for width in widths]
 
 
-def table_row_heights(header: Sequence[Any], rows: Sequence[Sequence[Any]],
-                      widths_mm: Sequence[Any] | None) -> list[float]:
-    """Return the header and body row heights in mm for a ``table`` block."""
-    widths = table_column_widths(header, widths_mm)
-    heights = [8.0]
+def _table_cell_heights(header: Sequence[Any], rows: Sequence[Sequence[Any]],
+                        widths: Sequence[float]) -> list[list[float]]:
+    """Height in mm each cell needs, header row first."""
+    inner = [width - _TABLE_CELL_PADDING_MM for width in widths]
+    heights = [[max(8.0, 3.3 + estimate_lines(str(label), inner[i], TABLE_HEADER_PT) * 4.7)
+                for i, label in enumerate(header)]]
     for row in rows:
-        heights.append(max(8.5, 3.5 + max(estimate_lines(str(value), widths[i] - 4, 9.5)
-                                          for i, value in enumerate(row)) * 4.8))
+        heights.append([max(8.5, 3.5 + estimate_lines(table_cell_text(value), inner[i], TABLE_BODY_PT) * 4.8)
+                        for i, value in enumerate(row)])
     return heights
+
+
+def table_row_heights(header: Sequence[Any], rows: Sequence[Sequence[Any]],
+                      widths_mm: Sequence[Any] | str | None) -> list[float]:
+    """Return the header and body row heights in mm for a ``table`` block.
+
+    The header row is 8 mm for one line and grows with a header that wraps in its column.
+    """
+    widths = table_column_widths(header, widths_mm, rows)
+    return [max(row) for row in _table_cell_heights(header, rows, widths)]
+
+
+def table_row_too_tall(block: Mapping[str, Any]) -> str | None:
+    """Name the row and column of a ``table`` block that cannot fit one page, or None."""
+    header, rows = block["header"], block["rows"]
+    widths = table_column_widths(header, block.get("widths_mm"), rows)
+    for r, row in enumerate(_table_cell_heights(header, rows, widths)):
+        tallest = max(row)
+        if tallest > TABLE_MAX_ROW_HEIGHT_MM:
+            c = row.index(tallest)
+            where = "header" if r == 0 else f"rows[{r - 1}]"
+            return (f"{TABLE_ROW_TOO_TALL} ({where}, column {c + 1} '{header[c]}', "
+                    f"{widths[c]:.1f} mm wide)")
+    return None
 
 
 STEPS_TOO_LONG = "steps text is too long for this layout; split the block"
@@ -362,16 +485,14 @@ def design_block_size_problem(block: Mapping[str, Any]) -> str | None:
     kind = block.get("type")
     if kind == "steps" and steps_geometry(block["items"])[1] > STEPS_MAX_HEIGHT_MM:
         return STEPS_TOO_LONG
-    if kind == "table" and max(
-        table_row_heights(block["header"], block["rows"], block.get("widths_mm"))
-    ) > TABLE_MAX_ROW_HEIGHT_MM:
-        return TABLE_ROW_TOO_TALL
+    if kind == "table":
+        return table_row_too_tall(block)
     return None
 
 
 _SIZE_SUGGESTIONS = {
     "steps": "Shorten each step's detail or split the steps into two blocks with fewer items.",
-    "table": "Shorten the long cell text, widen its column with widths_mm, or split the row.",
+    "table": "Shorten the text of the named cell, widen that column with widths_mm, or split the row.",
 }
 
 

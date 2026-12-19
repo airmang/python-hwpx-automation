@@ -289,3 +289,127 @@ def test_constructed_document_plan_expands_computed_fields() -> None:
     )
     with pytest.raises(ValueError, match="unknown"):
         create_document_from_plan(unknown)
+
+
+# --- table column widths and header height (#361) ---------------------------------------------
+# Every size below is this package's own estimate. None of it is a Hancom measurement.
+
+_PLAN_HEADER = ["순번", "추진 내용", "예산(원)"]
+_PLAN_ROWS = [
+    ["1", "교과 연계 인공지능 프로젝트 수업을 위한 학년별 공동 실습 자료 개발 및 공개 수업 운영", "3,500,000"],
+    ["2", "결과 공유", "400,000"],
+]
+_LONG_HEADER = "연도별 전체 학급 교과 융합 프로젝트 공동 운영 평가 참여 인원 및 성과 분석"
+
+
+def _table_sizes(path: Path) -> tuple[list[float], list[float]]:
+    """(column widths, row heights) in mm of the first table with a repeated header row."""
+    document = HwpxDocument.open(path)
+    table = next(t for p in document.paragraphs for t in p.tables if t.column_count > 1 and t.row_count > 1)
+    widths = [table.cell(0, c).width * 25.4 / 7200 for c in range(table.column_count)]
+    heights = [table.cell(r, 0).height * 25.4 / 7200 for r in range(table.row_count)]
+    return widths, heights
+
+
+def test_omitted_and_explicit_widths_are_unchanged() -> None:
+    from hwpx_automation.office.authoring.report_design import table_column_widths, table_row_heights
+
+    assert table_column_widths(_PLAN_HEADER, None, _PLAN_ROWS) == pytest.approx([170 / 3] * 3)
+    assert table_column_widths(_PLAN_HEADER, [20, 120, 30], _PLAN_ROWS) == [20.0, 120.0, 30.0]
+    # A one-line header keeps the 8 mm row and body rows keep their heights.
+    assert table_row_heights(_PLAN_HEADER, _PLAN_ROWS, None) == pytest.approx([8.0, 17.9, 8.5])
+    assert table_row_heights(["구분", "인원"], [["교원", 18]], [98, 72]) == pytest.approx([8.0, 8.5])
+
+
+def test_auto_widths_follow_content_within_the_public_limits() -> None:
+    from hwpx_automation.office.authoring.report_design import auto_table_column_widths
+
+    widths = auto_table_column_widths(_PLAN_HEADER, _PLAN_ROWS)
+    assert all(width >= 12 for width in widths) and sum(widths) <= 170.0
+    assert sum(widths) == pytest.approx(170, abs=0.05)
+    assert widths[1] > 100 > widths[2] > widths[0]  # the text column takes the room
+
+
+@pytest.mark.parametrize("header, rows", [
+    (["구분", "일시", "금액", "비율", "비고"],
+     [["개회", "2026. 3. 2.(월)", "1,250,000원", "33.3%", "사전 신청자에 한해 주차를 지원하며 참석 명단은 별도로 안내"],
+      ["폐회", "2026-03-03", 400000, "△5.2%", ""]]),
+    (["a", "b", "c", "d", "e", "f"], [[1234567890123456] * 6]),
+    (["가" * 80, "나" * 80, "다" * 80], [["라" * 300, "마\n바\n사", 1]]),
+    (["항목"], [["내용"]]),
+])
+def test_auto_widths_always_respect_the_limits(header: list, rows: list) -> None:
+    from hwpx_automation.office.authoring.report_design import auto_table_column_widths
+
+    widths = auto_table_column_widths(header, rows)
+    assert len(widths) == len(header)
+    assert all(width >= 12 for width in widths) and sum(widths) <= 170.0
+
+
+def test_auto_widths_keep_amounts_and_dates_on_one_line() -> None:
+    from hwpx_automation.office.authoring.report_design import (
+        auto_table_column_widths, estimate_lines, table_cell_text,
+    )
+
+    header = ["구분", "일시", "금액", "비고"]
+    rows = [["개회", "2026. 3. 2.(월)", 1250000, "사전 신청자에 한해 주차를 지원하며 참석 명단은 별도로 안내한다"],
+            ["폐회", "2026. 3. 3.(화)", 400000, "없음"]]
+    widths = auto_table_column_widths(header, rows)
+    for column in (1, 2):
+        assert all(estimate_lines(table_cell_text(row[column]), widths[column] - 4, 9.5) == 1 for row in rows)
+    assert widths[3] == max(widths)
+
+
+def test_a_long_header_raises_the_header_row_in_preflight_and_output(tmp_path: Path) -> None:
+    from hwpx_automation.office.authoring.report_design import table_row_heights
+
+    block = {"type": "table", "header": ["항목", _LONG_HEADER], "rows": [["수업", "12"]], "widths_mm": [150, 20]}
+    heights = table_row_heights(block["header"], block["rows"], block["widths_mm"])
+    assert heights[0] > 30  # eight estimated lines, not the 8 mm of a one-line header
+    plan = _plan(block)
+    assert validate_document_plan(plan).ok
+    out = tmp_path / "header.hwpx"
+    create_document_from_plan(plan).save(out)
+    widths, written = _table_sizes(out)
+    assert widths == pytest.approx([150, 20], abs=0.05)
+    assert written == pytest.approx(heights, abs=0.05)
+
+
+def test_auto_widths_are_written_as_validated(tmp_path: Path) -> None:
+    from hwpx_automation.office.authoring.report_design import auto_table_column_widths, table_row_heights
+
+    block = {"type": "table", "header": _PLAN_HEADER, "rows": _PLAN_ROWS, "widths_mm": "auto"}
+    plan = _plan(block)
+    jsonschema.validate(plan, get_document_plan_schema())
+    assert validate_document_plan(plan).ok
+    assert normalize_document_plan(plan).to_dict()["blocks"][0]["widths_mm"] == "auto"
+    out = tmp_path / "auto.hwpx"
+    create_document_from_plan(plan).save(out)
+    widths, heights = _table_sizes(out)
+    assert widths == pytest.approx(auto_table_column_widths(_PLAN_HEADER, _PLAN_ROWS), abs=0.05)
+    assert heights == pytest.approx(table_row_heights(_PLAN_HEADER, _PLAN_ROWS, "auto"), abs=0.05)
+    text = HwpxDocument.open(out).text.plain()
+    assert all(str(cell) in text for row in _PLAN_ROWS for cell in row)
+
+
+def test_a_table_without_widths_is_written_as_before(tmp_path: Path) -> None:
+    out = tmp_path / "even.hwpx"
+    create_document_from_plan(_plan({"type": "table", "header": _PLAN_HEADER, "rows": _PLAN_ROWS})).save(out)
+    widths, heights = _table_sizes(out)
+    assert widths == pytest.approx([170 / 3] * 3, abs=0.05)
+    assert heights == pytest.approx([8.0, 17.9, 8.5], abs=0.05)
+
+
+def test_a_row_that_cannot_fit_names_its_block_row_and_column() -> None:
+    tall = {"type": "table", "header": ["항목", "설명"], "rows": [["가", "나"], ["다", "라" * 300]],
+            "widths_mm": [158, 12]}
+    report = validate_document_plan(_plan({"type": "paragraph", "text": "서론"}, tall))
+    issue = next(issue for issue in report.issues if issue.code == "design_block_too_large")
+    assert issue.path == "blocks[1]"
+    assert "rows[1]" in issue.message and "column 2 '설명'" in issue.message
+    from hwpx_automation.office.authoring.designed_report import create_designed_report
+    from hwpx_automation.office.authoring.report_design import resolve_design_options
+
+    with pytest.raises(ValueError, match="column 2"):  # the renderer refuses with the same words
+        create_designed_report(_plan(tall), design=resolve_design_options({}))
+    assert not validate_document_plan(_plan({"type": "table", "header": ["가"], "rows": [["나"]], "widths_mm": "wide"})).ok

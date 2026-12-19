@@ -17,9 +17,9 @@ from hwpx.objects import CellMargins, LineSpacing, LineSpacingType
 
 from ...upstream import date_new_document, request_seed
 from .report_design import (
-    REPORT_WIDTH_MM, STEPS_GAP_MM, STEPS_MAX_HEIGHT_MM, STEPS_TOO_LONG, TABLE_MAX_ROW_HEIGHT_MM,
-    TABLE_ROW_TOO_TALL, DesignOptions, estimate_lines as _lines, get_font_pack, get_palette,
-    steps_geometry, table_column_widths, table_row_heights,
+    REPORT_WIDTH_MM, STEPS_GAP_MM, STEPS_MAX_HEIGHT_MM, STEPS_TOO_LONG,
+    DesignOptions, estimate_lines as _lines, get_font_pack, get_palette,
+    steps_geometry, table_cell_text, table_column_widths, table_row_heights, table_row_too_tall,
 )
 
 __all__ = ["create_designed_report"]
@@ -252,10 +252,11 @@ class _Report:
 
     def table(self, block):
         header, rows = block["header"], block["rows"]
-        widths = table_column_widths(header, block.get("widths_mm"))
-        heights = table_row_heights(header, rows, block.get("widths_mm"))
-        if max(heights) > TABLE_MAX_ROW_HEIGHT_MM:
-            raise ValueError(TABLE_ROW_TOO_TALL)
+        widths = table_column_widths(header, block.get("widths_mm"), rows)
+        too_tall = table_row_too_tall(block)
+        if too_tall is not None:
+            raise ValueError(too_tall)
+        heights = table_row_heights(header, rows, widths)
         table = self.grid(widths, heights, repeat=True)
         for i, label in enumerate(header):
             self.cell(table.cell(0, i), label, size=9.3, bold=True,
@@ -264,7 +265,7 @@ class _Report:
         for r, row in enumerate(rows, 1):
             for c, value in enumerate(row):
                 numeric = isinstance(value, (float, int, Decimal)) and not isinstance(value, bool)
-                self.cell(table.cell(r, c), _number(value) if numeric else str(value),
+                self.cell(table.cell(r, c), table_cell_text(value),
                           size=9.5, bold=c == 0, bottom=True,
                           align="RIGHT" if numeric else "LEFT")
         self.space(2)
