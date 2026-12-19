@@ -449,7 +449,7 @@ def _pii_image_metadata(path: Any, not_scanned: list[dict[str, str]]) -> dict[st
     added to *not_scanned*; so is the whole place when the file is not an HWPX package (``.hwp``).
     """
 
-    from ..office.compliance.image_metadata import LOCATION_PRESENT, NOT_CHECKED, scan_image_location_metadata
+    from ..image_metadata import LOCATION_PRESENT, NOT_CHECKED, scan_image_location_metadata
 
     try:
         report = scan_image_location_metadata(path)

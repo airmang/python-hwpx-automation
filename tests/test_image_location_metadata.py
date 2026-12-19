@@ -18,7 +18,7 @@ from pathlib import Path
 import pytest
 from hwpx import HwpxDocument
 
-from hwpx_automation.office.compliance.image_metadata import (
+from hwpx_automation.image_metadata import (
     image_location_status, scan_image_location_metadata,
 )
 from hwpx_automation.server import scan_personal_info

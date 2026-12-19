@@ -62,7 +62,7 @@ def test_public_module_manifest_freezes_the_complete_shipped_source_surface() ->
     # 219: template (the form template engine, stage 1, #342).
     # 220: office.school_terms (school words the general defaults add, gathered in one place).
     # 221: number_check (read-only check of stated totals and ratios, #362).
-    # 222: office.compliance.image_metadata (location tags left in embedded pictures, #363).
+    # 222: image_metadata (location tags left in embedded pictures, #363).
     assert manifest["basePublicModuleCount"] == len(base_modules) == 222
     assert manifest["mcpAdapterModuleCount"] == len(adapter_modules) == 4
     assert manifest["frameworkAdapterModuleCount"] == len(framework_modules) == 2

@@ -22,7 +22,7 @@
   위치 값은 읽지도, 결과·로그·오류문에 넣지도 않는다. JPEG(EXIF·XMP), PNG, WebP, TIFF, GIF를 디코더 없이 읽고, 지원하지 않는
   형식·깨진 파일·크기 한도(64MB) 초과·암호화된 사진은 깨끗하다고 하지 않고 `notScanned`에 사유와 함께 싣는다. 원본은 바꾸지
   않는다. `total`과 기존 키는 그대로이고 도구 계약(인자·설명)도 그대로다. Python에서는
-  `hwpx_automation.office.compliance.scan_image_location_metadata(path)`. 사진 속 얼굴·글자 인식과 메타데이터 제거는 하지
+  `hwpx_automation.image_metadata.scan_image_location_metadata(path)`. 사진 속 얼굴·글자 인식과 메타데이터 제거는 하지
   않는다. 공개 모듈 221 → 222.
 
 ### Fixed

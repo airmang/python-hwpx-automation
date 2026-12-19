@@ -9,7 +9,6 @@ from .reference_consistency import (
     REFERENCE_CONSISTENCY_REPORT_VERSION,
     inspect_reference_consistency,
 )
-from .image_metadata import IMAGE_LOCATION_SCAN_VERSION, scan_image_location_metadata
 from .pii import (
     DEFAULT_POLICY,
     Confidence,
@@ -28,7 +27,6 @@ from .pii import (
 __all__ = [
     "Confidence",
     "DEFAULT_POLICY",
-    "IMAGE_LOCATION_SCAN_VERSION",
     "OFFICIAL_DOCUMENT_STYLE_REPORT_VERSION",
     "PIIPolicy",
     "PIISpan",
@@ -42,6 +40,5 @@ __all__ = [
     "mask_pii",
     "mask_value",
     "minimize_fields",
-    "scan_image_location_metadata",
     "scrub_exception_message",
 ]
