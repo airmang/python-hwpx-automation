@@ -61,10 +61,11 @@ def test_public_module_manifest_freezes_the_complete_shipped_source_surface() ->
     # 218: page_fit (the page-fit check over the layout estimate, #339).
     # 219: template (the form template engine, stage 1, #342).
     # 220: office.school_terms (school words the general defaults add, gathered in one place).
-    assert manifest["basePublicModuleCount"] == len(base_modules) == 220
+    # 221: number_check (read-only check of stated totals and ratios, #362).
+    assert manifest["basePublicModuleCount"] == len(base_modules) == 221
     assert manifest["mcpAdapterModuleCount"] == len(adapter_modules) == 4
     assert manifest["frameworkAdapterModuleCount"] == len(framework_modules) == 2
-    assert manifest["moduleCount"] == len(all_modules) == 226
+    assert manifest["moduleCount"] == len(all_modules) == 227
     assert manifest["basePublicModuleSha256"] == _digest(base_modules)
     assert manifest["mcpAdapterModuleSha256"] == _digest(adapter_modules)
     assert manifest["frameworkAdapterModuleSha256"] == _digest(framework_modules)
@@ -107,7 +108,7 @@ modules = manifest["basePublicModules"]
 digest = hashlib.sha256(
     ("\n".join(sorted(modules)) + "\n").encode()
 ).hexdigest()
-assert len(modules) == manifest["basePublicModuleCount"] == 220
+assert len(modules) == manifest["basePublicModuleCount"] == 221
 assert digest == manifest["basePublicModuleSha256"]
 for module in modules:
     importlib.import_module(module)
