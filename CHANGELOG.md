@@ -16,6 +16,15 @@
   없거나 분모가 없으면 틀렸다고 하지 않고 사유와 함께 보류한다. 파일은 바꾸지 않으며 `table_compute`의 동작은 그대로다. MCP 도구
   계약은 그대로다(도구 추가 없음). 공개 모듈 220 → 221. [docs/number-check.md](docs/number-check.md).
 
+- 개인정보 검사가 넣은 사진의 위치(GPS) 메타데이터를 확인한다(#363). `scan_personal_info(filename)` 결과에 `imageMetadata`가
+  더해진다: 위치 태그가 남은 사진 수(`withLocation`, 문서에 쓰인 것 `withLocationInUse`와 패키지에만 남은 것
+  `withLocationUnused`), 그 사진의 식별자(`imagesWithLocation`), 확인하지 못한 사진(`imagesNotChecked`). 태그가 있는지만 알리고
+  위치 값은 읽지도, 결과·로그·오류문에 넣지도 않는다. JPEG(EXIF·XMP), PNG, WebP, TIFF, GIF를 디코더 없이 읽고, 지원하지 않는
+  형식·깨진 파일·크기 한도(64MB) 초과·암호화된 사진은 깨끗하다고 하지 않고 `notScanned`에 사유와 함께 싣는다. 원본은 바꾸지
+  않는다. `total`과 기존 키는 그대로이고 도구 계약(인자·설명)도 그대로다. Python에서는
+  `hwpx_automation.office.compliance.scan_image_location_metadata(path)`. 사진 속 얼굴·글자 인식과 메타데이터 제거는 하지
+  않는다. 공개 모듈 221 → 222.
+
 ### Fixed
 
 - 디자인 보고서 표의 머리행이 머리글 길이와 상관없이 8mm였다(#361). 이제 머리글이 그 열에서 여러 줄로 넘어가면 줄 수만큼

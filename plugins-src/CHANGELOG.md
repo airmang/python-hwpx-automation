@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+- `references/workflows-pii.md`: `scan_personal_info`가 넣은 사진에 남은 위치(GPS) 태그의 유무를 `imageMetadata`로 알리는
+  것을 적었습니다(python-hwpx-automation #363). 도구 계약은 그대로입니다.
+
 ## [8.3.2] - 2026-12-18
 
 - Claude Code 번들이 잠긴 런타임 대신 번들 런처 `scripts/hwpx_launch.py`로 서버를 띄웁니다. 런처는 `server/pyproject.toml`에
