@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [8.3.2] - 2026-12-18
+
 ### Added
 
 - `mcp_server_health`의 `stackUpdate`에 `bundleBehind`(`bundle`·`engine`·`update`)가 더해진다. 플러그인 번들의 버전
@@ -56,7 +58,6 @@
   `hwpx render-template 양식.hwpx 명단.csv --output-dir out`(행마다 한 개), `--inspect`(양식의 변수·조건·구간·문제). 종료 코드는
   0 다 됨, 1 만들지 않았거나 살펴볼 것이 있음, 2 사용법·입력 오류다.
 
-
 ### Changed
 
 - 플러그인 번들이 PyPI를 따라간다. `plugins-dist-refresh` 워크플로가 발행 직후와 매일, `plugins-dist`가 고정한 python-hwpx·
@@ -78,6 +79,9 @@
   기본값이 내는 결과는 전과 같다. 공개 모듈 219 → 220.
 - 배포되는 `application_form` 디자인 프로필의 `source_basename`에 적혀 있던 실제 학교 문서 파일명을 중립 이름으로 바꿨다. 이 값은
   읽는 코드가 없다.
+- `hwpx_automation.tool_bindings`와 `handlers.quality_render`를 MCP SDK 없이 import할 수 있다(공개 모듈 목록에서 MCP 어댑터 6개 →
+  4개, 기본 공개 모듈 215 → 217). 브라우저(Pyodide)처럼 mcp가 없는 곳에서도 도구 목록(`TOOL_SPECS`)과 도구 실행 바인딩을 읽는다.
+  `render_preview` 도구만은 MCP 콘텐츠 블록을 돌려주므로 mcp가 없으면 설치 안내와 함께 거절한다.
 
 ### Removed
 
@@ -113,17 +117,6 @@
 - Windows MCP 서버: 긴 경로 지원이 꺼진 PC에서 설치 폴더가 깊으면(플러그인 루트 152자 이상) Python import 단계에서 안내 없이
   죽었다(#266). 259자를 넘는 파일이 있는 import 폴더를 확장 경로(`\\?\`)로 읽어 플러그인 루트 200자까지 시작하고(전에는 151자까지), 그래도
   import가 실패하면 경로 제한과 해결 방법을 알려 준다.
-
-## [8.3.2] - 2026-12-09
-
-### Changed
-
-- `hwpx_automation.tool_bindings`와 `handlers.quality_render`를 MCP SDK 없이 import할 수 있다(공개 모듈 목록에서 MCP 어댑터 6개 →
-  4개, 기본 공개 모듈 215 → 217). 브라우저(Pyodide)처럼 mcp가 없는 곳에서도 도구 목록(`TOOL_SPECS`)과 도구 실행 바인딩을 읽는다.
-  `render_preview` 도구만은 MCP 콘텐츠 블록을 돌려주므로 mcp가 없으면 설치 안내와 함께 거절한다.
-
-### Fixed
-
 - 레이아웃 미리보기: 빈칸 밑줄(`_`)을 그 글자의 영문 글꼴에서 한/글이 쓰는 폭(python-hwpx 글자 폭 표, 장평·자간 반영)으로 그린다.
   한컴 글꼴이 없는 맥·크롬북에서도 빈칸 길이가 한/글과 같다(학습지 견본을 한컴오피스 한글 macOS PDF와 대조: 줄 27/27, 1mm 안 85%).
 - 디자인 예제(`examples/design_showcase`): 결과보고서의 예산 카드·본문이 합계를 따로 적지 않고 `budget.items`에서 계산한 값을
