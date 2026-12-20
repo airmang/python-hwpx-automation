@@ -29,13 +29,18 @@ from __future__ import annotations
 import argparse
 import json
 import os
-import shutil
 import sys
 import tempfile
 from dataclasses import dataclass, field
 from typing import Any, Literal, Sequence, TextIO
 
-from .page_fit import PAGE_FIT_IS_ESTIMATE, PAGE_FIT_ORACLE_SCOPE, PageFitReport, check_page_fit
+from .page_fit import (
+    PAGE_FIT_IS_ESTIMATE,
+    PAGE_FIT_ORACLE_SCOPE,
+    PageFitReport,
+    check_page_fit,
+)
+from .workspace import publish_document_file
 
 __all__ = [
     "PAGE_FIT_CANDIDATES_SCHEMA_VERSION",
@@ -377,7 +382,7 @@ def fit_new_document(
             candidates.append(FitCandidate(index, strength, changed, _summary(report), new, accepted, why))
             if accepted:
                 if output is not None:
-                    shutil.copyfile(target, output)
+                    publish_document_file(output, target)
                 return done("adjusted", f"후보 {index}(세기 {strength:g})에서 문제가 사라지고 새 문제가 없습니다.",
                             candidates, index, output)
     if not candidates:
