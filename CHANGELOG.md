@@ -24,6 +24,14 @@
   없거나 분모가 없으면 틀렸다고 하지 않고 사유와 함께 보류한다. 파일은 바꾸지 않으며 `table_compute`의 동작은 그대로다. MCP 도구
   계약은 그대로다(도구 추가 없음). 공개 모듈 220 → 221. [docs/number-check.md](docs/number-check.md).
 
+- 문구 점검(#369): 확정 문구가 그대로인지와 같은 말을 섞어 썼는지를 위치와 함께 알린다.
+  `hwpx_automation.wording_check.check_wording(문서, locked=…, term_groups=…)`와 명령
+  `hwpx check-wording plan.hwpx --rules rules.json --json`(종료 코드 0 알릴 것 없음, 1 바뀜·없음·혼용, 2 입력 오류). 확정
+  문구는 `preserved`·`changed_suspected`·`missing`으로 나누고, 공백·줄바꿈만 다른 경우(`whitespaceOnly`)와 숫자가 달라진
+  경우(`numbersChanged`)를 구별해 찾은 글과 달라진 조각(`150` → `100`)을 돌려준다. 용어는 사용자가 지정한 묶음만 보며 따옴표
+  안의 인용과 `exclude`로 준 구절은 세지 않는다. 심사 항목별 필수어는 나온 위치만 돌려주고 충족 여부를 판정하지 않는다. 파일은
+  바꾸지 않는다. MCP 도구 추가 없음. [docs/wording-check.md](docs/wording-check.md).
+
 - 개인정보 검사가 넣은 사진의 위치(GPS) 메타데이터를 확인한다(#363). `scan_personal_info(filename)` 결과에 `imageMetadata`가
   더해진다: 위치 태그가 남은 사진 수(`withLocation`, 문서에 쓰인 것 `withLocationInUse`와 패키지에만 남은 것
   `withLocationUnused`), 그 사진의 식별자(`imagesWithLocation`), 확인하지 못한 사진(`imagesNotChecked`). 태그가 있는지만 알리고

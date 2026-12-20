@@ -1,10 +1,10 @@
 {
   "schemaVersion": "python-hwpx-automation.public-modules/v1",
   "scope": "All Python modules shipped by the canonical distribution. Base-public modules must import without the optional MCP SDK; the four adapter modules require the mcp extra by design, and the two framework adapters require their framework's extra (langchain, llamaindex).",
-  "moduleCount": 228,
-  "moduleSha256": "8f2f298db5b1ca15cbf8bf45c1d2dc839313821bf4378018566427bdda1c7ab8",
-  "basePublicModuleCount": 222,
-  "basePublicModuleSha256": "6020902fd7175bd5b00da4f0ce920adc8b03d7097077fa0cab4c7883cca013e4",
+  "moduleCount": 229,
+  "moduleSha256": "364e7266a910db7e96a28604e4be6575837fc6dd3df6aa3088cbdfb1773eb36a",
+  "basePublicModuleCount": 223,
+  "basePublicModuleSha256": "3267a8afb377b763a26172da99c5298db9851ba06d769eff5adbce871de948d1",
   "basePublicModules": [
     "hwpx_automation",
     "hwpx_automation.__main__",
@@ -212,6 +212,7 @@
     "hwpx_automation.utils.helpers",
     "hwpx_automation.utils.read_budget",
     "hwpx_automation.visual_qa",
+    "hwpx_automation.wording_check",
     "hwpx_automation.workflow",
     "hwpx_automation.workflow.adapters",
     "hwpx_automation.workflow.dispatcher",
