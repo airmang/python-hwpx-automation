@@ -35,7 +35,7 @@ import sys
 from collections import Counter
 from dataclasses import dataclass, field
 from difflib import SequenceMatcher
-from typing import Any, Iterable, Literal, Mapping, Sequence, TextIO
+from typing import Any, Iterable, Iterator, Literal, Mapping, Sequence, TextIO
 
 __all__ = [
     "WORDING_CHECK_SCHEMA_VERSION",
@@ -196,15 +196,17 @@ def _identity(item: Any) -> Any:
     return getattr(item, "element", item)
 
 
-def _read_paragraphs(document: Any) -> list[_Para]:
+def iter_located_paragraphs(document: Any) -> Iterator[tuple[Any, dict[str, Any]]]:
+    """문서의 모든 문단(``ParagraphPlace``)과 그 자리.
+
+    자리는 ``where``(``body``, ``cell``, ``header`` ...), ``section``, 본문이면 ``paragraph``, 표 안이면
+    ``table``(중첩 표를 포함한 순서)·``row``·``column`` 이다. 모두 0부터 센다.
+    """
+
     body = {_identity(paragraph): index for index, paragraph in enumerate(document.paragraphs)}
     tables = {_identity(table): index for index, table in enumerate(document.tables.with_nested)}
     sections = {_identity(section): index for index, section in enumerate(document.sections)}
-    result: list[_Para] = []
     for place in document.text.iter_paragraphs():
-        text = str(getattr(place.paragraph, "text", "") or "")
-        if not text.strip():
-            continue
         location: dict[str, Any] = {"where": place.where}
         if place.section is not None and _identity(place.section) in sections:
             location["section"] = sections[_identity(place.section)]
@@ -215,6 +217,15 @@ def _read_paragraphs(document: Any) -> list[_Para]:
             location["column"] = place.col
         elif place.where == "body" and _identity(place.paragraph) in body:
             location["paragraph"] = body[_identity(place.paragraph)]
+        yield place, location
+
+
+def _read_paragraphs(document: Any) -> list[_Para]:
+    result: list[_Para] = []
+    for place, location in iter_located_paragraphs(document):
+        text = str(getattr(place.paragraph, "text", "") or "")
+        if not text.strip():
+            continue
         squashed, offsets = _squash(text)
         result.append(_Para(text, location, squashed, offsets))
     return result

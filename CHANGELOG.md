@@ -32,6 +32,15 @@
   안의 인용과 `exclude`로 준 구절은 세지 않는다. 심사 항목별 필수어는 나온 위치만 돌려주고 충족 여부를 판정하지 않는다. 파일은
   바꾸지 않는다. MCP 도구 추가 없음. [docs/wording-check.md](docs/wording-check.md).
 
+- 인쇄 점검(#368): 저장된 문서가 종이에서 읽히는지와 그림이 선명하게 나오는지를 한/글 없이 서식만으로 본다.
+  `hwpx_automation.print_check.check_print(문서, policy=…)`와 명령 `hwpx check-print notice.hwpx --json`(종료 코드 0 알릴 것
+  없음, 1 있음, 2 입력 오류, 3 측정하지 못한 자리만 있음). 실제 글이 든 런의 글자색·바탕색·크기로 명도 대비가 낮은 글과 작은
+  글을, 한 표 안에서 흑백으로 구별하기 어려운 채우기 쌍을, 허용 목록 밖의 글꼴(목록을 줬을 때)을, 놓인 크기 기준 해상도가 낮은
+  그림과 가로세로 비율이 달라진 그림을 따로 알린다. 빈 문단은 보지 않고, 자른 그림은 보이는 화소만 세며 회전은 비율 변경으로
+  보지 않는다. 바탕을 확정할 수 없는 글(글상자 안, 그러데이션 칸)과 화소 수를 읽지 못한 그림은 통과시키지 않고 `unmeasured`로
+  돌려준다. 기준은 `PrintPolicy`(글자 8pt, 명도 대비 3.0, 그림 150dpi)로 바꾼다. 파일은 바꾸지 않는다. MCP 도구 추가 없음.
+  [docs/print-check.md](docs/print-check.md).
+
 - 개인정보 검사가 넣은 사진의 위치(GPS) 메타데이터를 확인한다(#363). `scan_personal_info(filename)` 결과에 `imageMetadata`가
   더해진다: 위치 태그가 남은 사진 수(`withLocation`, 문서에 쓰인 것 `withLocationInUse`와 패키지에만 남은 것
   `withLocationUnused`), 그 사진의 식별자(`imagesWithLocation`), 확인하지 못한 사진(`imagesNotChecked`). 태그가 있는지만 알리고
