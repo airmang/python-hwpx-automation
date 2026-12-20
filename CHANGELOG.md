@@ -2,6 +2,71 @@
 
 ## [Unreleased]
 
+### Added
+
+- 디자인 보고서 표(`design`이 있는 v1의 `table` 블록)에 `"widths_mm": "auto"`를 줄 수 있다(#361). 머리글과 본문 글에 맞춰 열
+  너비를 정한다. 숫자·금액·날짜만 든 열은 값이 한 줄에 들어가는 너비를 받고, 글이 든 열이 남은 너비를 나눠 가진다. 열마다
+  12mm 이상, 합계 170mm다. `widths_mm`를 생략하면 전처럼 균등하게 나누고, 직접 준 너비는 그대로 쓴다. 너비는 글자 폭 추정이며
+  한/글에서 잰 값이 아니다.
+
+- 디자인 보고서에 사진과 캡션을 넣을 수 있다(#366). `design`이 있는 v1에 `image`(한 장)와 `image_grid`(1~12장, 한 줄에 1~3장)
+  블록이 더해진다. 요약 → 사진과 캡션 → 예산표를 한 요청에 담을 수 있다. 작업 폴더 정책·20MiB 한도·그림 검사는 다른 생성 경로의
+  것을 그대로 쓰고, 없는 파일이나 그림이 아닌 파일은 검증에서 자리(`blocks[2].images[1].path`)와 함께 알린다. 사진은 비율을
+  지키고, 사진과 캡션은 쪽에서 나뉘지 않는 표의 한 칸에 함께 들어간다. `build_image_grid`의 결과를 그대로 넣을 수 있다. v2의
+  `image_grid`는 그대로다.
+- 디자인 보고서에 2×2 행렬과 SWOT 블록이 더해진다(#370). `matrix`(영역 네 개의 제목·항목, 선택 축 이름)와 그 구성을 다시 쓰는
+  `swot`. 모든 글은 표 칸의 문단이라 한/글에서 바로 고칠 수 있고, 영역은 테두리 선으로 나뉜다. 한 쪽에 들어가지 않는 영역은
+  검증에서 이름과 함께 알린다.
+- 숫자 대조(#362): 저장된 문서에 이미 적힌 합계와 인원·비율을 읽기만 하고 검산한다. `hwpx_automation.number_check.check_numbers(문서)`와
+  명령 `hwpx check-numbers report.hwpx --json`(종료 코드 0 맞음, 1 맞지 않음, 2 입력 오류, 3 판정 보류). 표의 `합계`·`소계`·`총계`
+  행과 `계` 열을 병합을 반영한 실제 칸 자리로 다시 더하고, 글의 "20명 중 15명(75%)"을 다시 계산해 표·칸 또는 문단 위치, 기재값,
+  계산값, 더한 칸을 돌려준다. 소계는 총계에 두 번 더하지 않고, 집행률 같은 독립 비율은 더하지 않는다. 단위가 섞였거나 범위를 알 수
+  없거나 분모가 없으면 틀렸다고 하지 않고 사유와 함께 보류한다. 파일은 바꾸지 않으며 `table_compute`의 동작은 그대로다. MCP 도구
+  계약은 그대로다(도구 추가 없음). 공개 모듈 220 → 221. [docs/number-check.md](docs/number-check.md).
+
+- 문구 점검(#369): 확정 문구가 그대로인지와 같은 말을 섞어 썼는지를 위치와 함께 알린다.
+  `hwpx_automation.wording_check.check_wording(문서, locked=…, term_groups=…)`와 명령
+  `hwpx check-wording plan.hwpx --rules rules.json --json`(종료 코드 0 알릴 것 없음, 1 바뀜·없음·혼용, 2 입력 오류). 확정
+  문구는 `preserved`·`changed_suspected`·`missing`으로 나누고, 공백·줄바꿈만 다른 경우(`whitespaceOnly`)와 숫자가 달라진
+  경우(`numbersChanged`)를 구별해 찾은 글과 달라진 조각(`150` → `100`)을 돌려준다. 용어는 사용자가 지정한 묶음만 보며 따옴표
+  안의 인용과 `exclude`로 준 구절은 세지 않는다. 심사 항목별 필수어는 나온 위치만 돌려주고 충족 여부를 판정하지 않는다. 파일은
+  바꾸지 않는다. MCP 도구 추가 없음. [docs/wording-check.md](docs/wording-check.md).
+
+- 인쇄 점검(#368): 저장된 문서가 종이에서 읽히는지와 그림이 선명하게 나오는지를 한/글 없이 서식만으로 본다.
+  `hwpx_automation.print_check.check_print(문서, policy=…)`와 명령 `hwpx check-print notice.hwpx --json`(종료 코드 0 알릴 것
+  없음, 1 있음, 2 입력 오류, 3 측정하지 못한 자리만 있음). 실제 글이 든 런의 글자색·바탕색·크기로 명도 대비가 낮은 글과 작은
+  글을, 한 표 안에서 흑백으로 구별하기 어려운 채우기 쌍을, 허용 목록 밖의 글꼴(목록을 줬을 때)을, 놓인 크기 기준 해상도가 낮은
+  그림과 가로세로 비율이 달라진 그림을 따로 알린다. 빈 문단은 보지 않고, 자른 그림은 보이는 화소만 세며 회전은 비율 변경으로
+  보지 않는다. 바탕을 확정할 수 없는 글(글상자 안, 그러데이션 칸)과 화소 수를 읽지 못한 그림은 통과시키지 않고 `unmeasured`로
+  돌려준다. 기준은 `PrintPolicy`(글자 8pt, 명도 대비 3.0, 그림 150dpi)로 바꾼다. 파일은 바꾸지 않는다. MCP 도구 추가 없음.
+  [docs/print-check.md](docs/print-check.md).
+
+- 새로 만든 문서의 쪽 맞춤 후보 비교(#367). `hwpx_automation.page_fit_candidates.fit_new_document(원본, 출력, max_pages=…,
+  line_spacing_floor=…, paragraph_spacing_floor=…)`와 명령 `hwpx fit-new-document plan.hwpx --out fitted.hwpx --max-pages 2
+  --line-spacing-floor 150 --json`(종료 코드 0 맞춤·이미 맞음, 1 원본 유지, 2 입력 오류, 3 판정 불가). 사용자가 허용한 줄
+  간격·문단 간격의 아래 한도까지를 유한한 단계(기본 4, 최대 8)로 줄인 후보를 만들어 다시 점검하고, 쪽 수 초과와 마지막 쪽
+  짜투리가 사라지고 새 문제가 없는 가장 덜 줄인 후보만 따로 쓴다. 원본 파일, 글·숫자, 일부러 넣은 쪽 나눔은 바꾸지 않는다.
+  후보마다 쪽 수, 마지막 쪽 채움, 남은 제목, 새로 생긴 문제, 측정 방식을 돌려주며, 추정끼리 비교한 결과에는 한/글 실측 표시를
+  하지 않는다(`hancomMeasured: false`). 풀리지 않거나 판정할 수 없으면 원본을 그대로 둔다. 어떤 저장 경로에도 자동으로 걸지
+  않았다(받은 양식·패치 저장은 그대로). 문단 꼬리 줄은 `find_short_tail_lines`가 따로 알린다(짧은 제목·목록·일부러 바꾼 줄
+  제외). MCP 도구 추가 없음. 공개 모듈 222 → 225(문구 점검, 인쇄 점검 포함).
+  [docs/page-fit-candidates.md](docs/page-fit-candidates.md).
+
+- 개인정보 검사가 넣은 사진의 위치(GPS) 메타데이터를 확인한다(#363). `scan_personal_info(filename)` 결과에 `imageMetadata`가
+  더해진다: 위치 태그가 남은 사진 수(`withLocation`, 문서에 쓰인 것 `withLocationInUse`와 패키지에만 남은 것
+  `withLocationUnused`), 그 사진의 식별자(`imagesWithLocation`), 확인하지 못한 사진(`imagesNotChecked`). 태그가 있는지만 알리고
+  위치 값은 읽지도, 결과·로그·오류문에 넣지도 않는다. JPEG(EXIF·XMP), PNG, WebP, TIFF, GIF를 디코더 없이 읽고, 지원하지 않는
+  형식·깨진 파일·크기 한도(64MB) 초과·암호화된 사진은 깨끗하다고 하지 않고 `notScanned`에 사유와 함께 싣는다. 원본은 바꾸지
+  않는다. `total`과 기존 키는 그대로이고 도구 계약(인자·설명)도 그대로다. Python에서는
+  `hwpx_automation.image_metadata.scan_image_location_metadata(path)`. 사진 속 얼굴·글자 인식과 메타데이터 제거는 하지
+  않는다. 공개 모듈 221 → 222.
+
+### Fixed
+
+- 디자인 보고서 표의 머리행이 머리글 길이와 상관없이 8mm였다(#361). 이제 머리글이 그 열에서 여러 줄로 넘어가면 줄 수만큼
+  높아지고, 사전 검증(`validate_document_plan`)과 출력이 같은 치수를 쓴다. 한 줄 머리글의 표는 전과 같다. 한 쪽에 들어가지
+  않는 행은 오류 문구가 행과 열(`rows[1], column 2 '설명'`)을 짚는다.
+
 ## [8.3.2] - 2026-12-18
 
 ### Added

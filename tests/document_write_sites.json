@@ -490,6 +490,14 @@
       "count": 1,
       "class": "not-document",
       "reason": "workflow store key file"
+    },
+    {
+      "file": "src/hwpx_automation/page_fit_candidates.py",
+      "function": "_make_candidate",
+      "call": ".save",
+      "count": 1,
+      "class": "staging",
+      "reason": "each candidate is saved into a temporary directory to be re-checked; the chosen one goes through publish_document_file"
     }
   ]
 }

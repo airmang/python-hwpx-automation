@@ -383,16 +383,19 @@ def scan_personal_info(filename: str | None = None, text: str | None = None) -> 
     기본 ON, 그 밖의 읽기 도구는 mask=True일 때). 폼필·메일머지에는 가림 인자가 없습니다.
     """
     not_scanned: list[dict[str, str]] = []
+    image_metadata: dict[str, Any] | None = None
     if text is None:
         if not filename:
             return {"error": "filename 또는 text 중 하나가 필요합니다."}
-        doc = open_doc(resolve_path(filename))
+        resolved = resolve_path(filename)
+        doc = open_doc(resolved)
         try:
             places, not_scanned = _pii_scan_places(doc)
         finally:
             close_doc = getattr(doc, "close", None)
             if callable(close_doc):
                 close_doc()
+        image_metadata = _pii_image_metadata(resolved, not_scanned)
     else:
         places = {"text": text}
     by_type: dict[str, dict] = {}
@@ -426,14 +429,65 @@ def scan_personal_info(filename: str | None = None, text: str | None = None) -> 
         "byPlace": by_place,
         "scanned": list(places),
         "notScanned": not_scanned,
+        **({"imageMetadata": image_metadata} if image_metadata is not None else {}),
         "machineSet": ["rrn", "phone", "email", "card"],
         "note": (
             "기계세트(rrn/phone/email/card)=high-confidence, 정해진 표기만 탐지(휴대폰·주민등록번호·"
             "외국인등록번호를 붙임표·점·공백으로 나누거나 붙여 쓴 꼴, 전각 숫자 포함. 유선 번호, 여권·"
             "운전면허 번호는 놓침. 표는 docs/masking-contract.md); 맥락형(account/address/name)=이름표가 같은 글 안에 있을 때만 "
             "low-confidence. total·byType은 scanned 자리만 센 값이고 notScanned 자리는 보지 않았다. "
-            "원본값 미반환(마스킹 예시만)."
+            "원본값 미반환(마스킹 예시만). 넣은 사진에 남은 위치(GPS) 정보는 total에 넣지 않고 "
+            "imageMetadata.withLocation으로 따로 센다(있는지만 알리고 위치 값은 읽지 않는다)."
         ),
+    }
+
+
+def _pii_image_metadata(path: Any, not_scanned: list[dict[str, str]]) -> dict[str, Any] | None:
+    """Which embedded pictures still carry location (GPS) tags: ids and presence only, never the place.
+
+    Pictures that could not be checked (format not read, damaged, over the limit, encrypted) are
+    added to *not_scanned*; so is the whole place when the file is not an HWPX package (``.hwp``).
+    """
+
+    from ..image_metadata import LOCATION_PRESENT, NOT_CHECKED, scan_image_location_metadata
+
+    try:
+        report = scan_image_location_metadata(path)
+    except ValueError:
+        not_scanned.append({
+            "place": "image_metadata",
+            "reason": "HWPX 패키지가 아니어서(.hwp 등) 넣은 사진의 위치 메타데이터는 읽지 않았다.",
+        })
+        return None
+    except Exception as exc:  # named with the reason, not swallowed; the message is not echoed
+        not_scanned.append({
+            "place": "image_metadata",
+            "reason": f"넣은 사진의 메타데이터를 읽지 못했다 ({type(exc).__name__}).",
+        })
+        return None
+    images = report["images"]
+    unchecked = [entry for entry in images if entry["status"] in NOT_CHECKED]
+    if unchecked:
+        names = ", ".join(f"{entry['image']}({entry['status']})" for entry in unchecked[:10])
+        more = f" 외 {len(unchecked) - 10}개" if len(unchecked) > 10 else ""
+        not_scanned.append({
+            "place": "image_metadata",
+            "reason": f"사진 {len(unchecked)}개의 위치 메타데이터는 확인하지 못했다: {names}{more}.",
+        })
+
+    def brief(entry: dict[str, Any]) -> dict[str, Any]:
+        return {key: entry[key] for key in ("image", "part", "format", "usedInDocument", "status")}
+
+    return {
+        "report_version": report["report_version"],
+        "imageCount": report["imageCount"],
+        "withLocation": report["withLocation"],
+        "withLocationInUse": report["withLocationInUse"],
+        "withLocationUnused": report["withLocationUnused"],
+        "notChecked": report["notChecked"],
+        "imagesWithLocation": [brief(entry) for entry in images if entry["status"] == LOCATION_PRESENT][:50],
+        "imagesNotChecked": [brief(entry) for entry in unchecked][:50],
+        "locationValuesReturned": False,
     }
 
 
