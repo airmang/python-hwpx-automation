@@ -235,6 +235,7 @@ python-hwpx 7.0에서 이 패키지로 옮겨 온 기능은 아래에 있습니�
 | 미리보기(HTML·PNG), 수식 그림 | `hwpx_automation.preview` |
 | 서식 규칙 검사(명령 `hwpx-check-format`) | `hwpx_automation.format_rules` |
 | 쪽 맞춤 점검(명령 `hwpx check-page-fit`, [안내](https://github.com/airmang/python-hwpx-automation/blob/main/docs/page-fit.md)) | `hwpx_automation.page_fit` |
+| 새로 만든 문서의 쪽 맞춤 후보 비교(명령 `hwpx fit-new-document`, [안내](https://github.com/airmang/python-hwpx-automation/blob/main/docs/page-fit-candidates.md)) | `hwpx_automation.page_fit_candidates` |
 | 적힌 합계와 인원·비율 검산(명령 `hwpx check-numbers`, [안내](https://github.com/airmang/python-hwpx-automation/blob/main/docs/number-check.md)) | `hwpx_automation.number_check` |
 | 확정 문구 보존과 용어 혼용 점검(명령 `hwpx check-wording`, [안내](https://github.com/airmang/python-hwpx-automation/blob/main/docs/wording-check.md)) | `hwpx_automation.wording_check` |
 | 인쇄 가독성과 그림 품질 점검(명령 `hwpx check-print`, [안내](https://github.com/airmang/python-hwpx-automation/blob/main/docs/print-check.md)) | `hwpx_automation.print_check` |

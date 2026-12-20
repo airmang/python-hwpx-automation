@@ -609,6 +609,10 @@ def _delegated_command(arguments: list[str], stdout: TextIO, stderr: TextIO) -> 
         from ...print_check import main as print_check_main
 
         return print_check_main(arguments, prog="hwpx", stdout=stdout, stderr=stderr)
+    if arguments[:1] == ["fit-new-document"]:
+        from ...page_fit_candidates import main as fit_main
+
+        return fit_main(arguments, prog="hwpx", stdout=stdout, stderr=stderr)
     if arguments[:1] == ["render-template"]:
         from ...template import main as template_main
 

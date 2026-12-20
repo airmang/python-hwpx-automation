@@ -41,6 +41,17 @@
   돌려준다. 기준은 `PrintPolicy`(글자 8pt, 명도 대비 3.0, 그림 150dpi)로 바꾼다. 파일은 바꾸지 않는다. MCP 도구 추가 없음.
   [docs/print-check.md](docs/print-check.md).
 
+- 새로 만든 문서의 쪽 맞춤 후보 비교(#367). `hwpx_automation.page_fit_candidates.fit_new_document(원본, 출력, max_pages=…,
+  line_spacing_floor=…, paragraph_spacing_floor=…)`와 명령 `hwpx fit-new-document plan.hwpx --out fitted.hwpx --max-pages 2
+  --line-spacing-floor 150 --json`(종료 코드 0 맞춤·이미 맞음, 1 원본 유지, 2 입력 오류, 3 판정 불가). 사용자가 허용한 줄
+  간격·문단 간격의 아래 한도까지를 유한한 단계(기본 4, 최대 8)로 줄인 후보를 만들어 다시 점검하고, 쪽 수 초과와 마지막 쪽
+  짜투리가 사라지고 새 문제가 없는 가장 덜 줄인 후보만 따로 쓴다. 원본 파일, 글·숫자, 일부러 넣은 쪽 나눔은 바꾸지 않는다.
+  후보마다 쪽 수, 마지막 쪽 채움, 남은 제목, 새로 생긴 문제, 측정 방식을 돌려주며, 추정끼리 비교한 결과에는 한/글 실측 표시를
+  하지 않는다(`hancomMeasured: false`). 풀리지 않거나 판정할 수 없으면 원본을 그대로 둔다. 어떤 저장 경로에도 자동으로 걸지
+  않았다(받은 양식·패치 저장은 그대로). 문단 꼬리 줄은 `find_short_tail_lines`가 따로 알린다(짧은 제목·목록·일부러 바꾼 줄
+  제외). MCP 도구 추가 없음. 공개 모듈 222 → 225(문구 점검, 인쇄 점검 포함).
+  [docs/page-fit-candidates.md](docs/page-fit-candidates.md).
+
 - 개인정보 검사가 넣은 사진의 위치(GPS) 메타데이터를 확인한다(#363). `scan_personal_info(filename)` 결과에 `imageMetadata`가
   더해진다: 위치 태그가 남은 사진 수(`withLocation`, 문서에 쓰인 것 `withLocationInUse`와 패키지에만 남은 것
   `withLocationUnused`), 그 사진의 식별자(`imagesWithLocation`), 확인하지 못한 사진(`imagesNotChecked`). 태그가 있는지만 알리고
