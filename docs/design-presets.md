@@ -132,6 +132,25 @@ create_document_from_plan(plan).save("annual_plan_teal.hwpx")
 | `gantt` | `year`, `rows`, 선택 `title` | 12개월 일정. 과제 1~10개, 연속된 기간과 점검 시점 표시 |
 | `budget` | `items`, 선택 `title` | 예산 1~12항목. 합계와, 집행액을 주면 집행률·잔액 계산 |
 | `comparison` | `items`, `unit`, 선택 `title`, `target_label`, `actual_label` | 지표 1~6개. 두 값을 공통 눈금의 막대로 비교 |
+| `image` | `path`, 선택 `caption`, `width_mm` | 사진 한 장과 캡션. `image_grid`의 한 칸짜리와 같은 코드로 그림 |
+| `image_grid` | `images`의 `path`, 선택 `caption`; 선택 `columns`, `image_width_mm` | 사진 1~12장을 한 줄에 1~3장씩. 기본 2장 |
+| `matrix` | `quadrants`의 `title`, 선택 `items`; 선택 `title`, `x_axis`, `y_axis` | 2×2 행렬. 영역은 왼쪽 위, 오른쪽 위, 왼쪽 아래, 오른쪽 아래 순서 |
+| `swot` | `strengths`, `weaknesses`, `opportunities`, `threats`, 선택 `title` | SWOT 분석. `matrix`와 같은 표로 그림 |
+
+사진(`image`, `image_grid`)은 작업 폴더 안의 PNG·JPEG·GIF 파일을 `path`로 받습니다. 다른 생성
+경로와 같은 작업 폴더 정책과 20MiB 한도, 그림 검사를 씁니다. 없는 파일, 작업 폴더 밖의 경로,
+그림이 아닌 파일은 문서를 만들기 전 검증에서 `blocks[2].images[1].path`처럼 자리와 함께
+알립니다. 사진은 제 비율을 지키며 칸 너비(또는 더 좁게 준 `width_mm`·`image_width_mm`)와 높이
+110mm 안에 맞춥니다. 사진과 캡션은 한 칸에 들어가고, 한 줄의 사진은 한/글이 쪽에서 나누지 않는
+표 하나라서 사진과 캡션이 다른 쪽으로 갈리지 않습니다. `build_image_grid`가 돌려주는 블록을
+그대로 넣을 수 있습니다. 설계 없는 v2의 `image_grid`는 전과 같습니다. 사진의 EXIF 회전 정보는
+반영하지 않습니다.
+
+`matrix`의 `x_axis`·`y_axis`는 `{"label": "긴급도", "values": ["높음", "낮음"]}` 꼴이며 생략할 수
+있습니다. 영역마다 항목은 8개, 항목당 200자까지입니다. 모든 글은 표 칸의 문단이라 한/글에서
+바로 고칠 수 있고, 네 영역은 테두리 선으로 나뉘어 흑백 인쇄에서도 구분됩니다. 한 영역이 한 쪽에
+들어가지 않을 만큼 길면 검증에서 그 영역을 짚어 알립니다. `swot`은 강점·약점을 위, 기회·위협을
+아래에 두고 축 이름(환경: 내부·외부, 요인: 긍정·부정)을 붙입니다.
 
 `table.widths_mm`는 열별 실제 너비입니다. 열마다 12mm 이상, 전체 합계 170mm 이하여야
 합니다. 생략하면 170mm를 열 수에 맞춰 균등하게 나눕니다. `"widths_mm": "auto"`로 주면

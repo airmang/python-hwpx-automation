@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from copy import deepcopy
+import json
 from pathlib import Path
 
 import jsonschema
@@ -413,3 +414,171 @@ def test_a_row_that_cannot_fit_names_its_block_row_and_column() -> None:
     with pytest.raises(ValueError, match="column 2"):  # the renderer refuses with the same words
         create_designed_report(_plan(tall), design=resolve_design_options({}))
     assert not validate_document_plan(_plan({"type": "table", "header": ["가"], "rows": [["나"]], "widths_mm": "wide"})).ok
+
+
+# --- photos with captions (#366) ----------------------------------------------------------------
+
+def _photo(path: Path, size: tuple[int, int], kind: str = "PNG") -> str:
+    pillow = pytest.importorskip("PIL.Image")
+    pillow.new("RGB", size, "teal").save(path, kind)
+    return path.name
+
+
+@pytest.fixture()
+def workspace(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("HWPX_AUTOMATION_WORKSPACE_ROOTS", json.dumps([str(tmp_path)]))
+    return tmp_path
+
+
+def test_summary_photos_and_budget_share_one_designed_report(workspace: Path) -> None:
+    wide, tall = _photo(workspace / "wide.jpg", (800, 600), "JPEG"), _photo(workspace / "tall.png", (600, 900))
+    plan = _plan(
+        {"type": "summary", "text": "활동 결과 요약"},
+        {"type": "image_grid", "images": [{"path": wide, "caption": "모둠 활동"}, {"path": tall, "caption": "발표"}]},
+        {"type": "budget", "items": [{"label": "자료", "basis": "제작", "planned": 100000}]},
+    )
+    jsonschema.validate(plan, get_document_plan_schema())
+    assert validate_document_plan(plan).ok
+    out = workspace / "photos.hwpx"
+    create_document_from_plan(plan).save(out)
+    document = HwpxDocument.open(out)
+    text = document.text.plain()
+    assert text.index("활동 결과 요약") < text.index("모둠 활동") < text.index("발표") < text.index("합계")
+    pictures = document.media.pictures
+    assert len(pictures) == len(document.media.images) == 2
+    # Each picture keeps its own proportions.
+    assert pictures[0].width / pictures[0].height == pytest.approx(800 / 600, rel=0.01)
+    assert pictures[1].width / pictures[1].height == pytest.approx(600 / 900, rel=0.01)
+    # A photo and its caption sit in one cell of a table Hancom keeps on one page.
+    grid = next(t for t in document.tables.with_nested if "모둠 활동" in t.cell(0, 0).text)
+    assert grid.treat_as_char and grid.row_count == 1
+    assert "발표" in grid.cell(0, 2).text
+
+
+def test_a_single_photo_is_the_one_column_grid(workspace: Path) -> None:
+    from hwpx_automation.office.authoring.report_design import image_grid_geometry, image_grid_items
+
+    name = _photo(workspace / "one.png", (1000, 500))
+    single = {"type": "image", "path": name, "caption": "전경", "width_mm": 90}
+    assert image_grid_items(single) == ([{"path": name, "caption": "전경"}], 1, 90)
+    _, pictures, rows = image_grid_geometry([(1000, 500)], ["전경"], 1, 90)
+    assert pictures == [pytest.approx((90, 45))] and rows[0] > 45
+    out = workspace / "one.hwpx"
+    create_document_from_plan(_plan(single)).save(out)
+    picture = HwpxDocument.open(out).media.pictures[0]
+    assert (picture.width * 25.4 / 7200, picture.height * 25.4 / 7200) == pytest.approx((90, 45), abs=0.1)
+
+
+def test_build_image_grid_output_is_a_designed_block(workspace: Path) -> None:
+    from hwpx_automation.office.authoring import build_image_grid
+
+    names = [_photo(workspace / f"p{i}.png", (400, 300)) for i in range(3)]
+    block = build_image_grid([{"path": name, "caption": f"사진 {i}"} for i, name in enumerate(names)],
+                             columns=3, image_width_mm=40)
+    plan = _plan(block)
+    assert validate_document_plan(plan).ok
+    out = workspace / "grid.hwpx"
+    create_document_from_plan(plan).save(out)
+    pictures = HwpxDocument.open(out).media.pictures
+    assert [round(picture.width * 25.4 / 7200) for picture in pictures] == [40, 40, 40]
+
+
+def test_missing_and_unusable_photos_are_named_before_a_document_is_made(workspace: Path) -> None:
+    good = _photo(workspace / "good.png", (40, 30))
+    (workspace / "notes.png").write_bytes(b"not a picture")
+    plan = _plan({"type": "image_grid", "images": [
+        {"path": good}, {"path": "missing.jpg"}, {"path": "notes.png"}, {"path": "/etc/hostname"}]})
+    report = validate_document_plan(plan)
+    assert not report.ok
+    paths = {issue.path: issue.message for issue in report.issues if issue.code == "design_image_unreadable"}
+    assert set(paths) == {f"blocks[0].images[{i}].path" for i in (1, 2, 3)}
+    assert "missing.jpg" in paths["blocks[0].images[1].path"]
+    assert "workspace" in paths["blocks[0].images[3].path"]
+    with pytest.raises(Exception):
+        create_document_from_plan(plan)
+    assert not validate_document_plan(_plan({"type": "image", "path": ""})).ok
+    assert not validate_document_plan(_plan({"type": "image_grid", "images": []})).ok
+
+
+def test_the_v2_photo_grid_is_unchanged(workspace: Path) -> None:
+    name = _photo(workspace / "v2.png", (40, 30))
+    plan = {"schemaVersion": "hwpx.document_plan.v2", "title": "사진 대지",
+            "blocks": [{"type": "image_grid", "columns": 2, "images": [{"path": name, "caption": "하나"}]}]}
+    assert validate_document_plan(plan).ok
+    document = create_document_from_plan(plan)
+    assert "1. 하나" in document.text.plain()  # the v2 caption table and numbered caption, as before
+
+
+# --- 2x2 matrix and SWOT (#370) -----------------------------------------------------------------
+
+_LONG_ITEM = "지역 기관과 연계한 프로젝트 수업을 학년별로 운영하고 결과를 학부모 공개 수업으로 공유하는 방안을 검토한다"
+
+
+def _matrix_cells(path: Path, title: str) -> list[str]:
+    document = HwpxDocument.open(path)
+    table = next(t for t in document.tables.with_nested if any(title in (p.cell.text or "") for p in t.iter_grid()))
+    return [position.cell.text for position in table.iter_grid() if position.is_anchor]
+
+
+def test_swot_is_the_matrix_and_survives_a_reopen(tmp_path: Path) -> None:
+    from hwpx_automation.office.authoring.report_design import matrix_from_block
+
+    swot = {"type": "swot", "title": "환경 분석", "strengths": ["교원 역량", _LONG_ITEM], "weaknesses": ["공간 부족"],
+            "opportunities": ["지역 연계"], "threats": []}
+    matrix = matrix_from_block(swot)
+    assert [q["title"] for q in matrix["quadrants"]] == ["강점 (S)", "약점 (W)", "기회 (O)", "위협 (T)"]
+    plan = _plan(swot)
+    jsonschema.validate(plan, get_document_plan_schema())
+    assert validate_document_plan(plan).ok
+    out = tmp_path / "swot.hwpx"
+    create_document_from_plan(plan).save(out)
+    cells = _matrix_cells(out, "강점 (S)")
+    quadrants = [cell for cell in cells if "(" in cell and ")" in cell]
+    assert [cell.split("\n")[0] for cell in quadrants] == ["강점 (S)", "약점 (W)", "기회 (O)", "위협 (T)"]
+    assert quadrants[0].split("\n")[1:] == ["· 교원 역량", "· " + _LONG_ITEM]  # order and the long item kept
+    assert quadrants[3] == "위협 (T)"
+    assert "환경 분석" in HwpxDocument.open(out).text.plain()
+
+
+def test_matrix_axes_and_quadrant_order(tmp_path: Path) -> None:
+    matrix = {"type": "matrix", "x_axis": {"label": "긴급도", "values": ["높음", "낮음"]},
+              "y_axis": {"label": "중요도", "values": ["높음", "낮음"]},
+              "quadrants": [{"title": "즉시 실행", "items": ["가", "나"]}, {"title": "계획", "items": ["다"]},
+                            {"title": "위임"}, {"title": "보류", "items": ["라"]}]}
+    assert validate_document_plan(_plan(matrix)).ok
+    out = tmp_path / "matrix.hwpx"
+    create_document_from_plan(_plan(matrix)).save(out)
+    assert _matrix_cells(out, "즉시 실행") == [
+        "중요도 ＼ 긴급도", "높음", "낮음", "높음", "즉시 실행\n· 가\n· 나", "계획\n· 다", "낮음", "위임", "보류\n· 라"]
+    bare = {"type": "matrix", "quadrants": [{"title": t} for t in ("가", "나", "다", "라")]}
+    create_document_from_plan(_plan(bare)).save(tmp_path / "bare.hwpx")
+    assert _matrix_cells(tmp_path / "bare.hwpx", "가") == ["가", "나", "다", "라"]
+    # Every quadrant has drawn borders, so the four areas stay apart in black and white.
+    table = next(t for t in HwpxDocument.open(tmp_path / "bare.hwpx").tables.with_nested)
+    assert len({table.cell(r, c).border_fill_id_ref for r in range(2) for c in range(2)}) == 1
+
+
+@pytest.mark.parametrize("block, fragment", [
+    ({"type": "matrix", "quadrants": [{"title": "가"}] * 3}, "quadrants"),
+    ({"type": "matrix", "quadrants": [{"title": "가"}] * 4, "x_axis": {"label": "축", "values": ["하나"]}}, "x_axis"),
+    ({"type": "swot", "strengths": ["가"], "weaknesses": [], "opportunities": []}, "blocks[0]"),
+    ({"type": "swot", "strengths": ["가"] * 9, "weaknesses": [], "opportunities": [], "threats": []}, "strengths"),
+])
+def test_malformed_matrices_are_refused(block: dict, fragment: str) -> None:
+    report = validate_document_plan(_plan(block))
+    assert not report.ok and any(fragment in issue.path for issue in report.issues)
+
+
+def test_a_quadrant_too_long_for_a_page_is_named() -> None:
+    from hwpx_automation.office.authoring.report_design import matrix_too_long
+
+    fits = {"type": "swot", "strengths": ["가"], "weaknesses": ["나" * 200] * 3, "opportunities": [], "threats": []}
+    assert matrix_too_long(fits) is None and validate_document_plan(_plan(fits)).ok
+    swot = dict(fits, weaknesses=["나" * 200] * 8)
+    report = validate_document_plan(_plan({"type": "paragraph", "text": "서론"}, swot))
+    issue = next(issue for issue in report.issues if issue.code == "design_block_too_large")
+    assert issue.path == "blocks[1]" and "weaknesses" in issue.message and "약점 (W)" in issue.message
+    matrix = {"type": "matrix", "quadrants": [{"title": "가"}, {"title": "나"}, {"title": "다"},
+                                              {"title": "라", "items": ["마" * 200] * 8}]}
+    assert "quadrants[3] '라'" in (matrix_too_long(matrix) or "")

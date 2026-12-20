@@ -286,15 +286,83 @@ class _DesignComparison(_DesignModel):
     actual_label: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=12)] = "실적"
 
 
+ImagePath = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=1024)]
+Caption = Annotated[str, StringConstraints(strip_whitespace=True, max_length=120)]
+ImageWidth = Union[Annotated[StrictInt, Field(ge=20, le=170)],
+                   Annotated[StrictFloat, Field(ge=20, le=170, allow_inf_nan=False)]]
+
+
+class _DesignImageItem(_DesignModel):
+    path: ImagePath
+    caption: Caption = ""
+
+
+class _DesignImage(_DesignModel):
+    """One photo with its caption; drawn by the same code as ``image_grid``."""
+
+    type: Literal["image"]
+    path: ImagePath
+    caption: Caption = ""
+    width_mm: ImageWidth | None = None
+
+
+class _DesignImageGrid(_DesignModel):
+    """Photos in rows of ``columns``; the shape ``build_image_grid`` returns is accepted as is."""
+
+    model_config = ConfigDict(extra="forbid", strict=True, populate_by_name=True)
+
+    type: Literal["image_grid"]
+    images: Annotated[list[_DesignImageItem], Field(min_length=1, max_length=12)]
+    columns: Annotated[StrictInt, Field(ge=1, le=3)] = 2
+    image_width_mm: ImageWidth | None = Field(default=None, alias="imageWidthMm")
+
+
+MatrixItems = Annotated[
+    list[Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]],
+    Field(max_length=8)]
+
+
+class _DesignAxis(_DesignModel):
+    label: Text32
+    values: Annotated[list[Text24], Field(min_length=2, max_length=2)]
+
+
+class _DesignQuadrant(_DesignModel):
+    title: Text32
+    items: MatrixItems = Field(default_factory=list)
+
+
+class _DesignMatrix(_DesignModel):
+    """A 2x2 matrix. ``quadrants`` run top-left, top-right, bottom-left, bottom-right."""
+
+    type: Literal["matrix"]
+    quadrants: Annotated[list[_DesignQuadrant], Field(min_length=4, max_length=4)]
+    title: Text80 | None = None
+    x_axis: _DesignAxis | None = None
+    y_axis: _DesignAxis | None = None
+
+
+class _DesignSwot(_DesignModel):
+    """SWOT analysis, drawn as the 2x2 ``matrix``: 강점·약점 above, 기회·위협 below."""
+
+    type: Literal["swot"]
+    strengths: MatrixItems
+    weaknesses: MatrixItems
+    opportunities: MatrixItems
+    threats: MatrixItems
+    title: Text80 | None = None
+
+
 _Block = Annotated[Union[
     _DesignHeading, _DesignParagraph, _DesignBullets, _DesignTable, _DesignPageBreak,
     _DesignSummary, _DesignMetrics, _DesignSteps, _DesignGantt, _DesignBudget, _DesignComparison,
+    _DesignImage, _DesignImageGrid, _DesignMatrix, _DesignSwot,
 ], Field(discriminator="type")]
 _BLOCK_ADAPTER = TypeAdapter(_Block)
 _BLOCK_LIST_ADAPTER = TypeAdapter(list[_Block])
 DESIGN_BLOCK_TYPES = (
     "heading", "paragraph", "bullets", "table", "page_break", "summary", "metrics", "steps",
-    "gantt", "budget", "comparison",
+    "gantt", "budget", "comparison", "image", "image_grid", "matrix", "swot",
 )
 
 
@@ -476,6 +544,145 @@ def table_row_too_tall(block: Mapping[str, Any]) -> str | None:
     return None
 
 
+# --- photos ---------------------------------------------------------------------------------
+IMAGE_GAP_MM = 4.0
+IMAGE_MAX_HEIGHT_MM = 110.0
+IMAGE_CAPTION_PT = 8.5
+_IMAGE_CELL_PADDING_MM = 2.0
+
+
+def image_pixel_size(data: bytes) -> tuple[int, int] | None:
+    """(width, height) in pixels of a PNG, GIF or JPEG; None when the header does not say."""
+    if data[:8] == b"\x89PNG\r\n\x1a\n" and len(data) >= 24:
+        return int.from_bytes(data[16:20], "big"), int.from_bytes(data[20:24], "big")
+    if data[:6] in (b"GIF87a", b"GIF89a") and len(data) >= 10:
+        return int.from_bytes(data[6:8], "little"), int.from_bytes(data[8:10], "little")
+    position = 2
+    while data[:2] == b"\xFF\xD8" and position + 9 <= len(data) and data[position] == 0xFF:
+        marker = data[position + 1]
+        if 0xC0 <= marker <= 0xCF and marker not in (0xC4, 0xC8, 0xCC):
+            return int.from_bytes(data[position + 7:position + 9], "big"), int.from_bytes(
+                data[position + 5:position + 7], "big")
+        position += 2 + int.from_bytes(data[position + 2:position + 4], "big")
+    return None
+
+
+def image_grid_items(block: Mapping[str, Any]) -> tuple[list[dict[str, Any]], int, float | None]:
+    """(images, columns, requested picture width) of an ``image`` or ``image_grid`` block."""
+    if block["type"] == "image":
+        return [{"path": block["path"], "caption": block.get("caption", "")}], 1, block.get("width_mm")
+    width = block.get("image_width_mm", block.get("imageWidthMm"))
+    return list(block["images"]), int(block.get("columns", 2)), width
+
+
+def load_design_image(path: str) -> tuple[bytes, str, tuple[int, int]]:
+    """Read one photo under the workspace file policy and size limit the other routes use.
+
+    Raises ValueError (or the workspace resolver's error) naming what is wrong with the file.
+    """
+    from .builder.core import _sniff_image_format, read_workspace_image, validate_image_bytes
+
+    data, declared = read_workspace_image(path)
+    kind = _sniff_image_format(data)
+    if kind is None:
+        raise ValueError(f"not a PNG, JPEG or GIF picture (.{declared})")
+    validate_image_bytes(data, kind)
+    size = image_pixel_size(data)
+    if size is None or min(size) < 1:
+        raise ValueError("the picture's width and height could not be read")
+    return data, kind, size
+
+
+def image_grid_geometry(
+    sizes: Sequence[tuple[int, int]], captions: Sequence[str], columns: int, width_mm: float | None,
+) -> tuple[float, list[tuple[float, float]], list[float]]:
+    """(cell width, each picture's (width, height), each row's height) in mm.
+
+    A picture keeps its own proportions: it is fitted to the cell, or to ``width_mm`` when that
+    is narrower, and to at most ``IMAGE_MAX_HEIGHT_MM`` high.
+    """
+    columns = min(columns, len(sizes))
+    cell = (REPORT_WIDTH_MM - IMAGE_GAP_MM * (columns - 1)) / columns
+    room = min(cell - 2 * _IMAGE_CELL_PADDING_MM, width_mm or REPORT_WIDTH_MM)
+    pictures: list[tuple[float, float]] = []
+    for pixel_width, pixel_height in sizes:
+        scale = min(room / pixel_width, IMAGE_MAX_HEIGHT_MM / pixel_height)
+        pictures.append((pixel_width * scale, pixel_height * scale))
+    rows: list[float] = []
+    for start in range(0, len(sizes), columns):
+        rows.append(max(
+            picture[1] + 2 * _IMAGE_CELL_PADDING_MM + (
+                1.5 + estimate_lines(caption, cell - 2 * _IMAGE_CELL_PADDING_MM, IMAGE_CAPTION_PT) * 4.3
+                if caption else 0.0)
+            for picture, caption in zip(pictures[start:start + columns], captions[start:start + columns])
+        ))
+    return cell, pictures, rows
+
+
+def image_block_problems(block: Mapping[str, Any], base: str) -> list["DesignProblem"]:
+    """Each photo of a validated image block that cannot be read, with its own path."""
+    problems: list[DesignProblem] = []
+    images, _, _ = image_grid_items(block)
+    for index, image in enumerate(images):
+        where = f"{base}.path" if block["type"] == "image" else f"{base}.images[{index}].path"
+        try:
+            load_design_image(image["path"])
+        except Exception as exc:  # missing, outside the workspace, too large, not a picture
+            problems.append(DesignProblem(
+                "design_image_unreadable", where, f"{where}: {image['path']}: {exc}",
+                suggestion="Give a PNG, JPEG or GIF file inside the workspace, at most 20 MiB.",
+            ))
+    return problems
+
+
+# --- 2x2 matrix and SWOT ----------------------------------------------------------------------
+MATRIX_AXIS_COLUMN_MM = 28.0
+MATRIX_TOO_LONG = "matrix quadrant text is too long for one page; shorten its items or split the block"
+SWOT_QUADRANTS = (("strengths", "강점 (S)"), ("weaknesses", "약점 (W)"),
+                  ("opportunities", "기회 (O)"), ("threats", "위협 (T)"))
+SWOT_AXES = ({"label": "요인", "values": ["긍정", "부정"]}, {"label": "환경", "values": ["내부", "외부"]})
+
+
+def matrix_from_block(block: Mapping[str, Any]) -> dict[str, Any]:
+    """The ``matrix`` a block draws: itself, or the matrix a ``swot`` block stands for."""
+    if block["type"] == "matrix":
+        return dict(block)
+    matrix: dict[str, Any] = {
+        "type": "matrix",
+        "quadrants": [{"title": title, "items": list(block[key])} for key, title in SWOT_QUADRANTS],
+        "x_axis": SWOT_AXES[0], "y_axis": SWOT_AXES[1],
+    }
+    if block.get("title"):
+        matrix["title"] = block["title"]
+    return matrix
+
+
+def matrix_geometry(matrix: Mapping[str, Any]) -> tuple[list[float], list[float], list[float]]:
+    """(column widths, row heights, each quadrant's own height) in mm, axis cells included."""
+    side = MATRIX_AXIS_COLUMN_MM if matrix.get("y_axis") else 0.0
+    cell = (REPORT_WIDTH_MM - side) / 2
+    needs = [
+        4.0 + estimate_lines(quadrant["title"], cell - 6, 10) * 5.4
+        + sum(estimate_lines("· " + item, cell - 9, 9.5) * 4.9 for item in quadrant.get("items", ()))
+        for quadrant in matrix["quadrants"]
+    ]
+    rows = [max(24.0, needs[0], needs[1]), max(24.0, needs[2], needs[3])]
+    widths = ([side] if side else []) + [cell, cell]
+    heights = ([8.5] if matrix.get("x_axis") else []) + rows
+    return widths, heights, needs
+
+
+def matrix_too_long(block: Mapping[str, Any]) -> str | None:
+    """Name the quadrant of a ``matrix`` or ``swot`` block that cannot fit one page, or None."""
+    matrix = matrix_from_block(block)
+    _, _, needs = matrix_geometry(matrix)
+    for index, need in enumerate(needs):
+        if need > TABLE_MAX_ROW_HEIGHT_MM:
+            name = SWOT_QUADRANTS[index][0] if block["type"] == "swot" else f"quadrants[{index}]"
+            return f"{MATRIX_TOO_LONG} ({name} '{matrix['quadrants'][index]['title']}')"
+    return None
+
+
 STEPS_TOO_LONG = "steps text is too long for this layout; split the block"
 TABLE_ROW_TOO_TALL = "table row is taller than one page; shorten the cell text or widen its column"
 
@@ -487,12 +694,18 @@ def design_block_size_problem(block: Mapping[str, Any]) -> str | None:
         return STEPS_TOO_LONG
     if kind == "table":
         return table_row_too_tall(block)
+    if kind in ("matrix", "swot"):
+        return matrix_too_long(block)
     return None
 
 
 _SIZE_SUGGESTIONS = {
     "steps": "Shorten each step's detail or split the steps into two blocks with fewer items.",
     "table": "Shorten the text of the named cell, widen that column with widths_mm, or split the row.",
+    "matrix": "Shorten the items of the named quadrant or move some to a second matrix block.",
+    "swot": "Shorten the items of the named list or move some to a second swot block.",
+    "image": "Use a less tall picture or give a smaller width_mm.",
+    "image_grid": "Use less tall pictures, more columns, or a smaller image_width_mm.",
 }
 
 
@@ -539,6 +752,8 @@ def _validate_design_blocks(blocks: Any) -> tuple[DesignProblem, ...]:
         for index, block in enumerate(blocks):
             try:
                 checked = _BLOCK_ADAPTER.validate_python(block).model_dump(exclude_none=True)
+                if checked["type"] in ("image", "image_grid"):
+                    problems.extend(image_block_problems(checked, f"blocks[{index}]"))
                 too_large = design_block_size_problem(checked)
                 if too_large is not None:
                     problems.append(DesignProblem(

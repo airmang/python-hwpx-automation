@@ -18,8 +18,10 @@ from hwpx.objects import CellMargins, LineSpacing, LineSpacingType
 from ...upstream import date_new_document, request_seed
 from .report_design import (
     REPORT_WIDTH_MM, STEPS_GAP_MM, STEPS_MAX_HEIGHT_MM, STEPS_TOO_LONG,
-    DesignOptions, estimate_lines as _lines, get_font_pack, get_palette,
-    steps_geometry, table_cell_text, table_column_widths, table_row_heights, table_row_too_tall,
+    IMAGE_CAPTION_PT, IMAGE_GAP_MM, DesignOptions, estimate_lines as _lines, get_font_pack, get_palette,
+    image_grid_geometry, image_grid_items, load_design_image, matrix_from_block, matrix_geometry,
+    matrix_too_long, steps_geometry, table_cell_text, table_column_widths, table_row_heights,
+    table_row_too_tall,
 )
 
 __all__ = ["create_designed_report"]
@@ -269,6 +271,76 @@ class _Report:
                           size=9.5, bold=c == 0, bottom=True,
                           align="RIGHT" if numeric else "LEFT")
         self.space(2)
+
+    def image_grid(self, block):
+        """Photos with captions. Each row is one table Hancom keeps whole, and a photo shares its
+        cell with its caption, so the two never part at a page end."""
+        images, columns, requested = image_grid_items(block)
+        loaded = [load_design_image(image["path"]) for image in images]
+        captions = [image.get("caption", "") for image in images]
+        columns = min(columns, len(images))
+        cell_width, pictures, heights = image_grid_geometry(
+            [size for _, _, size in loaded], captions, columns, requested)
+        for row, start in enumerate(range(0, len(images), columns)):
+            count = len(images[start:start + columns])
+            widths: list[float] = []
+            for index in range(count):
+                if index:
+                    widths.append(IMAGE_GAP_MM)
+                widths.append(cell_width)
+            table = self.grid(widths, [heights[row]])
+            for index in range(count):
+                if index:
+                    self.cell(table.cell(0, index * 2 - 1), "", size=1, padding=(0, 0, 0, 0))
+                data, kind, _ = loaded[start + index]
+                width, height = pictures[start + index]
+                cell = table.cell(0, index * 2)
+                host = self.cell(cell, "", size=1, padding=(2, 2, 2, 2), align="CENTER")
+                host.para_pr_id_ref = self.para(leading=None, align="CENTER")
+                cell.vertical_alignment = "TOP"
+                host.add_picture(self.doc.media.add_image(data, kind), width=_mm(width), height=_mm(height))
+                if captions[start + index]:
+                    self.text(captions[start + index], parent=cell, size=IMAGE_CAPTION_PT, role="caption",
+                              color=self.colors.muted, align="CENTER", leading=12, before=3)
+            self.space(2)
+
+    image = image_grid
+
+    def matrix(self, block):
+        matrix = matrix_from_block(block)
+        too_long = matrix_too_long(block)
+        if too_long is not None:
+            raise ValueError(too_long)
+        if matrix.get("title"):
+            self.text(matrix["title"], size=10.5, bold=True, color=self.colors.primary,
+                      leading=15, after=3, keep=True)
+        widths, heights, _ = matrix_geometry(matrix)
+        x_axis, y_axis = matrix.get("x_axis"), matrix.get("y_axis")
+        table = self.grid(widths, heights)
+        top, left = (1 if x_axis else 0), (1 if y_axis else 0)
+        if x_axis:
+            if y_axis:
+                self.cell(table.cell(0, 0), f"{y_axis['label']} ＼ {x_axis['label']}", size=8.3, role="caption",
+                          color=self.colors.muted, fill=self.colors.surface, align="CENTER", grid=True)
+            for index, value in enumerate(x_axis["values"]):
+                label = value if y_axis else f"{x_axis['label']}: {value}"
+                self.cell(table.cell(0, left + index), label, size=9.3, bold=True, color=self.colors.primary,
+                          fill=self.colors.surface, align="CENTER", grid=True)
+        if y_axis:
+            for index, value in enumerate(y_axis["values"]):
+                label = value if x_axis else f"{y_axis['label']}: {value}"
+                self.cell(table.cell(top + index, 0), label, size=9.3, bold=True, color=self.colors.primary,
+                          fill=self.colors.surface, align="CENTER", grid=True)
+        for index, quadrant in enumerate(matrix["quadrants"]):
+            cell = table.cell(top + index // 2, left + index % 2)
+            self.cell(cell, quadrant["title"], size=10, bold=True, color=self.colors.primary,
+                      padding=(3, 3, 2, 2), grid=True)
+            cell.vertical_alignment = "TOP"
+            for item in quadrant.get("items", ()):
+                self.text("· " + item, parent=cell, size=9.5, leading=13.9, left_mm=3, hanging_mm=3)
+        self.space(2)
+
+    swot = matrix
 
     def steps(self, block):
         items = block["items"]
