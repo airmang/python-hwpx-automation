@@ -292,8 +292,8 @@ Cursor·Windsurf는 각 에디터의 MCP 설정 파일입니다.
 
 새 문서와 기존 문서 모두 `LocalTask` 공통 API에서 입력하고 검토한 뒤 새 사본으로 저장할 수 있습니다.
 소스에 포함된 `docs/local-task.md`에서 입력과 승인 예제를 확인하세요.
-`LocalChat.preset("mistral")`, `LocalChat.preset("e2b")`, `LocalChat.preset("e4b")`로 로컬 실행 환경을 선택합니다.
-설치된 후보는 `LocalChat.discover()`로 확인합니다. `LocalChat.auto()`는 모델 하나를 선택하고 합성 문서로 메모와 열 연결 설정을 따로 시험합니다. [선택 순서와 캐시 안내](docs/local-task.md#설치한-모델-찾기와-자동-설정)를 확인하세요.
+`LocalChat.preset("e2b")`, `LocalChat.preset("e4b")`는 Ollama의 Gemma를 고릅니다. 다른 모델은 `LocalChat("서버의 모델 이름", api="openai")`처럼 직접 지정합니다.
+설치된 후보는 `LocalChat.discover()`로 확인합니다. `LocalChat.auto()`는 모델 하나를 선택하고 합성 문서로 메모와 열 연결 설정을 따로 시험합니다. [선택 순서와 캐시 안내](https://github.com/airmang/python-hwpx-automation/blob/main/docs/local-task.md#설치한-모델-찾기와-자동-설정)를 확인하세요.
 
 이름이 일치하는 칸과 CSV는 모델을 부르지 않습니다. 이름이 다르면 열 이름만 모델에 보내 연결할 수 있습니다.
 자유 메모는 메모 전체가 모델에 전달됩니다. 저장 전에 값, 빠진 칸과 명단 순서를 확인하세요.
