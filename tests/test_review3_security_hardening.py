@@ -8,6 +8,7 @@ from datetime import datetime, timezone
 import hashlib
 import io
 import json
+import re
 import socket
 import ssl
 import zipfile
@@ -233,6 +234,9 @@ def test_m09_agent_masking_masks_before_truncation_and_blocks_query_oracle(
     root = agent_handler.get_document_node(str(doc_path), path="/", depth=3, mask=True)
     assert root.get("ok") is not False
     serialized = json.dumps(root, ensure_ascii=False)
+    # The node carries SHA-256 digests of the saved file, which differ on every run and now
+    # and then hold one of the four-digit groups below. Only the text is checked for them.
+    serialized = re.sub(r"\b[0-9a-f]{64}\b", "", serialized)
     assert "010-1234-5678" not in serialized
     assert "010-12" not in serialized
     assert "1234" not in serialized
