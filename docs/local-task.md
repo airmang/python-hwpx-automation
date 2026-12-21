@@ -148,21 +148,21 @@ from hwpx_automation.office.compact import LocalChat, LocalTask
 
 # 서버 주소는 127.0.0.1로 제한됩니다. 실제 설치된 모델 이름을 사용하세요.
 small = LocalChat.preset("e2b")
-large = LocalChat.preset("mistral")
+large = LocalChat("서버의 모델 이름", api="openai", require_model_id=True)  # OpenAI 호환 서버
 job = LocalTask(("행사명", "장소"), title="준비표", required=("행사명", "장소"))
 draft = job.propose({"행사 이름": "책 나눔", "장소": "자료실"}, model=small, profile="lite")
 print(draft.preview())
 ```
 
-모델 설정과 칸 선택을 분리합니다. `LocalChat.preset("mistral")`은 이 PC의 Strata에서 `nemochonk-ultra`를 선택합니다. 이전 모델은 `LocalChat.preset("qwen4")`로 지정하세요. 두 설정 모두 메모와 다른 열 이름에 `compare`를 사용합니다. `e2b`와 `e4b`는 CPU에서 Ollama에 연결하고 짧은 메모에는 `lite`를 사용합니다. 다른 열 이름은 E2B에서 `lite`, E4B에서 `standard`로 확인합니다. `LocalChat.presets()`는 선택지 목록만 반환합니다. 모델 호출, 자동 탐색, 서버 기동이나 설치가 발생하지 않습니다.
+모델 설정과 칸 선택을 분리합니다. 프리셋은 누구나 같은 이름으로 받을 수 있는 Ollama 모델만 둡니다. `e2b`와 `e4b`는 CPU에서 Ollama에 연결하고 짧은 메모에는 `lite`를 사용합니다. 다른 열 이름은 E2B에서 `lite`, E4B에서 `standard`로 확인합니다. `LocalChat.presets()`는 선택지 목록만 반환합니다. 모델 호출, 자동 탐색, 서버 기동이나 설치가 발생하지 않습니다.
 
-`preset()`은 모델을 직접 지정하며 응답의 모델 이름이 다르거나 누락되면 멈춥니다. 다른 이름으로 설치한 경우 `LocalChat("서버의 모델 이름", api="strata", require_model_id=True)`로 지정할 수 있습니다. 직접 작성한 콜백은 메모에 `lite`, 구조화 자료에 `standard`가 기본입니다. `profile`을 명시하면 지정한 방식을 우선합니다. `header_profile`로 열 이름 처리만 따로 설정할 수 있습니다.
+`preset()`은 모델을 직접 지정하며 응답의 모델 이름이 다르거나 누락되면 멈춥니다. 그 밖의 모델은 `LocalChat("서버의 모델 이름", api="openai", require_model_id=True)`나 `api="ollama"`로 직접 지정하거나 아래의 `LocalChat.auto()`로 고릅니다. 큰 모델에서 메모를 두 번 읽어 대조하려면 `profile="compare"`를 주세요. 직접 작성한 콜백은 메모에 `lite`, 구조화 자료에 `standard`가 기본입니다. `profile`을 명시하면 지정한 방식을 우선합니다. `header_profile`로 열 이름 처리만 따로 설정할 수 있습니다.
 
 ```python
 from hwpx_automation.office.compact import LocalChat, LocalTask
 
 job = LocalTask(("행사명", "장소"), title="행사 준비표")
-draft = job.propose("책 나눔 행사를 자료실에서 엽니다.", model=LocalChat.preset("mistral"))
+draft = job.propose("책 나눔 행사를 자료실에서 엽니다.", model=LocalChat.preset("e4b"))
 print(draft.preview())
 ```
 
@@ -189,15 +189,16 @@ print(draft.preview())
 
 ### 선택 설정으로 추가 연산 허용하기
 
-Mistral의 짧은 추가 추론은 `LocalChat.preset("mistral", reasoning_effort="low")`로 지정합니다.
-이 설정은 추론을 켜고 문맥 한도를 8,192로, 추론과 최종 응답의 합계 한도를 2,048로 정합니다.
+`reasoning_effort="low"`를 받는 OpenAI 호환 서버와 모델에서는 짧은 추가 추론을 켤 수 있습니다. `thinking=True`와 함께 지정하고
+문맥 한도와 추론·최종 응답의 합계 한도를 넉넉히 주세요. 아래 예는 8,192와 2,048입니다.
 구조화한 자료의 열을 연결하는 예입니다. 고유 번호와 실제 값은 모델에 보내지 않습니다.
 같은 이름과 미리 등록한 별칭은 추가 추론을 켜도 프로그램이 직접 처리합니다.
 
 ```python
 from hwpx_automation.office.compact import LocalChat, LocalTask
 
-chat = LocalChat.preset("mistral", reasoning_effort="low")
+chat = LocalChat("서버의 모델 이름", api="openai", thinking=True, reasoning_effort="low",
+                 context=8192, max_tokens=2048)
 job = LocalTask(("행사명", "장소"), required=("행사명", "장소"))
 proposal = job.propose({"행사의 이름": "책 나눔", "개최 장소": "자료실"}, model=chat)
 print(proposal.preview())
@@ -208,7 +209,7 @@ print(proposal.preview())
 ```python
 from hwpx_automation.office.compact import LocalChat, LocalTask
 
-chat = LocalChat("nemochonk-ultra", api="strata", thinking=True,
+chat = LocalChat("서버의 모델 이름", api="openai", thinking=True,
                  context=8192, max_tokens=3072)
 job = LocalTask(("행사명", "장소"), required=("행사명", "장소"))
 draft = job.propose("새싹홀에서 봄 음악회를 엽니다.", model=chat, profile="standard")
@@ -232,7 +233,7 @@ if draft.ok and input("연결이 맞으면 승인 입력 ").strip() == "승인":
     print(other.preview())  # 새 문서는 별도로 검토
 ```
 
-Ollama의 기본 포트는 11434입니다. `api="strata"`는 포트 8090의 OpenAI 호환 채팅 API에
+Ollama의 기본 포트는 11434입니다. `api="openai"`는 포트 8080의 OpenAI 호환 채팅 API(`/v1/chat/completions`)에
 기본값으로 `enable_thinking=False`와 JSON Schema를 사용합니다. 포트와 문맥 한도를 직접 바꿀 수 있습니다.
 로컬 서버가 실제로 온디바이스 모델을 쓰는지 먼저 확인하세요. 이 어댑터는 모델이나 서버를 설치하거나 시작하지 않습니다.
 직접 연결할 때는 `model(prompt, schema) -> str` 형태의 함수를 전달합니다. 중간에 잘린 응답이나
@@ -298,10 +299,10 @@ job = LocalTask(("제목", "장소"), title="연습", required=("제목", "장�
 print(job.propose("제목은 ‘가을 독서회’, 장소는 ‘푸른홀’입니다.", model=chat).preview())
 ```
 
-- 검색은 127.0.0.1의 Strata 8090과 Ollama 11434에서 목록과 모델 정보만 읽습니다. 서버에 접속할 수 없거나 확인할 수 없는 항목은 생략합니다. 신뢰할 수 있는 로컬 백엔드를 사용하세요. 프록시 뒤에서 모델이 어디에서 실행되는지까지 확인하지 않습니다.
-- 모델을 지정하지 않으면 실행 중인 Strata를 먼저 보고, 그다음 Ollama의 로컬 생성 모델을 크기가 작은 순서로 고릅니다. 같은 순위에서는 이름순입니다. Ollama에서는 CPU를 사용합니다. 선택한 모델을 처음 호출할 때 서버가 가중치를 메모리에 올릴 수 있습니다. 모델은 다운로드하지 않습니다.
+- 검색은 127.0.0.1의 OpenAI 호환 서버 8080과 Ollama 11434에서 목록과 모델 정보만 읽습니다. 다른 포트의 서버는 `LocalChat.discover(api="openai", port=1234)`, `LocalChat.auto(api="openai", port=1234)`처럼 서버 종류와 포트를 함께 줍니다. 서버에 접속할 수 없거나 확인할 수 없는 항목은 생략합니다. 신뢰할 수 있는 로컬 백엔드를 사용하세요. 프록시 뒤에서 모델이 어디에서 실행되는지까지 확인하지 않습니다.
+- 모델을 지정하지 않으면 OpenAI 호환 서버에 올라와 있는 모델을 먼저 보고, 그다음 Ollama의 로컬 생성 모델을 크기가 작은 순서로 고릅니다. 같은 순위에서는 이름순입니다. Ollama에서는 CPU를 사용합니다. 선택한 모델을 처음 호출할 때 서버가 가중치를 메모리에 올릴 수 있습니다. 모델은 다운로드하지 않습니다.
 - `LocalChat.auto("gemma4:e4b", api="ollama")`처럼 목록에 표시된 정확한 이름을 지정할 수 있습니다. 같은 이름이 두 서버에 있으면 서버도 지정하세요. 지정한 모델을 찾지 못하거나 시험에 실패하면 예외를 반환합니다. 다른 모델로 바꾸지 않습니다.
 - 선택한 모델 하나에서 `lite`, `standard`, `compare`를 비교합니다. 메모 2건, 바꾼 열 이름 1건, 무관한 열 1건으로 합성 자료만 사용합니다. 맞는 초안은 임시 HWPX 사본을 만들어 다시 검사한 뒤 삭제합니다. 기본 작업 폴더에 쓸 수 없다면 허용된 폴더를 `workdir`로 지정하세요.
 - 메모와 열의 설정은 따로 선택합니다. 메모는 정확한 결과가 많은 순, 오답이 적은 순, 소요 시간이 짧은 순입니다. 열은 올바른 이름을 연결하고 무관한 이름을 거절해야 합니다. 둘 중 하나라도 사용할 설정이 없으면 중단합니다. 메모를 한 건만 맞히면 `memo_matches == 1`이고 메모 초안에 `autoWarning`이 표시됩니다. 이 시험은 복합 표나 실제 문서의 정확도를 보증하지 않습니다.
-- 처음에는 수십 초 이상 걸릴 수 있습니다. `~/.cache/hwpx-automation`에 모델과 서버의 식별 정보로 구분한 두 설정 이름과 성공 건수만 최대 7일간 재사용합니다. 식별 정보는 Ollama digest 또는 Strata created 값입니다. 같은 식별자로 가중치나 서버 설정이 바뀌었다면 `refresh=True`로 다시 시험하세요. `cache=False`면 읽고 쓰지 않습니다.
+- 처음에는 수십 초 이상 걸릴 수 있습니다. `~/.cache/hwpx-automation`에 모델과 서버의 식별 정보로 구분한 두 설정 이름과 성공 건수만 최대 7일간 재사용합니다. 식별 정보는 Ollama digest 또는 OpenAI 호환 서버의 created 값입니다. 같은 식별자로 가중치나 서버 설정이 바뀌었다면 `refresh=True`로 다시 시험하세요. `cache=False`면 읽고 쓰지 않습니다.
 - 자동 설정 후에도 사용자 문서의 저장은 별도 승인 단계입니다. 기존처럼 직접 설정하려면 `LocalChat.preset(...)`을 사용하세요.

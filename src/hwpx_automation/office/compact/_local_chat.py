@@ -13,10 +13,8 @@ from ._local_input import ProfiledModel, Stop, text
 # Model aliases are separate from API protocols. No "first available" fallback.
 # name -> (server model id, protocol, free-text strategy, header strategy)
 _PRESETS = {
-    "mistral": ("nemochonk-ultra", "strata", "compare", "compare"),
     "e2b": ("gemma4:e2b", "ollama", "lite", "lite"),
     "e4b": ("gemma4:e4b", "ollama", "lite", "standard"),
-    "qwen4": ("qwen4-35b-a3b-balanced", "strata", "compare", "compare"),
 }
 
 
@@ -25,7 +23,7 @@ class LocalChat(ProfiledModel):
     """Connect only to a trusted model server on 127.0.0.1.
 
     The server must have this model installed and support JSON Schema. Choose
-    'ollama' or the OpenAI-compatible 'strata' protocol. The optional thinking
+    'ollama' or the OpenAI-compatible 'openai' protocol (default port 8080). The optional thinking
     mode requires server and model support. Allocate enough max_tokens for
     both inference and the final answer. Only the final answer is returned.
     The caller is responsible for configuring a genuinely local model/backend.
@@ -56,24 +54,32 @@ class LocalChat(ProfiledModel):
                 "headerProfile": self.profiles[1]}
 
     @classmethod
-    def discover(cls) -> tuple[LocalChat, ...]:
-        """List local chat candidates without generating text or loading weights."""
-        return tuple(chat for chat, _ in _candidates(cls))
+    def discover(cls, *, api: str | None = None, port: int | None = None) -> tuple[LocalChat, ...]:
+        """List local chat candidates without generating text or loading weights.
+
+        Without arguments the default ports are read: an OpenAI-compatible
+        server on 8080 and Ollama on 11434. A server on another port needs
+        both api and port.
+        """
+        _check_endpoint(api, port)
+        return tuple(chat for chat, _ in _candidates(cls, api, None, port))
 
     @classmethod
     def auto(
-        cls, model: str | None = None, *, api: str | None = None,
+        cls, model: str | None = None, *, api: str | None = None, port: int | None = None,
         refresh: bool = False, cache: bool = True, workdir: str | Path = ".",
     ) -> LocalChat:
         """Opt in to local discovery and calibration on synthetic HWPX tasks.
 
-        Prefer loaded Strata, then smaller installed Ollama models. A named
+        Prefer a loaded model of the OpenAI-compatible server, then smaller
+        installed Ollama models. A server on another port needs api and port. A named
         model must match exactly. Never switch models after a failed probe.
         Use a writable workdir within the configured document workspace.
         """
-        if api not in (None, "strata", "ollama") or (model is not None and not text(model)):
+        if model is not None and not text(model):
             raise ValueError("모델 이름과 서버 종류를 확인하세요.")
-        options = [(chat, identity) for chat, identity in _candidates(cls, api, model)
+        _check_endpoint(api, port)
+        options = [(chat, identity) for chat, identity in _candidates(cls, api, model, port)
                    if model is None or chat.model == model]
         if not options:
             raise ValueError("사용할 로컬 대화 모델이 없습니다. 서버와 설치된 모델 이름을 확인하세요.")
@@ -101,31 +107,21 @@ class LocalChat(ProfiledModel):
 
     @classmethod
     def preset(
-        cls, name: str, *, thinking: bool = False, reasoning_effort: str | None = None,
-        port: int | None = None, timeout: float = 180.0,
+        cls, name: str, *, thinking: bool = False, port: int | None = None, timeout: float = 180.0,
     ) -> LocalChat:
         """Configure an explicit local model without connecting or loading it.
 
-        The Gemma presets use CPU-only Ollama. Strata presets are addressed
-        by their exact local model IDs. A different ID in the response stops
-        the proposal. Use the regular constructor for other server aliases.
-        For Mistral, reasoning_effort="low" enables thinking with a shared
-        2048-token output budget for reasoning and the final JSON.
+        The presets name public Ollama models and use CPU-only Ollama. A
+        different ID in the response stops the proposal. Use the regular
+        constructor, or auto(), for any other model or server.
         """
         if not isinstance(name, str) or name not in _PRESETS:
             raise ValueError("choose a named LocalChat preset")
         model, api, _, _ = _PRESETS[name]
         if type(thinking) is not bool:
             raise ValueError("thinking must be a boolean")
-        if reasoning_effort is not None:
-            if name != "mistral" or reasoning_effort != "low":
-                raise ValueError('only the Mistral preset supports reasoning_effort="low"')
-            thinking = True
-        output = (3072 if api == "strata" else 1536) if thinking else 800
         return cls(model, api=api, port=port, timeout=timeout, thinking=thinking, cpu_only=api == "ollama",
-                   context=8192 if thinking and api == "strata" else 4096,
-                   max_tokens=2048 if reasoning_effort else output,
-                   require_model_id=True, reasoning_effort=reasoning_effort)
+                   max_tokens=1536 if thinking else 800, require_model_id=True)
 
     @property
     def profiles(self) -> tuple[str, str]:
@@ -139,14 +135,14 @@ class LocalChat(ProfiledModel):
 
     def __post_init__(self) -> None:
         if (
-            not text(self.model) or self.api not in ("ollama", "strata")
+            not text(self.model) or self.api not in ("ollama", "openai")
             or (self.port is not None and (type(self.port) is not int or not 0 < self.port < 65536))
             or type(self.context) is not int or type(self.max_tokens) is not int
             or not 0 < self.max_tokens < self.context - 128
             or not 0 < self.timeout < float("inf")
             or type(self.thinking) is not bool or type(self.require_model_id) is not bool
             or (self.reasoning_effort is not None and (
-                self.reasoning_effort != "low" or self.api != "strata" or not self.thinking
+                self.reasoning_effort != "low" or self.api != "openai" or not self.thinking
             ))
             or type(self.cpu_only) is not bool or (self.api != "ollama" and self.cpu_only)
         ):
@@ -192,7 +188,7 @@ class LocalChat(ProfiledModel):
         from ._local_edit import _unique_keys
 
         data = json.dumps(self._body(prompt, schema), ensure_ascii=False).encode("utf-8")
-        port, path = (11434, "/api/chat") if self.api == "ollama" else (8090, "/v1/chat/completions")
+        port, path = (11434, "/api/chat") if self.api == "ollama" else (8080, "/v1/chat/completions")
         connection = HTTPConnection("127.0.0.1", self.port or port, timeout=self.timeout)
         limit = 1024 * 1024
         try:
@@ -254,21 +250,32 @@ def _metadata(port: int, route: str, model: str | None = None) -> dict[str, Any]
         conn.close()
 
 
-def _candidates(cls: type[LocalChat], api: str | None = None, target: str | None = None) -> list[tuple[LocalChat, str]]:
+def _check_endpoint(api: str | None, port: int | None) -> None:
+    if api not in (None, "openai", "ollama"):
+        raise ValueError("모델 이름과 서버 종류를 확인하세요.")
+    if port is not None and (api is None or type(port) is not int or not 0 < port < 65536):
+        raise ValueError("포트를 지정할 때는 서버 종류(api)도 함께 지정하세요.")
+
+
+def _candidates(
+    cls: type[LocalChat], api: str | None = None, target: str | None = None, custom_port: int | None = None,
+) -> list[tuple[LocalChat, str]]:
     items: list[tuple[int, int, str, LocalChat, str]] = []
     seen = set()
     for backend, port, route, key in (
-        ("strata", 8090, "/v1/models", "data"), ("ollama", 11434, "/api/tags", "models"),
+        ("openai", 8080, "/v1/models", "data"), ("ollama", 11434, "/api/tags", "models"),
     ):
         if api and api != backend:
             continue
+        if custom_port is not None:
+            port = custom_port
         models = _metadata(port, route).get(key)
         if not isinstance(models, list):
             continue
         for item in models:
             if not isinstance(item, dict):
                 continue
-            name = item.get("id" if backend == "strata" else "name")
+            name = item.get("id" if backend == "openai" else "name")
             if not isinstance(name, str) or not name.isprintable() or not name.strip() or (backend, name) in seen:
                 continue
             if target is not None and name != target:
@@ -299,7 +306,7 @@ def _candidates(cls: type[LocalChat], api: str | None = None, target: str | None
                 identity = item.get("created")
                 size = 0
             seen.add((backend, name))
-            chat = cls(name, api=backend, require_model_id=True, cpu_only=backend == "ollama")
+            chat = cls(name, api=backend, port=custom_port, require_model_id=True, cpu_only=backend == "ollama")
             items.append((int(backend == "ollama"), size, name, chat, str(identity or "")))
     return [(chat, identity) for _, _, _, chat, identity in sorted(items)]
 
@@ -307,7 +314,7 @@ def _candidates(cls: type[LocalChat], api: str | None = None, target: str | None
 def _cache_path(chat: LocalChat, identity: str) -> Path:
     from hashlib import sha256
 
-    spec = json.dumps(["local-task-v2", chat.api, chat.model, identity, chat.context, chat.max_tokens])
+    spec = json.dumps(["local-task-v2", chat.api, chat.port, chat.model, identity, chat.context, chat.max_tokens])
     return Path.home() / ".cache" / "hwpx-automation" / (sha256(spec.encode()).hexdigest() + ".json")
 
 

@@ -7,9 +7,9 @@
 - `hwpx_automation.office.compact`에 로컬 모델용 파이썬 API `LocalTask`·`LocalDraft`·`LocalChat`과 `LocalEdit`·`LocalFields`·
   `LocalSlotEdit`·`edit_intent`·`edit_requested`를 더했다. 호스트가 정한 칸과 표에만 값을 넣고, 메모에서 뽑은 값은 메모에 글자
   그대로 있는 것만 받는다. 초안은 `preview()`로 검토한 뒤 `save_copy(새경로, review_id=...)`로 새 사본에만 저장하고 기존 파일은
-  덮어쓰지 않는다. 이름이 같은 칸과 CSV는 모델을 부르지 않는다. `LocalChat`은 127.0.0.1의 Ollama·OpenAI 호환 서버에만 연결하며
+  덮어쓰지 않는다. 이름이 같은 칸과 CSV는 모델을 부르지 않는다. `LocalChat`은 127.0.0.1의 Ollama(`api="ollama"`)와 OpenAI 호환 서버(`api="openai"`, 기본 포트 8080)에만 연결하며
   모델이나 서버를 설치하지 않는다. MCP 도구 목록은 그대로다. 검토 번호는 같은 초안인지 확인할 뿐이고 사람의 승인은 호출하는
-  쪽이 받아야 한다. `LocalChat.discover()`는 그 두 서버에 설치된 모델 목록만 읽고, `LocalChat.auto()`는 고른 모델 하나를 합성
+  쪽이 받아야 한다. 프리셋은 Ollama의 `e2b`·`e4b`뿐이다. `LocalChat.discover()`는 그 두 서버에 설치된 모델 목록만 읽고, `LocalChat.auto()`는 고른 모델 하나를 합성
   자료로 시험해 메모용·열 연결용 설정을 정한 뒤 설정 이름만 `~/.cache/hwpx-automation`에 7일까지 둔다. 둘 다 부를 때만
   동작한다. 쓰는 법과 한계는 `docs/local-task.md`.
 - 디자인 보고서 표(`design`이 있는 v1의 `table` 블록)에 `"widths_mm": "auto"`를 줄 수 있다(#361). 머리글과 본문 글에 맞춰 열

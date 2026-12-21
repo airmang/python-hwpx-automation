@@ -27,7 +27,7 @@ def catalog(monkeypatch, tmp_path):
     ]
 
     def server(port, route, model=None):
-        if port == 8090:
+        if port in (8080, 9001):
             return {"data": [{"id": "active", "status": {"value": "loaded"}, "created": 52},
                              {"id": "sleeping", "status": {"value": "unloaded"}},
                              {"id": "embed-1"}, {"id": "vision", "architecture": {"output_modalities": ["image"]}}]}
@@ -50,8 +50,15 @@ def test_discovery_filters_non_chat_and_orders(catalog):
     for name in ("embed", "remote:cloud", "missing", ""):
         with pytest.raises(ValueError):
             LocalChat.auto(name)
+    for bad in ("unknown", "strata"):
+        with pytest.raises(ValueError):
+            LocalChat.auto(api=bad)
+    # A server on another port is read only when the caller names its kind too.
     with pytest.raises(ValueError):
-        LocalChat.auto(api="unknown")
+        LocalChat.discover(port=9001)
+    (other,) = LocalChat.discover(api="openai", port=9001)
+    assert (other.model, other.api, other.port) == ("active", "openai", 9001)
+    assert all(chat.port is None for chat in LocalChat.discover())
     catalog.append({"name": "active", "digest": "duplicate"})
     with pytest.raises(ValueError, match="여러"):
         LocalChat.auto("active")

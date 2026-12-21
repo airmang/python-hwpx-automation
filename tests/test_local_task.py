@@ -265,7 +265,7 @@ def test_raced_destination_is_preserved(tmp_path):
     assert not publish(draft, out)["ok"] and out.read_bytes() == b"existing"
 
 
-@pytest.mark.parametrize("protocol", ["ollama", "strata"])
+@pytest.mark.parametrize("protocol", ["ollama", "openai"])
 def test_loopback_and_completion_required(monkeypatch, protocol):
     import http.client
 
@@ -357,7 +357,7 @@ def test_intent_questions_have_a_short_output_budget():
     from hwpx_automation.office.compact import LocalChat, edit_intent
     question = edit_intent("고치지 마세요")
     assert LocalChat("demo")._body(*question)["options"]["num_predict"] == 56
-    assert LocalChat("demo", api="strata", max_tokens=32)._body(*question)["max_tokens"] == 32
+    assert LocalChat("demo", api="openai", max_tokens=32)._body(*question)["max_tokens"] == 32
 
 
 def test_new_host_policy_rechecks_approved_headers_even_with_same_layout():
@@ -691,13 +691,13 @@ def test_review_marks_disagreements_by_location_without_other_answer(simple):
     assert "후보" not in json.dumps(view, ensure_ascii=False)
 
 
-@pytest.mark.parametrize("service", ["strata", "ollama"])
+@pytest.mark.parametrize("service", ["openai", "ollama"])
 def test_only_open_object_requests_use_json_mode(service):
     chat = LocalChat("demo", api=service)
     ordinary = {"type": "object", "properties": {"when": {"type": "string"}}}
     loose = chat._body("메모", {"type": "object"})
     strict = chat._body("메모", ordinary)
-    if service == "strata":
+    if service == "openai":
         assert loose["response_format"] == {"type": "json_object"}
         assert strict["response_format"]["json_schema"]["schema"] == ordinary
     else:
@@ -886,14 +886,14 @@ def test_selected_field_still_needs_positive_edit_intent(tmp_path):
         assert "연습" in updated.text.plain() and "강당" in updated.text.plain()
 
 
-@pytest.mark.parametrize("protocol", ["strata", "ollama"])
+@pytest.mark.parametrize("protocol", ["openai", "ollama"])
 def test_thinking_is_explicit_and_does_not_shorten_the_intent_budget(protocol):
     from hwpx_automation.office.compact import edit_intent
 
     task = edit_intent("이번에는 바꾸지 마세요.")
     before = LocalChat("demo", api=protocol)._body(*task)
     after = LocalChat("demo", api=protocol, max_tokens=1500, thinking=True)._body(*task)
-    if protocol == "strata":
+    if protocol == "openai":
         assert not before["chat_template_kwargs"]["enable_thinking"]
         assert after["chat_template_kwargs"]["enable_thinking"] is True
         assert after["max_tokens"] == 1500 and before["max_tokens"] == 56
@@ -908,10 +908,8 @@ def test_thinking_is_explicit_and_does_not_shorten_the_intent_budget(protocol):
 
 
 @pytest.mark.parametrize("name, model_id, api, profiles", [
-    ("mistral", "nemochonk-ultra", "strata", ("compare", "compare")),
     ("e2b", "gemma4:e2b", "ollama", ("lite", "lite")),
     ("e4b", "gemma4:e4b", "ollama", ("lite", "standard")),
-    ("qwen4", "qwen4-35b-a3b-balanced", "strata", ("compare", "compare")),
 ])
 def test_preset_is_explicit_and_requires_the_selected_model(name, model_id, api, profiles, monkeypatch):
     import http.client
@@ -961,16 +959,12 @@ def test_preset_is_explicit_and_requires_the_selected_model(name, model_id, api,
     assert len(seen) == 3
     for path, data in seen:
         assert data["model"] == model_id
-        if api == "strata":
-            assert path == "/v1/chat/completions"
-            assert data["chat_template_kwargs"] == {"enable_thinking": False}
-        else:
-            assert path == "/api/chat" and data["options"]["num_gpu"] == 0
-    assert LocalChat.preset(name, thinking=True).max_tokens == (1536 if api == "ollama" else 3072)
+        assert path == "/api/chat" and data["options"]["num_gpu"] == 0
+    assert LocalChat.preset(name, thinking=True).max_tokens == 1536
 
 
 def test_presets_do_not_pick_another_model_on_error():
-    for key in ("first", "auto", "", "mistral ", None, [], 1):
+    for key in ("first", "auto", "", "e2b ", "mistral", "qwen4", "openai", None, [], 1):
         with pytest.raises(ValueError):
             LocalChat.preset(key)
     with pytest.raises(ValueError):
@@ -1008,27 +1002,28 @@ def test_local_task_uses_presets_unless_caller_specifies_strategy(monkeypatch):
         assert called[-1] == ("header", chat.profiles[1])
 
 
-def test_mistral_low_reasoning_uses_the_measured_transport():
-    chat = LocalChat.preset("mistral", reasoning_effort="low", port=9112, timeout=25)
+def test_low_reasoning_is_set_on_the_constructor_for_an_openai_compatible_server():
+    chat = LocalChat("served-model", api="openai", thinking=True, reasoning_effort="low",
+                     context=8192, max_tokens=2048, port=9112, timeout=25, require_model_id=True)
     body = chat._body("질문", {"type": "object"})
-    assert chat.require_model_id and chat.thinking and chat.context == 8192
     assert (chat.port, chat.timeout) == (9112, 25)
-    assert body["model"] == "nemochonk-ultra" and body["reasoning_effort"] == "low"
+    assert body["model"] == "served-model" and body["reasoning_effort"] == "low"
     assert body["chat_template_kwargs"] == {"enable_thinking": True}
     assert body["max_tokens"] == 2048 and body["seed"] == 2718
     assert body["response_format"] == {"type": "json_object"}
-    limited = LocalChat.preset("mistral", thinking=True)
-    assert limited.max_tokens == 3072 and "reasoning_effort" not in limited._body("질문", {"type": "object"})
+    plain = LocalChat("served-model", api="openai", thinking=True, context=8192, max_tokens=3072)
+    assert "reasoning_effort" not in plain._body("질문", {"type": "object"})
     assert "reasoning_effort" not in LocalChat("custom")._body("질문", {"type": "object"})
 
 
-@pytest.mark.parametrize("name, value", [
-    ("e4b", "low"), ("qwen4", "low"), ("e2b", "low"), ("mistral", "high"), ("mistral", False),
-])
-def test_unsupported_reasoning_settings_fail_before_io(name, value):
+def test_unsupported_reasoning_settings_fail_before_io():
+    for name in LocalChat.presets():
+        with pytest.raises(TypeError):
+            LocalChat.preset(name, reasoning_effort="low")  # type: ignore[call-arg]
+    for value in ("high", False):
+        with pytest.raises(ValueError):
+            LocalChat("custom", api="openai", thinking=True, reasoning_effort=value)  # type: ignore[arg-type]
     with pytest.raises(ValueError):
-        LocalChat.preset(name, reasoning_effort=value)
-    with pytest.raises(ValueError):
-        LocalChat("custom", api="strata", reasoning_effort="low")
+        LocalChat("custom", api="openai", reasoning_effort="low")
     with pytest.raises(ValueError):
         LocalChat("custom", thinking=True, reasoning_effort="low")
