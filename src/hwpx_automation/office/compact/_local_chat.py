@@ -1,13 +1,14 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Optional standard-library chat callback. No discovery, downloads, proxy or redirects."""
+"""Optional standard-library chat callback. Explicit discovery. No downloads, proxy or redirects."""
 
 from __future__ import annotations
 
 import json
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
+from pathlib import Path
 from typing import Any
 
-from ._local_input import Stop, text
+from ._local_input import ProfiledModel, Stop, text
 
 # Model aliases are separate from API protocols. No "first available" fallback.
 # name -> (server model id, protocol, free-text strategy, header strategy)
@@ -20,7 +21,7 @@ _PRESETS = {
 
 
 @dataclass(frozen=True)
-class LocalChat:
+class LocalChat(ProfiledModel):
     """Connect only to a trusted model server on 127.0.0.1.
 
     The server must have this model installed and support JSON Schema. Choose
@@ -41,6 +42,57 @@ class LocalChat:
     thinking: bool = False
     require_model_id: bool = False
     reasoning_effort: str | None = None
+
+    _selected: tuple[str, str] | None = field(default=None, repr=False)
+    memo_matches: int | None = field(default=None, compare=False)
+    calibration: str | None = field(default=None, compare=False, repr=False)
+
+    def calibration_info(self) -> dict[str, Any] | None:
+        """Return the selected model and synthetic score without document data."""
+        if self.calibration is None:
+            return None
+        return {"model": self.model, "api": self.api, "calibration": self.calibration,
+                "memoMatches": self.memo_matches, "memoProfile": self.profiles[0],
+                "headerProfile": self.profiles[1]}
+
+    @classmethod
+    def discover(cls) -> tuple[LocalChat, ...]:
+        """List local chat candidates without generating text or loading weights."""
+        return tuple(chat for chat, _ in _candidates(cls))
+
+    @classmethod
+    def auto(
+        cls, model: str | None = None, *, api: str | None = None,
+        refresh: bool = False, cache: bool = True, workdir: str | Path = ".",
+    ) -> LocalChat:
+        """Opt in to local discovery and calibration on synthetic HWPX tasks.
+
+        Prefer loaded Strata, then smaller installed Ollama models. A named
+        model must match exactly. Never switch models after a failed probe.
+        Use a writable workdir within the configured document workspace.
+        """
+        if api not in (None, "strata", "ollama") or (model is not None and not text(model)):
+            raise ValueError("모델 이름과 서버 종류를 확인하세요.")
+        options = [(chat, identity) for chat, identity in _candidates(cls, api, model)
+                   if model is None or chat.model == model]
+        if not options:
+            raise ValueError("사용할 로컬 대화 모델이 없습니다. 서버와 설치된 모델 이름을 확인하세요.")
+        if model is not None and len(options) != 1:
+            raise ValueError("같은 이름이 여러 서버에 있습니다. api를 지정하세요.")
+        chat, identity = options[0]
+        key = _cache_path(chat, identity) if cache and identity else None
+        if key is not None and not refresh:
+            profiles = _cached(key)
+            if profiles:
+                return replace(chat, _selected=profiles[:2], memo_matches=profiles[2], calibration="cached")
+        profiles = _calibrate(chat, Path(workdir))
+        state = "measured"
+        if key is not None:
+            try:
+                _remember(key, profiles)
+            except OSError:
+                state = "uncached"
+        return replace(chat, _selected=profiles[:2], memo_matches=profiles[2], calibration=state)
 
     @staticmethod
     def presets() -> tuple[str, ...]:
@@ -78,6 +130,8 @@ class LocalChat:
     @property
     def profiles(self) -> tuple[str, str]:
         """Recommended (memo, header) strategies for the selected local model."""
+        if self._selected is not None:
+            return self._selected
         for model, api, memo, header in _PRESETS.values():
             if self.model == model and self.api == api:
                 return memo, header
@@ -173,3 +227,158 @@ class LocalChat:
         if not complete or not valid:
             raise Stop("INCOMPLETE_REPLY", "완료된 응답을 받지 못했습니다. 일부만 적용할 수 없습니다.")
         return content
+
+
+_STRATEGIES = ("lite", "standard", "compare")
+
+
+def _metadata(port: int, route: str, model: str | None = None) -> dict[str, Any]:
+    """Bound the metadata exchange. Neither proxies nor redirects are used."""
+    from http.client import HTTPConnection, HTTPException
+
+    conn = HTTPConnection("127.0.0.1", port, timeout=3)
+    try:
+        body = json.dumps({"model": model}).encode() if model else None
+        conn.request("POST" if model else "GET", route, body, {"Content-Type": "application/json"})
+        response = conn.getresponse()
+        if response.status != 200:
+            return {}
+        raw = response.read(1048577)
+        if len(raw) > 1048576:
+            return {}
+        obj = json.loads(raw)
+        return obj if isinstance(obj, dict) else {}
+    except (OSError, HTTPException, ValueError, RecursionError):
+        return {}
+    finally:
+        conn.close()
+
+
+def _candidates(cls: type[LocalChat], api: str | None = None, target: str | None = None) -> list[tuple[LocalChat, str]]:
+    items: list[tuple[int, int, str, LocalChat, str]] = []
+    seen = set()
+    for backend, port, route, key in (
+        ("strata", 8090, "/v1/models", "data"), ("ollama", 11434, "/api/tags", "models"),
+    ):
+        if api and api != backend:
+            continue
+        models = _metadata(port, route).get(key)
+        if not isinstance(models, list):
+            continue
+        for item in models:
+            if not isinstance(item, dict):
+                continue
+            name = item.get("id" if backend == "strata" else "name")
+            if not isinstance(name, str) or not name.isprintable() or not name.strip() or (backend, name) in seen:
+                continue
+            if target is not None and name != target:
+                continue
+            if backend == "ollama":
+                if name.endswith((":cloud", "-cloud")) or item.get("remote_model") or item.get("remote_host"):
+                    continue
+                info = _metadata(port, "/api/show", name)
+                capabilities = info.get("capabilities")
+                if not isinstance(capabilities, list) or "completion" not in capabilities:
+                    continue
+                if info.get("remote_model") or info.get("remote_host"):
+                    continue
+                identity = item.get("digest")
+                size = item.get("size")
+                if type(size) is not int or size <= 0:
+                    size = 2**63
+            else:
+                status = item.get("status")
+                if status is not None and (not isinstance(status, dict) or status.get("value") != "loaded"):
+                    continue
+                arch = item.get("architecture")
+                if isinstance(arch, dict) and (not isinstance(arch.get("output_modalities"), list)
+                                               or "text" not in arch["output_modalities"]):
+                    continue
+                if "embed" in name.lower() or "rerank" in name.lower():
+                    continue
+                identity = item.get("created")
+                size = 0
+            seen.add((backend, name))
+            chat = cls(name, api=backend, require_model_id=True, cpu_only=backend == "ollama")
+            items.append((int(backend == "ollama"), size, name, chat, str(identity or "")))
+    return [(chat, identity) for _, _, _, chat, identity in sorted(items)]
+
+
+def _cache_path(chat: LocalChat, identity: str) -> Path:
+    from hashlib import sha256
+
+    spec = json.dumps(["local-task-v2", chat.api, chat.model, identity, chat.context, chat.max_tokens])
+    return Path.home() / ".cache" / "hwpx-automation" / (sha256(spec.encode()).hexdigest() + ".json")
+
+
+def _cached(path: Path) -> tuple[str, str, int] | None:
+    import time
+
+    try:
+        if not 0 <= time.time() - path.stat().st_mtime < 7 * 86400:
+            return None
+        with path.open("rb") as stream:
+            pair = json.loads(stream.read(256))
+        if (isinstance(pair, list) and len(pair) == 3 and all(x in _STRATEGIES for x in pair[:2])
+                and type(pair[2]) is int and pair[2] in (1, 2)):
+            return pair[0], pair[1], pair[2]
+    except (OSError, ValueError, RecursionError):
+        pass
+    return None
+
+
+def _remember(path: Path, profiles: tuple[str, str, int]) -> None:
+    import tempfile
+
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=path.parent) as temp:
+        stage = Path(temp) / "choice.json"
+        stage.write_text(json.dumps(profiles), encoding="utf-8")
+        stage.replace(path)
+
+
+def _calibrate(chat: LocalChat, root: Path) -> tuple[str, str, int]:
+    """Choose two strategies using synthetic copies. Never pass real inputs to the probes."""
+    import tempfile
+    import time
+
+    from ._local_task import LocalTask
+
+    task = LocalTask(("행사명", "장소", "시각"), title="행사 준비")
+    expected = {"행사명": "별빛 낭독회", "장소": "솔마루"}
+    cases = (
+        ("행사명은 ‘별빛 낭독회’, 장소는 ‘솔마루’입니다.", expected),
+        ("노을관에서 오후 3시에 열립니다.", {"장소": "노을관", "시각": "오후 3시"}),
+        ({"행사 이름": "별빛 낭독회", "개최 장소": "솔마루"}, expected),
+        ({"냉장고 소비전력": "105W"}, None),
+    )
+    scores: list[list[tuple[int, int, float, str]]] = [[], []]
+    with tempfile.TemporaryDirectory(dir=root) as work:
+        for strategy in _STRATEGIES:
+            for group in (0, 1):
+                start = time.monotonic()
+                hits = wrong = 0
+                for idx in (2 * group, 2 * group + 1):
+                    source, gold = cases[idx]
+                    draft = task.propose(source, model=chat, profile=strategy)
+                    view = draft.preview()
+                    if not draft.ok:
+                        code = view["error"]["code"]
+                        if code in ("MODEL_UNAVAILABLE", "MODEL_MISMATCH"):
+                            raise Stop(code, view["error"]["message"])
+                        if gold is None and code not in ("UNRESOLVED", "UNVERIFIED"):
+                            wrong += 1
+                        continue
+                    if gold is None or view["values"] != gold or view["tables"]:
+                        wrong += 1
+                        continue
+                    out = Path(work) / f"{strategy}-{idx}.hwpx"
+                    if not draft.save_copy(out, review_id=view["reviewId"])["ok"]:
+                        raise ValueError("시험용 HWPX 사본을 검증할 수 없습니다.")
+                    hits += 1
+                if hits and (group == 0 or not wrong):
+                    scores[group].append((-hits, wrong, time.monotonic() - start, strategy))
+    if not all(scores):
+        raise ValueError("시험에서 신뢰할 수 있는 설정을 찾지 못했습니다. 모델을 직접 선택하거나 값을 확인해 입력하세요.")
+    memo = min(scores[0])
+    return memo[-1], min(scores[1])[-1], -memo[0]
