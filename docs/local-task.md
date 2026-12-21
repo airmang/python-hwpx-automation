@@ -143,6 +143,8 @@ print(draft.preview())
 
 ## 로컬 모델 선택과 연결표 재사용
 
+모델 4종으로 측정한 작업별 결과는 [local-task-results.md](local-task-results.md)에 있습니다. 표로 가진 명단과 수량은 메모에 풀어 쓰지 말고 `tables`로 따로 넘길 때 정확도가 크게 올랐습니다.
+
 ```python
 from hwpx_automation.office.compact import LocalChat, LocalTask
 
