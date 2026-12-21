@@ -66,10 +66,11 @@ def test_public_module_manifest_freezes_the_complete_shipped_source_surface() ->
     # 223: wording_check (locked phrases and mixed terms, #369).
     # 224: print_check (print legibility and picture quality, #368).
     # 225: page_fit_candidates (page-fit candidates for a new document, #367).
-    assert manifest["basePublicModuleCount"] == len(base_modules) == 225
+    # 230: compact local document workflows without any optional SDK.
+    assert manifest["basePublicModuleCount"] == len(base_modules) == 230
     assert manifest["mcpAdapterModuleCount"] == len(adapter_modules) == 4
     assert manifest["frameworkAdapterModuleCount"] == len(framework_modules) == 2
-    assert manifest["moduleCount"] == len(all_modules) == 231
+    assert manifest["moduleCount"] == len(all_modules) == 236
     assert manifest["basePublicModuleSha256"] == _digest(base_modules)
     assert manifest["mcpAdapterModuleSha256"] == _digest(adapter_modules)
     assert manifest["frameworkAdapterModuleSha256"] == _digest(framework_modules)
@@ -112,7 +113,7 @@ modules = manifest["basePublicModules"]
 digest = hashlib.sha256(
     ("\n".join(sorted(modules)) + "\n").encode()
 ).hexdigest()
-assert len(modules) == manifest["basePublicModuleCount"] == 225
+assert len(modules) == manifest["basePublicModuleCount"] == 230
 assert digest == manifest["basePublicModuleSha256"]
 for module in modules:
     importlib.import_module(module)

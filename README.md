@@ -290,6 +290,56 @@ Cursor·Windsurf는 각 에디터의 MCP 설정 파일입니다.
 
 ### 작은 로컬 모델용 프로필
 
+새 문서와 기존 문서 모두 `LocalTask` 공통 API에서 입력하고 검토한 뒤 새 사본으로 저장할 수 있습니다.
+소스에 포함된 `docs/local-task.md`에서 입력과 승인 예제를 확인하세요.
+`LocalChat.preset("mistral")`, `LocalChat.preset("e2b")`, `LocalChat.preset("e4b")`로 로컬 실행 환경을 선택합니다.
+별도 모델 패키지를 가져오지 않으며 메모와 다른 열 이름의 해석에만 선택한 로컬 서버를 사용합니다.
+
+이름이 일치하는 칸과 CSV는 모델을 부르지 않습니다. 이름이 다르면 열 이름만 모델에 보내 연결할 수 있습니다.
+자유 메모는 메모 전체가 모델에 전달됩니다. 저장 전에 값, 빠진 칸과 명단 순서를 확인하세요.
+
+```python
+from hwpx_automation.office.compact import LocalTask
+
+job = LocalTask(("행사명", "장소"), title="행사 준비표", required=("장소",))
+draft = job.propose({"행사명": "도서 교환", "장소": "자료실"})
+print(draft.preview())
+```
+
+애플리케이션에서 문서 칸을 고정하고 모델이 바뀔 값만 고르게 할 때는
+`hwpx_automation.office.compact`의 파이썬 API를 쓸 수 있습니다. 모델이나 서버를 설치하는 기능은 없으며
+이 API를 사용해도 MCP 도구 목록은 그대로입니다.
+
+- `LocalEdit`는 호스트가 선택한 문단·표 칸만 수정합니다. `lite`는 짧은 번호를, `standard`는 문서 ID를 씁니다.
+- `LocalFields`는 허용한 이름과 메모에 실제로 있는 문자열만 받습니다. 쓸 값이 들어갈 칸까지 맞는지는 사람이 검토합니다.
+- `LocalSlotEdit`는 신뢰하는 같은 양식의 표시본을 받아 여러 칸이 한 문단에 있는 경우와 반복 칸을 다룹니다.
+  구분이 어려우면 멈춥니다. 호스트가 전에 확인한 값을 `previous`로 제공하면 문단 전체를 대조해 경계를 확인합니다.
+
+```python
+from hwpx_automation.office.compact import LocalFields
+
+fields = LocalFields(("담당자", "장소"))
+memo = "장소만 북관으로 옮겨 주세요."
+prompt = fields.prompt(memo)  # 로컬 모델에는 이 문자열만 전달합니다.
+proposal = fields.parse('{"장소":"북관"}', memo)
+assert proposal["ok"] and proposal["values"] == {"장소": "북관"}
+```
+
+수정을 취소하거나 질문만 한 경우에도 모델이 메모에서 값을 뽑을 수 있습니다.
+먼저 `edit_intent(메모)`가 반환하는 프롬프트와 JSON 스키마로 수정 의도만 물을 수 있습니다.
+응답이 도중에 끊겼거나 `edit_requested(응답)`이 거짓이면 수정안 작성을 멈추세요.
+참이어도 아래 미리보기를 직접 확인하고 승인하는 단계가 필요합니다.
+
+기존 서식을 수정할 때는 표시본의 칸 이름과 서로 겹치지 않는 고유 표식을
+`LocalSlotEdit(원본경로, 표시본경로, 표식사전)`에 전달합니다.
+`preview(응답, 메모)`는 이전 값과 새 값, 검토 식별자 `reviewId`를 반환합니다.
+이전 값은 로컬 검토 화면에서만 보여 주세요. 검토를 마친 후 같은 객체의
+`apply(응답, 메모, output=새경로, review_id=검토식별자)`를 호출하면
+검토한 제안과 파일이 그대로인지 확인하고 새 이름에만 저장합니다.
+검토 식별자는 같은 제안인지 확인하는 용도입니다. 승인 절차는 호스트가 맡습니다.
+서식과 줄 넘침은 한/글에서 별도로 확인해 주세요.
+
+
 Ollama·Open WebUI의 27B급 모델처럼 도구가 많으면 길을 잃는 환경에서는
 `hwpx-automation-mcp --profile minimal`(또는 `HWPX_AUTOMATION_PROFILE=minimal`)로
 굵은 도구 여섯 개만 띄웁니다: `read_outline`(id 붙은 짧은 목록) →
