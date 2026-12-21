@@ -298,6 +298,9 @@ Cursor·Windsurf는 각 에디터의 MCP 설정 파일입니다.
 이름이 일치하는 칸과 CSV는 모델을 부르지 않습니다. 이름이 다르면 열 이름만 모델에 보내 연결할 수 있습니다.
 자유 메모는 메모 전체가 모델에 전달됩니다. 저장 전에 값, 빠진 칸과 명단 순서를 확인하세요.
 
+개발 중 Gemma 4 E4B로 같은 복합 문서 34건을 만들었습니다. 메모만 주면 5건, 표를 따로 주고 메모를 줄이면 30건이 저장 후 정답과 일치했습니다. 표를 분리해도 4건은 오답 초안이 나왔습니다.
+[모델 4종의 작업별 결과와 측정 조건](https://github.com/airmang/python-hwpx-automation/blob/main/docs/local-task-results.md)을 확인하세요.
+
 ```python
 from hwpx_automation.office.compact import LocalTask
 
