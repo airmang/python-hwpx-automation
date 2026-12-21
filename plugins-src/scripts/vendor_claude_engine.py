@@ -80,12 +80,36 @@ EXCLUDED_ENGINE_MEMBERS = (
     "hwpx_automation/office/rendering/__main__.py",
     "hwpx_automation/office/rendering/cli.py",
     "hwpx_automation/office/rendering/worker.py",
-    # (fixture_corpus, page_qa, qa_metrics stay: visual_qa imports them.)
     "hwpx_automation/office/agent/cli.py",
     # LangChain / LlamaIndex adapters (8.0; need those frameworks installed)
     "hwpx_automation/integrations/",
     # core command-line entry point
     "hwpx/tools/text_extract_cli.py",
+    # MCP-only models and dispatch: tool result/argument models, the `minimal` profile, path checks
+    "hwpx_automation/form_output_models.py",
+    "hwpx_automation/mutation_models.py",
+    "hwpx_automation/minimal_profile.py",
+    "hwpx_automation/tool_paths.py",
+    # MCP plan/apply pipeline (handles, locators, resources, transactions of the server)
+    "hwpx_automation/core/plan.py",
+    "hwpx_automation/core/context.py",
+    "hwpx_automation/core/diff.py",
+    "hwpx_automation/core/handles.py",
+    "hwpx_automation/core/locator.py",
+    "hwpx_automation/core/resources.py",
+    "hwpx_automation/core/txn.py",
+    "hwpx_automation/metadata/tools_meta.py",
+    # operations for small local models (a model server on 127.0.0.1)
+    "hwpx_automation/office/compact/",
+    # fixture-only visual QA and benchmark receipts: maintainers' evaluation, not document work
+    "hwpx_automation/blind_eval.py",
+    "hwpx_automation/visual_qa.py",
+    "hwpx_automation/office/rendering/fixture_corpus.py",
+    "hwpx_automation/office/rendering/page_qa.py",
+    "hwpx_automation/office/rendering/qa_contracts.py",
+    "hwpx_automation/office/rendering/qa_metrics.py",
+    # PyInstaller hook (freezing an application)
+    "hwpx/_pyinstaller/",
 )
 # Modules the chat path imports (chat-engine.md start block and W1-W5).
 CHAT_ROOTS = ("hwpx", "hwpx_automation", "hwpx_automation.api")

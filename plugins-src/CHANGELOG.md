@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+- Claude 번들의 동봉 엔진에서 채팅이 쓰지 않는 모듈을 더 뺐습니다: MCP 서버 전용 모델·계획 처리, `minimal` 프로필과 로컬
+  모델용 `office.compact`, 내부 시각 QA·벤치마크, PyInstaller 훅. 엔진 7.3.2/8.3.2로 만든 번들이 497개 파일이 되어 여유
+  검사(512개 한도에서 32개)에 걸렸고, 배포된 번들이 7.1.0/8.1.0에 머물러 있었습니다. MCP 서버는 PyPI의 패키지를 쓰므로 도구는
+  그대로입니다.
+
 ## [8.3.2] - 2026-12-21
 
 - `references/workflows-pii.md`: `scan_personal_info`가 넣은 사진에 남은 위치(GPS) 태그의 유무를 `imageMetadata`로 알리는
