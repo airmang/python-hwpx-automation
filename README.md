@@ -58,6 +58,19 @@ Claude Code·Codex는 명령 두 줄, claude.ai·ChatGPT는 플러그인 추가 
 에이전트는 원본 대신 사본에서 작업하고, raw XML을 직접 만지는 대신 검증된 MCP 도구만 호출하며, 저장할 때마다 python-hwpx의 안전 게이트를 통과합니다.
 설치 방법과 바로 시켜 볼 요청 예시는 [아래](#설치)에 있습니다.
 
+### 8.3.2에서 새로 생긴 기능
+
+- **양식 템플릿** — 한/글 양식에 `{{이름}}`, `{{학생.점수}}`처럼 적어 두면 dict·JSON·pandas 데이터로 채웁니다. 표 줄 반복, 값 서식, 조건, 문단 구간 반복까지 됩니다. 명령은 `hwpx render-template` ([안내](https://github.com/airmang/python-hwpx-automation/blob/main/docs/template.md)).
+- **다 만든 문서 점검** — 파일은 바꾸지 않고 읽기만 합니다.
+  - 쪽 맞춤: 정한 쪽 수를 넘는지, 마지막 쪽에 몇 줄만 넘어갔는지, 표·그림이 쪽 경계에서 잘리는지, 쪽 끝에 제목만 남는지 알립니다. 한/글이 닿으면 실제 렌더로 쪽 수를 잽니다(`hwpx check-page-fit`, [안내](https://github.com/airmang/python-hwpx-automation/blob/main/docs/page-fit.md)). 넘친 문서는 허용한 줄 간격 한도 안에서 줄인 후보를 비교해 새 사본으로 씁니다(`hwpx fit-new-document`, [안내](https://github.com/airmang/python-hwpx-automation/blob/main/docs/page-fit-candidates.md)).
+  - 숫자 검산: 표의 합계·소계·`계`와 "20명 중 15명(75%)" 같은 비율을 다시 계산합니다(`hwpx check-numbers`, [안내](https://github.com/airmang/python-hwpx-automation/blob/main/docs/number-check.md)).
+  - 문구 점검: 확정 문구가 그대로인지, 같은 말을 섞어 썼는지 위치와 함께 알립니다(`hwpx check-wording`, [안내](https://github.com/airmang/python-hwpx-automation/blob/main/docs/wording-check.md)).
+  - 인쇄 점검: 흐리거나 작은 글, 흑백에서 구별 안 되는 채우기, 해상도가 낮거나 비율이 틀어진 그림을 찾습니다(`hwpx check-print`, [안내](https://github.com/airmang/python-hwpx-automation/blob/main/docs/print-check.md)).
+  - 사진 위치 정보: 개인정보 검사(`scan_personal_info`)가 문서에 넣은 사진에 GPS 위치 태그가 남았는지도 알립니다.
+- **디자인 보고서 블록 추가** — `design` 스펙에 사진 한 장(`image`)과 사진 묶음(`image_grid`, 캡션 포함), 2×2 행렬(`matrix`)·SWOT(`swot`)이 더해졌고, 표 열 너비를 내용에 맞추는 `"widths_mm": "auto"`가 생겼습니다([블록 입력 가이드](https://github.com/airmang/python-hwpx-automation/blob/main/docs/design-presets.md)).
+- **로컬 모델로 초안 쓰기** — 내 컴퓨터의 Ollama·OpenAI 호환 서버에 있는 작은 모델로 메모에서 값을 뽑아 양식을 채우고, 검토한 뒤 새 사본으로만 저장합니다(`LocalTask`, [안내](https://github.com/airmang/python-hwpx-automation/blob/main/docs/local-task.md)).
+- **새 버전 안내** — MCP 서버가 시작할 때 설치된 버전이 뒤처졌으면 알려 줍니다. 설정 예시는 `@latest`를 씁니다([새 버전 안내](#새-버전-안내)).
+
 ### 표준 엔진 위에 서 있습니다
 
 [python-hwpx](https://github.com/airmang/python-hwpx)가 HWPX 공개 표준(OWPML, KS X 6101)에 맞춰 문서를 읽고 쓰는 엔진이라면,
