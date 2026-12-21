@@ -14,6 +14,8 @@
   쪽이 받아야 한다. 프리셋은 Ollama의 `e2b`·`e4b`뿐이다. `LocalChat.discover()`는 그 두 서버에 설치된 모델 목록만 읽고, `LocalChat.auto()`는 고른 모델 하나를 합성
   자료로 시험해 메모용·열 연결용 설정을 정한 뒤 설정 이름만 `~/.cache/hwpx-automation`에 7일까지 둔다. 둘 다 부를 때만
   동작한다. 쓰는 법과 한계는 `docs/local-task.md`.
+- 문서: 로컬 모델 초안 기능을 모델 4종으로 잰 결과와 사례별 기록을 더했다. 표의 행을 메모에 섞지 않고 따로 주면 Gemma 4 E4B의
+  복합 문서 일치가 34건 가운데 5건에서 30건으로 오른다는 것과 권하는 입력 방식을 적었다. [docs/local-task-results.md](https://github.com/airmang/python-hwpx-automation/blob/main/docs/local-task-results.md).
 - 디자인 보고서 표(`design`이 있는 v1의 `table` 블록)에 `"widths_mm": "auto"`를 줄 수 있다(#361). 머리글과 본문 글에 맞춰 열
   너비를 정한다. 숫자·금액·날짜만 든 열은 값이 한 줄에 들어가는 너비를 받고, 글이 든 열이 남은 너비를 나눠 가진다. 열마다
   12mm 이상, 합계 170mm다. `widths_mm`를 생략하면 전처럼 균등하게 나누고, 직접 준 너비는 그대로 쓴다. 너비는 글자 폭 추정이며
