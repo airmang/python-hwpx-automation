@@ -276,7 +276,6 @@ def test_text_mirror_keeps_omitted_nulls_and_independent_blocks() -> None:
     assert updated.structuredContent == {**structured, "warnings": ["review"]}
 
 
-@pytest.mark.skipif(not CORE_PICTURE_ASPECT, reason="core does not report inferred picture size")
 def test_insert_picture_reports_the_square_fallback(tmp_path: Path) -> None:
     path = tmp_path / "image.hwpx"
     with HwpxDocument.new() as document:
@@ -287,4 +286,5 @@ def test_insert_picture_reports_the_square_fallback(tmp_path: Path) -> None:
         "image_format": "gif",
         "image_base64": "R0lGODdhAgABAIAAAAAAAAAAACwAAAAAAgABAAAIBQABAAgIADs=",
     })
-    assert any("using the width as height" in line for line in result["warnings"])
+    reported = any("using the width as height" in line for line in result.get("warnings", []))
+    assert reported == CORE_PICTURE_ASPECT
