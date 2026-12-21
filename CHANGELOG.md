@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [8.3.2] - 2026-12-21
+
 ### Added
 
 - `hwpx_automation.office.compact`에 로컬 모델용 파이썬 API `LocalTask`·`LocalDraft`·`LocalChat`과 `LocalEdit`·`LocalFields`·
@@ -68,17 +70,6 @@
   않는다. `total`과 기존 키는 그대로이고 도구 계약(인자·설명)도 그대로다. Python에서는
   `hwpx_automation.image_metadata.scan_image_location_metadata(path)`. 사진 속 얼굴·글자 인식과 메타데이터 제거는 하지
   않는다. 공개 모듈 221 → 222.
-
-### Fixed
-
-- 디자인 보고서 표의 머리행이 머리글 길이와 상관없이 8mm였다(#361). 이제 머리글이 그 열에서 여러 줄로 넘어가면 줄 수만큼
-  높아지고, 사전 검증(`validate_document_plan`)과 출력이 같은 치수를 쓴다. 한 줄 머리글의 표는 전과 같다. 한 쪽에 들어가지
-  않는 행은 오류 문구가 행과 열(`rows[1], column 2 '설명'`)을 짚는다.
-
-## [8.3.2] - 2026-12-18
-
-### Added
-
 - `mcp_server_health`의 `stackUpdate`에 `bundleBehind`(`bundle`·`engine`·`update`)가 더해진다. 플러그인 번들의 버전
   (`HWPX_SKILL_VERSION`)이 실행 중인 python-hwpx-automation보다 마이너 줄 이상 뒤처졌을 때만 나오고, 호스트별 갱신 명령을
   담는다. 엔진은 런처가 올리지만 번들(작업 안내)은 호스트가 갱신해야 하기 때문이다. 뒤처지지 않았으면 결과는 전과 같다.
@@ -164,6 +155,9 @@
 
 ### Fixed
 
+- 디자인 보고서 표의 머리행이 머리글 길이와 상관없이 8mm였다(#361). 이제 머리글이 그 열에서 여러 줄로 넘어가면 줄 수만큼
+  높아지고, 사전 검증(`validate_document_plan`)과 출력이 같은 치수를 쓴다. 한 줄 머리글의 표는 전과 같다. 한 쪽에 들어가지
+  않는 행은 오류 문구가 행과 열(`rows[1], column 2 '설명'`)을 짚는다.
 - 읽기 결과 가림(`mask_read_result`와 그 도우미)을 `hwpx_automation.masking`으로 옮겼다. 8.2.0부터 `agent_document`와
   `minimal_profile`이 이 함수들을 MCP 서버 층(`handlers._shared`)에서 가져왔는데, Claude 번들에 싣는 엔진은 서버 층을 빼고
   만들기 때문에 8.2.0~8.3.1로는 번들을 만들 수 없었고 번들이 8.1.0에 머물렀다. 동작과 `handlers._shared`에서 가져오는 이름은
