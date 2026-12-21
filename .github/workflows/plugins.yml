@@ -74,6 +74,15 @@ jobs:
           python scripts/vendor_claude_engine.py
           python scripts/validate_hwpx_plugin.py
           python scripts/check_bundle_limits.py
+      # The bundle above carries the engines of the committed lock, which can be
+      # several releases old. Count this checkout's own files too, so a change that
+      # leaves too little room under the directory's file limit fails here instead of
+      # after the release (8.3.2 reached 497 of 512 unseen).
+      - name: Bundle limits with this checkout's engines
+        working-directory: python-hwpx-automation/plugins-src
+        run: >-
+          python scripts/check_bundle_limits.py
+          --engine-src ../../python-hwpx/src/hwpx --engine-src ../src/hwpx_automation
       - name: Skill tests
         working-directory: python-hwpx-automation/plugins-src
         run: python -m pytest -q tests
