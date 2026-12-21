@@ -7,7 +7,7 @@ import functools
 import hashlib
 from dataclasses import replace as dataclass_replace
 from os import PathLike
-from typing import TYPE_CHECKING, Any, BinaryIO, Callable, List, Literal, Optional, Sequence, Tuple, TypeVar, cast
+from typing import TYPE_CHECKING, Any, BinaryIO, Callable, Literal, Sequence, TypeVar, cast
 
 from ..errors import HwpxTypeError, HwpxValueError, SaveError, SaveTargetError
 from ..mutation_report import (
@@ -34,6 +34,7 @@ SaveFormat = Literal["hwpx", "hwp"]
 
 if TYPE_CHECKING:
     from hwpx.document import HwpxDocument
+    from ..hwp5.errors import Hwp5ConversionReport
     from ..quality import VisualCompleteReport
     from ..tools.package_validator import EditorOpenSafetyReport
     from ..tools.validator import ValidationReport
@@ -137,27 +138,47 @@ def _check_what_hancom_reads_differently(doc: "HwpxDocument") -> None:
     save_checks.warn_about_misplaced_definitions(doc, stacklevel=6)
 
 
-def _warn_about_tables_cut_at_page_end(doc: "HwpxDocument") -> None:
-    """Warn when an edited section holds a table Hancom will cut at a page end (``table-taller-than-page``):
-    it is not changed here; ``doc.tables.fix_page_overflow()`` lets it run across pages."""
+def _warn_about_tables_cut_at_page_end(doc: "HwpxDocument") -> tuple[str, ...]:
+    """Warn about each table of a section edited since the document was read or last saved that
+    Hancom will cut at a page end (``table-taller-than-page``). Nothing is changed: a library does not
+    rewrite a document it was not asked to. ``doc.tables.fix_page_overflow(scope="edited")``
+    lets the tables this session's edits made too tall run across pages, and leaves the ones the
+    document was read with already cut; ``doc.tables.fix_page_overflow()`` changes every one.
+
+    Hancom draws a table set as a character, or set not to split, on one page and does not draw the
+    rows that start past the paper's bottom edge (Hangul 2024). The edited sections are those with
+    pending edits and those a ``to_bytes()`` serialized since the last save, so a preview before saving
+    does not hide the warning.
+    """
 
     import warnings
 
     from . import layout as _layout
 
-    edited = [section for section in doc.sections if section.dirty]
+    edited = _layout.sections_edited_since_saved(doc)
     if not edited:
-        return
-    for table, finding in _layout.tables_cut_at_page_end(doc, edited):
+        return ()
+    notices: list[str] = []
+    by_edits, left = _layout.tables_cut_by_edits(doc, edited)
+    for element, finding, made_so in [*((e, f, True) for e, f in by_edits), *((e, f, False) for e, f in left)]:
         detail = finding.detail or {}
+        height, body = detail.get("min_height", 0), detail.get("page_body", 0)
+        how = (
+            "Call doc.tables.fix_page_overflow(scope=\"edited\") before saving to let it run across pages"
+            if made_so
+            else "The document was read with it so, and "
+            "doc.tables.fix_page_overflow(scope=\"edited\") leaves it; doc.tables.fix_page_overflow() changes it too"
+        )
+        notices.append(
+            f"table {element.get('id')!r} in {finding.part} (paragraph {finding.paragraph}) is at least "
+            f"{height / 7200 * 25.4:.0f} mm tall; Hancom does not split it across pages and cuts what does "
+            f"not fit the {body / 7200 * 25.4:.0f} mm page body. {how} (table-taller-than-page)"
+        )
         warnings.warn(
-            f"table {table.get('id')!r} in {finding.part} (paragraph {finding.paragraph}) is at least "
-            f"{detail.get('min_height', 0) / 7200 * 25.4:.0f} mm tall; Hancom does not split it across pages and "
-            f"cuts what does not fit the {detail.get('page_body', 0) / 7200 * 25.4:.0f} mm page body. "
-            "Call doc.tables.fix_page_overflow() before saving to let it run across pages (table-taller-than-page)",
-            UserWarning,
+            notices[-1], UserWarning,
             stacklevel=5,  # this, save, the archive-read wrapper, HwpxDocument.save
         )
+    return tuple(notices)
 
 
 def _summarize_validation_issues(issues: Sequence[Any], *, limit: int = 5) -> str:
@@ -254,97 +275,35 @@ def _refuse_unanchored_memos(doc: "HwpxDocument") -> None:
     )
 
 
-#: What :func:`_move_section_properties_to_first` remembers of a section before it moves its settings:
-#: the section, each element with the children it had, whether it was marked edited, and the part
-#: payload the package held (``None`` when it holds none).
-_SectionBeforeMove = Tuple[Any, List[Tuple[Any, List[Any]]], bool, Optional[bytes]]
+def _later_section_settings_notices(doc: "HwpxDocument") -> tuple[str, ...]:
+    """Receipt notices for sections whose ``hp:secPr`` sits in a later paragraph than their first.
 
-
-def _remember_section(doc: "HwpxDocument", section: Any) -> _SectionBeforeMove:
-    children = [(node, list(node)) for node in section.element.iter() if isinstance(node.tag, str)]
-    files = getattr(doc._package, "_files", None)
-    payload = files.get(section.part_name) if files is not None else None
-    return section, children, bool(section.dirty), payload
-
-
-def _put_moved_sections_back(doc: "HwpxDocument", moved: List[_SectionBeforeMove]) -> None:
-    """Undo :func:`_move_section_properties_to_first` for a save that was refused after it.
-
-    Each element of a moved section gets back the children it had, the same objects in the same
-    order: the settings return to the paragraph they were in, the line caches to their paragraphs,
-    and a run or control the move made is dropped. The section is marked edited or not as it was,
-    and the package holds the part payload it held (a refused save may have serialized the moved
-    tree into it). Wrappers that hold these elements stay valid.
+    Hancom reads such a paragraph as the start of a new section: the paragraphs before it get default
+    paper and margins, and that paragraph opens a new page with the settings it holds. Hangul 2024 and
+    the Mac Hangul both render it that way and, saving the file, split the part into two sections
+    (#912). 7.0.2 through 7.1.x moved the settings to the first paragraph on every save, which changed
+    the pages Hancom shows for a file the caller had not edited (2 pages became 1 in the 2026-12
+    corpus measurement). The save now leaves the section as it is and only says so here; the engine
+    still reads the section as one, with those settings.
     """
 
-    files = getattr(doc._package, "_files", None)
-    for section, children, was_dirty, payload in reversed(moved):
-        for node, kids in children:
-            if list(node) != kids:
-                for child in list(node):
-                    node.remove(child)
-                node.extend(kids)
-        if was_dirty:
-            section.mark_dirty()
-        else:
-            section.reset_dirty()
-        if files is not None and payload is not None:
-            files[section.part_name] = payload
-
-
-def _move_section_properties_to_first(doc: "HwpxDocument") -> List[_SectionBeforeMove]:
-    """Before writing, move a section's ``hp:secPr`` from a later paragraph into its first one.
-
-    Hancom reads a section's settings only from its first paragraph: Hangul 2024 opened such a
-    section with default paper and margins and saved a default ``hp:secPr`` in the first paragraph
-    (out/move8/sync/check ``secpr_second_paragraph``). The engine's own edits keep the settings in
-    the first paragraph; this shape comes from XML edits (``.element``) and from files made that
-    way, among them 6.x's ``section.insert_paragraphs(0, ...)``. 7.0.0 refused to save those, so a
-    file 6.x made could not be saved again even unchanged. The settings now move as ``hwpx-repair``
-    moves them (with the page-level controls of their paragraph, to the front of the first
-    paragraph), every line layout cache of the section is dropped because its paper and margins
-    change, and a :class:`UserWarning` naming ``section-properties-not-first`` says which section.
-    The open-safety check still reports the shape as an error in a file read as it is.
-
-    Returns what each moved section was like before, for :func:`_put_moved_sections_back`: the
-    checks that can still refuse the save (validation, open safety, the preservation grade, the
-    quality gate, the target, the stream) need the bytes of the moved tree, so they run after
-    the move, and a save they refuse puts the document back (it used to stay moved, its line
-    caches gone).
-    """
-
-    import warnings
-
-    from ..oxml._paragraph_text_edit import move_section_settings
     from ..oxml.namespaces import HP as _HP_NS
 
-    moved: List[_SectionBeforeMove] = []
-    try:
-        for index, section in enumerate(doc.oxml.sections):
-            paragraphs = section.element.findall(f"{_HP_NS}p")
-            if not paragraphs or paragraphs[0].find(f"{_HP_NS}run/{_HP_NS}secPr") is not None:
-                continue
-            holder = next((number for number, paragraph in enumerate(paragraphs[1:], start=1)
-                           if paragraph.find(f"{_HP_NS}run/{_HP_NS}secPr") is not None), None)
-            if holder is None:
-                continue
-            moved.append(_remember_section(doc, section))
-            move_section_settings(paragraphs[holder], paragraphs[0])
-            for paragraph in section.element.iter(f"{_HP_NS}p"):
-                for cache in paragraph.findall(f"{_HP_NS}linesegarray"):
-                    paragraph.remove(cache)
-            section.mark_dirty()
-            warnings.warn(
-                f"section {index}'s settings (hp:secPr) were in its paragraph {holder}, where Hancom does not "
-                "read them (it gives the section default paper and margins); the save moved them to the "
-                "first paragraph and dropped the section's line layout caches (section-properties-not-first)",
-                UserWarning,
-                stacklevel=5,  # this, save/to_bytes, the archive-read wrapper, HwpxDocument.save
-            )
-    except BaseException:  # a warning turned into an error: no section stays half moved
-        _put_moved_sections_back(doc, moved)
-        raise
-    return moved
+    notices: list[str] = []
+    for section in doc.oxml.sections:
+        paragraphs = section.element.findall(f"{_HP_NS}p")
+        if not paragraphs or paragraphs[0].find(f"{_HP_NS}run/{_HP_NS}secPr") is not None:
+            continue
+        holder = next((number for number, paragraph in enumerate(paragraphs[1:], start=1)
+                       if paragraph.find(f"{_HP_NS}run/{_HP_NS}secPr") is not None), None)
+        if holder is None:
+            continue
+        notices.append(
+            f"section-properties-not-first: {section.part_name} holds its settings (hp:secPr) in paragraph "
+            f"{holder}; Hancom starts a new section there (the paragraphs before it get default paper and "
+            "margins). The save left it as it is"
+        )
+    return tuple(notices)
 
 
 def unsaved_part_names(doc: "HwpxDocument") -> list[str]:
@@ -383,17 +342,6 @@ def watch_package_saves(doc: "HwpxDocument") -> None:
         pass
 
 
-def _moved_section_notices(moved: List[_SectionBeforeMove]) -> tuple[str, ...]:
-    """What the receipt says about the sections whose settings the save moved
-    (:func:`_move_section_properties_to_first`); through 7.0.3 only the Python warning said so."""
-
-    return tuple(
-        f"section-properties-not-first: {entry[0].part_name} held its settings (hp:secPr) in a later "
-        "paragraph; the save moved them to the first paragraph and dropped the section's line layout caches"
-        for entry in moved
-    )
-
-
 def _run_pre_save_validation(doc: "HwpxDocument") -> None:
     """Raise if validate_on_save is enabled and the document is invalid."""
     if not doc.validate_on_save:
@@ -417,18 +365,18 @@ def _run_open_safety_validation(doc: "HwpxDocument", archive_bytes: bytes) -> "E
     report that says they are (``MutationReport.editor_open_safety``).
 
     The package's own save already ran the same validation when it built
-    these exact bytes (``HwpxPackage._save_to_zip`` records their digest), so
+    these exact bytes (``HwpxPackage._build_checked_archive`` records their digest), so
     the check is not repeated then and its report is returned. Bytes it did not
     verify are validated here.
     """
 
-    from ..tools.package_validator import validate_editor_open_safety
+    from ..tools.package_validator import _refuses_save, validate_editor_open_safety
 
     verified = getattr(doc._package, "_verified_archive_digest", None)
     if verified is not None and verified == hashlib.sha256(archive_bytes).digest():
         return cast("EditorOpenSafetyReport | None", getattr(doc._package, "_verified_archive_report", None))
     report = validate_editor_open_safety(archive_bytes)
-    if not report.ok:
+    if _refuses_save(report):
         raise SaveError(
             "Generated HWPX package failed open-safety validation: "
             + report.summary,
@@ -542,7 +490,7 @@ def _build_measured(
     )
     source_archive = getattr(package, "_source_archive", None)
     source_bytes = None if source_archive is None else source_archive.data
-    updates = doc._root.serialize()
+    updates = _serialize(doc)
     # The parts the document changed since the baseline: this save's own, and those a to_bytes() put
     # in the package without moving the baseline (it hands bytes back; it writes nothing).
     predeclared = set(updates) | set(getattr(package, "_declared_since_baseline", None) or ())
@@ -599,7 +547,12 @@ def _resolve_grade(
     return "rebuild", False
 
 
-def _verification_summary(report: "VisualCompleteReport", *, hwp5: bool = False) -> VerificationSummary:
+def _verification_summary(
+    report: "VisualCompleteReport",
+    *,
+    hwp5: bool = False,
+    editor_open_safety: "EditorOpenSafetyReport | None" = None,
+) -> VerificationSummary:
     """Reflect what the pipeline actually ran; never fabricate a pass (§2).
 
     *hwp5* is a save that wrote HWP 5.0: the four words are about that file, not about the HWPX
@@ -614,11 +567,14 @@ def _verification_summary(report: "VisualCompleteReport", *, hwp5: bool = False)
         return VerificationSummary(
             package="passed", open_safety="not_performed", reopen="passed", visual="not_performed"
         )
-    package: VerificationValue = "passed" if report.ok else "failed"
-    open_safety: VerificationValue = "passed" if report.open_safety.ok else "failed"
-    # Open-safety validation (which includes the reopen probe) already ran during
-    # serialize and raised on failure, so reaching here means reopen passed.
-    reopen: VerificationValue = "passed"
+    # Non-refusing open-safety failures (e.g. picture-rect-missing, #938) allow the save to finish
+    # so callers can edit and repair, while still failing EditorOpenSafetyReport.ok; reflect that
+    # verdict here rather than letting the transparent quality gate fabricate a pass.
+    eos_ok = True if editor_open_safety is None else bool(editor_open_safety.ok)
+    eos_reopen_ok = True if editor_open_safety is None else bool(editor_open_safety.reopen_ok)
+    package: VerificationValue = "passed" if (report.ok and eos_ok) else "failed"
+    open_safety: VerificationValue = "passed" if (report.open_safety.ok and eos_ok) else "failed"
+    reopen: VerificationValue = "passed" if eos_reopen_ok else "failed"
     status = report.visual_complete_status
     visual: VerificationValue = (
         "passed"
@@ -644,6 +600,7 @@ def _compose_mutation_report(
     editor_open_safety: "EditorOpenSafetyReport | None" = None,
     hwp5: bool = False,
     notices: tuple[str, ...] = (),
+    conversion: "Hwp5ConversionReport | None" = None,
 ) -> MutationReport:
     return MutationReport(
         requested_mode=requested_mode,
@@ -651,11 +608,34 @@ def _compose_mutation_report(
         fallback_used=fallback_used,
         changed_parts=measurement.changed_parts,
         preservation=measurement.preservation,
-        verification=_verification_summary(report, hwp5=hwp5),
+        verification=_verification_summary(report, hwp5=hwp5, editor_open_safety=editor_open_safety),
         path=path,
         quality=quality,
         editor_open_safety=editor_open_safety,
-        notices=notices,
+        notices=notices + _conversion_notices(conversion),
+        conversion_report=conversion,
+    )
+
+
+def _conversion_notices(conversion: "Hwp5ConversionReport | None") -> tuple[str, ...]:
+    """The receipt notice for a document whose ``.hwp`` original was not carried over whole: the save
+    compares its output with the converted document, so nothing else on the receipt says so."""
+
+    if conversion is None or not conversion.has_loss:
+        return ()
+    groups = [
+        f"{label} " + ", ".join(f"{kind} x{count}" for kind, count in sorted(counts.items()))
+        for label, counts in (
+            ("not converted:", conversion.unconverted),
+            ("no HWPX form:", conversion.dropped),
+            ("damage read past:", conversion.damaged),
+        )
+        if counts
+    ]
+    return (
+        "hwp-conversion-loss: the .hwp file this document was opened from holds content that is "
+        "not in the document saved (" + "; ".join(groups) + "). The checks on this receipt compare the "
+        "output with the converted document, not with the .hwp file; see conversion_report.",
     )
 
 
@@ -752,15 +732,24 @@ def save(
     name_warnings = _judge_target(doc, path, resolved, stated=format is not None)
     _refuse_unlinked_master_pages(doc)
     _refuse_unanchored_memos(doc)
-    moved = _move_section_properties_to_first(doc)
+    state = _package_state(doc)
+    baselines = _save_baselines(doc)
     try:
+        _mark_changed_parts(doc._root, doc._package)  # before the checks that look at changed parts only
         _run_pre_save_validation(doc)
-        _warn_about_tables_cut_at_page_end(doc)
+        table_notices = _warn_about_tables_cut_at_page_end(doc)
         _check_what_hancom_reads_differently(doc)
         archive_bytes, measurement, open_safety = _build_measured(doc, reset_dirty=False)
         actual_mode, fallback_used = _resolve_grade(mode, fallback, measurement)
         if path is not None:
             _warn_about_target_format(path, resolved, name_warnings)
+        if getattr(doc._package, "_opened_with_password", False):
+            import warnings
+
+            from ..opc.package import PASSWORD_DROPPED_NOTICE
+
+            # stacklevel: this, the archive-read wrapper, HwpxDocument.save
+            warnings.warn(PASSWORD_DROPPED_NOTICE, UserWarning, stacklevel=4)
         # HWP 5.0 is made from the validated HWPX parts the gate checks; it raises before
         # anything is written when the HWP 5.0 writer cannot express the document.
         hwp5 = _hwp5_bytes(archive_bytes) if resolved == "hwp" else None
@@ -795,9 +784,10 @@ def save(
                 raise
             raise _save_target_error(path, error) from error
     except BaseException:
-        # Refused after the settings moved (the gate, the grade, the target, the stream...):
-        # nothing was written, so the document goes back to what it was before the call.
-        _put_moved_sections_back(doc, moved)
+        # Refused (the gate, the grade, the target, the stream...): nothing was written, so the package
+        # holds the parts it held before the call (#902).
+        _restore_package_state(doc, state)
+        _restore_save_baselines(baselines)
         raise
     _mark_save_clean(doc)
     if hwp5 is not None:
@@ -830,7 +820,8 @@ def save(
         quality=report if quality is not None else None,
         editor_open_safety=open_safety,
         hwp5=hwp5 is not None,
-        notices=_moved_section_notices(moved),
+        notices=_later_section_settings_notices(doc) + table_notices,
+        conversion=getattr(doc, "_hwp5_report", None),
     )
 
 
@@ -851,6 +842,7 @@ def _judge_target(
         opened_from=getattr(doc, "_hwp5_source_path", None),
         conversion_report=getattr(doc, "_hwp5_report", None),
         stated=stated,
+        password_source=getattr(doc._package, "_password_source_path", None),
     )
 
 
@@ -866,15 +858,13 @@ def _hwp5_bytes(archive_bytes: bytes) -> bytes:
     nothing had read.
     """
 
-    import io
-    import zipfile
-
     from ..hwp5 import package as hwp5_reader
+    from ..opc.security import ArchiveReader
     from ..hwp5.errors import Hwp5Error
     from ..hwp5.writer import write_hwp5
 
-    with zipfile.ZipFile(io.BytesIO(archive_bytes)) as archive:
-        files = {name: archive.read(name) for name in archive.namelist() if not name.endswith("/")}
+    with ArchiveReader(archive_bytes) as archive:
+        files = archive.read_all()
     data = write_hwp5(files)
     try:
         hwp5_reader.convert(data)
@@ -929,15 +919,18 @@ def to_bytes(
     _judge_target(doc, None, format)
     _refuse_unlinked_master_pages(doc)
     _refuse_unanchored_memos(doc)
-    moved = _move_section_properties_to_first(doc)
+    state = _package_state(doc)
+    baselines = _save_baselines(doc)
     try:
+        _mark_changed_parts(doc._root, doc._package)  # before the checks that look at changed parts only
         _run_pre_save_validation(doc)
         _check_what_hancom_reads_differently(doc)
         archive_bytes, measurement, _open_safety = _build_measured(doc, reset_dirty=False)
         _resolve_grade(mode, fallback, measurement)
         data = _hwp5_bytes(archive_bytes) if format == "hwp" else archive_bytes
     except BaseException:
-        _put_moved_sections_back(doc, moved)  # refused: the document is as it was before the call
+        _restore_package_state(doc, state)  # refused: the package holds what it held before the call
+        _restore_save_baselines(baselines)
         raise
     # Bytes handed back are not a save: the preservation baseline stays the file last opened or saved,
     # so the next save's receipt still names what changed since then (through 7.0.3 it moved here).
@@ -976,7 +969,7 @@ def _to_bytes_raw(
     When ``reset_dirty`` is ``False``, the document remains marked as
     modified after the archive snapshot is generated.
     """
-    updates = doc._root.serialize()
+    updates = _serialize(doc)
     if updates:
         for part_name, payload in updates.items():
             _set_serialized_part(doc._package, part_name, payload)
@@ -999,11 +992,52 @@ def _to_bytes_raw(
 def _to_bytes_for_validation(doc: "HwpxDocument") -> bytes:
     """Serialize current state for document validation without handing bytes to callers."""
 
-    updates = doc._root.serialize()
-    return doc._package._save_bytes_unchecked(
-        updates,
-        _unchecked_token=_UNCHECKED_SAVE_TOKEN,
-    )
+    # taken before the serialization, which may write an edited manifest tree into the package
+    state = _package_state(doc)
+    baselines = _save_baselines(doc)
+    try:
+        updates = _serialize(doc)
+        return doc._package._save_bytes_unchecked(
+            updates,
+            _unchecked_token=_UNCHECKED_SAVE_TOKEN,
+        )
+    finally:
+        # A validation reads the document: the package keeps the parts it held (#902), and what a
+        # save compares the trees with stays as it was, so the next save still finds the edits.
+        _restore_package_state(doc, state)
+        _restore_save_baselines(baselines)
+
+
+def _save_baselines(doc: "HwpxDocument") -> list[tuple[Any, str, Any]]:
+    """What a save compares the trees with (:func:`_mark_changed_parts`): the digest of each part as
+    last written, and of the manifest tree, as they are now."""
+
+    from .._checkpoint import _parts
+
+    held: list[tuple[Any, str, Any]] = [(part, "_written_tree", getattr(part, "_written_tree", None)) for part in _parts(doc._root)]
+    held.append((doc._package, "_manifest_tree_written", getattr(doc._package, "_manifest_tree_written", None)))
+    return held
+
+
+def _restore_save_baselines(held: list[tuple[Any, str, Any]]) -> None:
+    for owner, name, value in held:
+        try:
+            setattr(owner, name, value)
+        except AttributeError:  # an object that takes no such attribute
+            pass
+
+
+def _package_state(doc: "HwpxDocument") -> Any:
+    """What a save or a validation may change in the document's package (``None`` for a package
+    without :meth:`~hwpx.opc.package.HwpxPackage._snapshot_state`)."""
+
+    snapshot = getattr(doc._package, "_snapshot_state", None)
+    return None if snapshot is None else snapshot()
+
+
+def _restore_package_state(doc: "HwpxDocument", state: Any) -> None:
+    if state is not None:
+        doc._package._restore_state(state)
 
 
 def _set_serialized_part(package: Any, part_name: str, payload: bytes) -> None:
@@ -1039,3 +1073,65 @@ def _mark_save_clean(doc: "HwpxDocument", *, published: bool = True, declared: "
     adopt = getattr(package, "_adopt_last_archive", None)
     if adopt is not None:
         adopt()
+
+
+def _serialize(doc: "HwpxDocument") -> dict[str, bytes]:
+    """``doc._root.serialize()``, after every part whose tree differs from what it was read (or last
+    written) as is marked changed: an edit through ``.element`` or any ``lxml`` element of a part is
+    saved like one through the API, which marks its part itself. It runs before the save's own
+    normalizations, so a part the caller left alone is still not written. What a low-level
+    ``package.set_part`` put in the package is not taken for an edit of the tree."""
+
+    _mark_changed_parts(doc._root, doc._package)
+    updates = doc._root.serialize()
+    from .._checkpoint import _parts
+    from lxml import etree  # type: ignore[reportAttributeAccessIssue]  # lxml has no complete bundled typing
+
+    if getattr(doc._root, "_manifest_path", None) in updates:  # the tree as written: no edit of it pending
+        package = doc._package
+        tree = getattr(package, "_manifest_tree", None)
+        if tree is not None:
+            package._manifest_tree_written = _tree_digest(tree)
+    for part in _parts(doc._root):
+        element = getattr(part, "_element", None)
+        if getattr(part, "part_name", None) in updates and isinstance(element, etree._Element):
+            part._written_tree = _tree_digest(element)
+    return updates
+
+
+def _mark_changed_parts(root: Any, package: Any) -> None:
+    from lxml import etree  # type: ignore[reportAttributeAccessIssue]  # lxml has no complete bundled typing
+
+    from .._checkpoint import _parts
+    from ..opc.xml_utils import parse_xml
+
+    opened = getattr(package, "_opened_members", None) or {}
+    # the manifest: the package writes its tree, with the metadata spliced in, when it was edited
+    edited = getattr(package, "_manifest_tree_edited", None)
+    if not getattr(root, "_manifest_dirty", False) and edited is not None and edited():
+        package._persist_manifest_tree()
+    for part in _parts(root):
+        element = getattr(part, "_element", None)
+        name = getattr(part, "part_name", None)
+        if part.dirty or not isinstance(element, etree._Element) or not name:
+            continue
+        written = getattr(part, "_written_tree", None)
+        if written is None:
+            data = opened.get(name)
+            if not isinstance(data, bytes):
+                if not package.has_part(name):
+                    continue
+                data = package.read(name)
+            try:
+                written = _tree_digest(parse_xml(data))
+            except (etree.XMLSyntaxError, ValueError, KeyError):  # bytes it cannot read: nothing to compare with
+                continue
+            part._written_tree = written
+        if written != _tree_digest(element):
+            part.mark_dirty()
+
+
+def _tree_digest(element: Any) -> bytes:
+    from lxml import etree  # type: ignore[reportAttributeAccessIssue]  # lxml has no complete bundled typing
+
+    return hashlib.blake2b(etree.tostring(element), digest_size=16).digest()

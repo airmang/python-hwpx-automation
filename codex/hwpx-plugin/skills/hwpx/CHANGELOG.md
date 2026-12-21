@@ -2,6 +2,53 @@
 
 ## [Unreleased]
 
+- Claude 번들의 동봉 엔진에서 채팅이 쓰지 않는 모듈을 더 뺐습니다: MCP 서버 전용 모델·계획 처리, `minimal` 프로필과 로컬
+  모델용 `office.compact`, 내부 시각 QA·벤치마크, PyInstaller 훅. 엔진 7.3.2/8.3.2로 만든 번들이 497개 파일이 되어 여유
+  검사(512개 한도에서 32개)에 걸렸고, 배포된 번들이 7.1.0/8.1.0에 머물러 있었습니다. MCP 서버는 PyPI의 패키지를 쓰므로 도구는
+  그대로입니다.
+
+## [8.3.2] - 2026-12-21
+
+- `references/workflows-pii.md`: `scan_personal_info`가 넣은 사진에 남은 위치(GPS) 태그의 유무를 `imageMetadata`로 알리는
+  것을 적었습니다(python-hwpx-automation #363). 도구 계약은 그대로입니다.
+- Claude Code 번들이 잠긴 런타임 대신 번들 런처 `scripts/hwpx_launch.py`로 서버를 띄웁니다. 런처는 `server/pyproject.toml`에
+  적힌 조합 이상, 같은 메이저 안의 최신 python-hwpx·python-hwpx-automation을 `uv tool run`으로 실행하고, 하루에 한 번
+  (`HWPX_STACK_UPDATE_INTERVAL_HOURS`) 뒤에서 새 판을 받아 둡니다. 시작은 네트워크를 기다리지 않습니다. 전에는 엔진이
+  `server/uv.lock`에 잠겨 있어서, 자동 업데이트가 기본으로 꺼진 Claude Code와 갱신 명령이 없는 Antigravity CLI에서는 설치한
+  날의 엔진이 그대로 남았습니다. `HWPX_STACK_CHANNEL=verified`는 전처럼 잠긴 조합을 `uv run --frozen`으로 실행하고,
+  `HWPX_STACK_AUTO_UPDATE=0`은 뒤에서 받는 일을 끕니다. Windows·macOS·Linux에서 같은 파이썬 런처가 돕니다(`bash` 불필요).
+- Claude 플러그인 디렉터리용 잠긴 시작 설정은 `packaging/templates/claude-directory.mcp.json`에 남깁니다. 디렉터리 심사는
+  받는 패키지를 모두 고정하도록 요구하므로, 디렉터리용 빌드는 `.mcp.json`을 이 파일로 바꿉니다. Hermes 카탈로그용 번들도
+  카탈로그 규칙 때문에 잠긴 런타임을 그대로 씁니다.
+- 스킬 안내: `mcp_server_health`의 `stackUpdate.bundleBehind`가 있으면 번들 갱신 명령을 한 번 안내합니다.
+- 플러그인 판이 8.3.2가 됩니다. 같은 판의 python-hwpx-automation(8.3.2)과 python-hwpx 7.3.1을 검증 좌표로 삼고, 도구 계약과
+  계약 해시(`4e596c1766fce332`)는 그대로입니다. 재생 프로필 `current-8.3.2`를 더합니다.
+- 미리보기의 빈칸 밑줄 폭을 한/글에 맞추고, 도구 바인딩을 MCP SDK 없이 읽을 수 있습니다(자세한 것은 python-hwpx-automation 8.3.2
+  변경 기록).
+- Claude 번들을 다시 만들 수 있습니다. 8.2.0~8.3.1 엔진으로는 번들을 만들 수 없어 번들이 8.1.0에 머물렀습니다. 번들은 이제 발행
+  직후와 매일 PyPI의 최신 python-hwpx·python-hwpx-automation을 따라갑니다.
+
+## [8.3.1] - 2026-12-09
+
+- 플러그인 판이 8.3.1이 됩니다. 같은 판의 python-hwpx-automation(8.3.1)과 python-hwpx 7.3.1을 검증 좌표로 삼고, 도구 계약과
+  계약 해시(`4e596c1766fce332`)는 그대로입니다. 재생 프로필 `current-8.3.1`을 더합니다.
+- 레이아웃 미리보기가 공백·도형 기호를 한/글의 폭으로 그리고 자간·형광펜·글자처럼 취급한 개체의 자리를 반영합니다(자세한 것은
+  python-hwpx-automation 8.3.1 변경 기록).
+
+## [8.3.0] - 2026-12-09
+
+- 플러그인 판이 8.3.0이 됩니다. 같은 판의 python-hwpx-automation(8.3.0)과 python-hwpx 7.3.1을 검증 좌표로 삼고, 도구 계약과
+  계약 해시(`4e596c1766fce332`)는 그대로입니다. 재생 프로필 `current-8.3.0`을 더합니다.
+- 번들 런처의 잠금(설치·갱신)과 빌드 폴더가 한 소유 규칙을 따른다: 주인은 기록한 pid의 프로세스가 기록한 시각에 시작한 채로
+  살아 있는 동안만 쥔다. 시스템이 그 pid를 다른 프로세스에 다시 준 잠금은 곧바로 되찾고(전에는 2분 기다리다 실패), 살아 있는 주인은
+  설치가 얼마나 걸리든 기다린다. 강제 종료된 프로세스가 남긴 빌드 폴더는 다음 시작이 지우고, 갱신 작업이 TERM·INT로 멈춰도 자기 빌드
+  폴더를 남기지 않는다. `HWPX_STACK_UPDATE_INTERVAL_HOURS=08`도 8시간으로 읽는다. 종류 시험은 `tests/test_launcher_ownership.py`.
+
+## [8.2.0] - 2026-12-08
+
+- 플러그인 판이 8.2.0이 됩니다. 같은 판의 python-hwpx-automation(8.2.0)과 python-hwpx 7.2.1을 검증 좌표로 삼고, 도구 계약과
+  계약 해시(`4e596c1766fce332`)는 그대로입니다. 재생 프로필 `current-8.2.0`을 더합니다.
+
 ## [8.1.0] - 2026-12-03
 
 - 플러그인 판이 8.1.0이 됩니다. 같은 판의 python-hwpx-automation(8.1.0)과 python-hwpx 7.1.0을 검증 좌표로 삼고, 도구 계약

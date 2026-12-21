@@ -18,10 +18,10 @@ import stat
 import zipfile
 from collections import Counter
 from dataclasses import dataclass
-from io import BytesIO
 from pathlib import Path
 from typing import Annotated, Any, Callable, Literal, TypeAlias
 
+from hwpx.opc.security import ArchiveReader, HwpxSecurityError
 from hwpx_automation.office.agent import (
     MIXED_FORM_COMPILED_PLAN_SCHEMA,
     MIXED_FORM_PLAN_SCHEMA,
@@ -980,18 +980,16 @@ def _member_diff(
     allowed_changed_members: set[str] | None = None,
 ) -> dict[str, Any]:
     try:
-        with (
-            zipfile.ZipFile(BytesIO(before)) as old_zip,
-            zipfile.ZipFile(BytesIO(after)) as new_zip,
-        ):
+        # One budget per archive (core ArchiveReader): the guard once, then every read counted.
+        with ArchiveReader(before) as old_zip, ArchiveReader(after) as new_zip:
             old_infos: dict[str, list[zipfile.ZipInfo]] = {}
             new_infos: dict[str, list[zipfile.ZipInfo]] = {}
-            for info in old_zip.infolist():
+            for info in old_zip.zipfile.infolist():
                 old_infos.setdefault(info.filename, []).append(info)
-            for info in new_zip.infolist():
+            for info in new_zip.zipfile.infolist():
                 new_infos.setdefault(info.filename, []).append(info)
-            old_counts = Counter(info.filename for info in old_zip.infolist())
-            new_counts = Counter(info.filename for info in new_zip.infolist())
+            old_counts = Counter(info.filename for info in old_zip.zipfile.infolist())
+            new_counts = Counter(info.filename for info in new_zip.zipfile.infolist())
             old_names = set(old_counts)
             new_names = set(new_counts)
             shared = sorted(old_names & new_names)
@@ -1067,7 +1065,7 @@ def _member_diff(
                 "beforeMemberCount": sum(old_counts.values()),
                 "afterMemberCount": sum(new_counts.values()),
             }
-    except (OSError, zipfile.BadZipFile) as exc:
+    except (OSError, zipfile.BadZipFile, HwpxSecurityError) as exc:
         return {
             "ok": False,
             "status": "unavailable",

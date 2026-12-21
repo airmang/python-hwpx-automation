@@ -30,6 +30,7 @@ from .path import (
     parse_path,
     text_segment,
 )
+from ...masking import masked_cut
 from .query import QueryRecord as _QueryRecord
 from .query import QueryResult, evaluate_selector, parse_selector
 from .story import (
@@ -68,7 +69,7 @@ def _local_name(element: Any) -> str:
 def _bounded_text(value: object, *, limit: int = 512) -> str:
     limit = min(limit, MAX_TEXT_CHARS)
     text = str(value or "")
-    return text if len(text) <= limit else text[: limit - 1] + "…"
+    return text if len(text) <= limit else masked_cut(text, limit - 1) + "…"
 
 
 def _mm(value: object) -> float | None:

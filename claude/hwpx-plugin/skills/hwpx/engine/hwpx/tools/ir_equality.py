@@ -15,12 +15,15 @@ namespace-prefix spelling. Only meaning-bearing content sequence is compared.
 
 from __future__ import annotations
 
-import io
 import re
 import xml.etree.ElementTree as ET
-import zipfile
 from dataclasses import dataclass
-from ..opc.security import _parse_xml_stdlib, guard_xml_bytes, guard_xml_depth, guard_zip_file, read_member
+from ..opc.security import (
+    ArchiveReader,
+    _parse_xml_stdlib,
+    guard_xml_bytes,
+    guard_parsed_tree,
+)
 
 __all__ = [
     "IrEqualityReport",
@@ -83,7 +86,7 @@ def project_section_xml(xml: str | bytes) -> list:
         # declaration check reads the same text.
         guard_xml_bytes(xml.encode("utf-8"))
         root = ET.fromstring(xml)
-        guard_xml_depth(root)
+        guard_parsed_tree(root)
     else:
         root = _parse_xml_stdlib(xml, parse_error=True)
     paras: list = []
@@ -98,14 +101,14 @@ def project_section_xml(xml: str | bytes) -> list:
 def project_document(data: bytes) -> list:
     """Project a whole HWPX byte blob: paragraphs across all sections in order."""
     projection: list = []
-    with zipfile.ZipFile(io.BytesIO(data)) as archive:
-        guard_zip_file(archive)
+    with ArchiveReader(data) as archive:
         names = sorted(
-            (n for n in archive.namelist() if _SECTION_RE.match(n)),
+            (n for n in archive.names() if _SECTION_RE.match(n)),
             key=lambda n: int(_SECTION_RE.match(n).group(1)),
         )
         for name in names:
-            projection.extend(project_section_xml(read_member(archive, name)))
+            payload = archive.read(name)
+            projection.extend(project_section_xml(payload))
     return projection
 
 

@@ -8,12 +8,14 @@ import io
 from datetime import datetime
 import os
 import logging
+import weakref
 
 from os import PathLike
 from typing import (
     TYPE_CHECKING,
     Any,
     BinaryIO,
+    Literal,
     Mapping,
     cast,
 )
@@ -33,6 +35,7 @@ from .opc.package import (
     structure_errors,
 )
 from .oxml.namespaces import register_owpml_namespaces
+from ._checkpoint import remember_document
 from .oxml._document_primitives import IdSource, keep_ids_clear_of
 from .oxml.table_sizes import new_table_width
 from .mutation_report import Fallback, Mode, MutationReport
@@ -112,6 +115,9 @@ class HwpxDocument(metaclass=_DocumentType):
     ):
         self._package = package
         self._root = root
+        # the guard of a public call made on one of the document's objects finds the document from it
+        root._facade = weakref.ref(self)  # type: ignore[attr-defined]  # set here, read by the guard
+        remember_document(root)
         # doc.package.save writes the package alone: it asks the document what it has not put in yet.
         _persistence.watch_package_saves(self)
         self._managed_resources = list(managed_resources)
@@ -165,6 +171,8 @@ class HwpxDocument(metaclass=_DocumentType):
         *,
         seed: int | None = None,
         now: datetime | None = None,
+        password: str | None = None,
+        on_conversion_loss: Literal["report", "error"] = "report",
     ) -> "HwpxDocument":
         """Open *source* and return a :class:`HwpxDocument` instance.
 
@@ -177,6 +185,20 @@ class HwpxDocument(metaclass=_DocumentType):
         편집을 하면 같은 바이트가 나온다. 파일에 이미 있는 값은 바꾸지 않는다.
         이 값은 이 문서에만 쓰인다: 함께 열린 다른 문서는 이 seed 를 쓰지 않고,
         이 문서의 결과를 바꾸지도 않는다.
+
+        ``password=`` 는 문서 암호가 걸린 HWPX 를 연다(선택 설치
+        ``pip install "python-hwpx[crypto]"`` 가 필요하다). 열 때 메모리에서 풀고, 그 뒤로는
+        보통 문서와 같다. 이 문서를 저장한 파일에는 **암호가 걸리지 않는다**: 저장할 때 그렇게
+        경고하고, 암호가 걸린 원본 경로에는 쓰지 않는다(``save-over-password-source``). 암호가
+        걸리지 않은 문서에서는 무시한다. 배포용 문서와 ``.hwp`` 는 암호로 열지 못한다.
+
+        ``.hwp`` 는 열 때 HWPX 문서 모델로 **변환**된다. 옮기지 못한 내용은
+        :attr:`conversion_report` (``unconverted``·``dropped``·``damaged``)에 남고, 그 뒤의
+        ``save(mode="patch", fallback="error")`` 는 변환된 문서를 기준으로 검사하므로 성공해도
+        ``.hwp`` 원본이 다 보존됐다는 뜻이 아니다. ``dropped`` 는 경고도 내지 않는다.
+        ``on_conversion_loss="error"`` 를 주면 옮기지 못한 내용이나 손상 흔적이 하나라도 있을 때
+        문서를 열지 않고 ``Hwp5Error`` (``hwp5-conversion-loss``)를 낸다. 기본값 ``"report"`` 는
+        열고 보고서에 남긴다. ``.hwp`` 가 아닌 입력에서는 이 인자가 아무 일도 하지 않는다.
 
         Raises:
             FileNotFoundError: 경로에 파일이 없다. 그 밖의 ``OSError``(권한 등)도
@@ -194,8 +216,19 @@ class HwpxDocument(metaclass=_DocumentType):
                   rootfile 같은 필수 구성이 없다.
             HwpxSecurityError: 항목 수·크기·압축률이 안전 상한을 넘는다
                 (``ValueError`` 계열).
+            HwpxEncryptionError: ``password=`` 로 열지 못했다(``ValueError`` 계열).
+                암호가 틀리면 ``open-password-wrong``, ``cryptography`` 가 없으면
+                ``open-crypto-missing``, 읽지 못하는 암호화 방식이면
+                ``open-encryption-unsupported``.
             Hwp5Error: ``.hwp`` 입력이 손상됐거나 암호·배포용·DRM 문서다.
+                ``on_conversion_loss="error"`` 일 때 변환이 빠뜨린 내용이 있으면
+                ``hwp5-conversion-loss`` (``context`` 에 ``unconverted``·``dropped``·``damaged``).
         """
+        if on_conversion_loss not in ("report", "error"):
+            raise HwpxValueError(
+                f"on_conversion_loss 는 'report' 나 'error' 여야 합니다 — {on_conversion_loss!r}.",
+                code="document-on-conversion-loss-invalid",
+            )
         id_source = cls._id_source_for(seed, now, "open")
         if isinstance(source, HwpxPackage):
             with structure_errors():
@@ -210,12 +243,12 @@ class HwpxDocument(metaclass=_DocumentType):
             open_source = stream
             internal_resources.append(stream)
         if HwpxPackage._leading_bytes(cast(Any, open_source), 8) == HwpxPackage.OLE2_MAGIC:
-            converted = cls._open_hwp5(open_source)
+            converted = cls._open_hwp5(open_source, on_conversion_loss=on_conversion_loss)
             converted._install_id_source(id_source, opened=True)
             return converted
         # HwpxPackage/ZipFile accepts os.PathLike at runtime; its narrower
         # compatibility annotation intentionally remains frozen.
-        package = HwpxPackage.open(cast(Any, open_source))
+        package = HwpxPackage.open(cast(Any, open_source), password=password)
         with structure_errors():
             root = HwpxOxmlDocument.from_package(package)
         document = cls(package, root, managed_resources=tuple(internal_resources))
@@ -223,12 +256,12 @@ class HwpxDocument(metaclass=_DocumentType):
         return document
 
     @classmethod
-    def _open_hwp5(cls, source: Any) -> "HwpxDocument":
+    def _open_hwp5(cls, source: Any, *, on_conversion_loss: str = "report") -> "HwpxDocument":
         """Convert an HWP 5.0 (``.hwp``) file into the HWPX document model."""
 
         import warnings
 
-        from .hwp5.errors import Hwp5ConversionReport, Hwp5ConversionWarning
+        from .hwp5.errors import Hwp5ConversionReport, Hwp5ConversionWarning, conversion_loss
         from .hwp5.package import MAX_FILE_BYTES, convert, to_hwpx_bytes
 
         # One byte past the limit is enough for convert() to refuse the file.
@@ -239,6 +272,12 @@ class HwpxDocument(metaclass=_DocumentType):
             source.seek(0)
             data = source.read(MAX_FILE_BYTES + 1)
         converted = convert(data)
+        if on_conversion_loss == "error":
+            found = Hwp5ConversionReport.of(
+                converted.report.unconverted, converted.report.dropped, converted.report.damaged
+            )
+            if found.has_loss:
+                raise conversion_loss(found)
         package = HwpxPackage.open(to_hwpx_bytes(converted.files))
         package._source_archive = None  # converted, not opened from an HWPX file: no records to keep
         root = HwpxOxmlDocument.from_package(package)
@@ -848,7 +887,9 @@ class HwpxDocument(metaclass=_DocumentType):
         anything is added. ``None`` leaves each as a new table has it: set as a character, unless its
         rows alone are already taller than the page body, when it becomes a flowing table (Hancom
         never splits a table set as a character). A table that grows past a page once its cells are
-        filled stays as it is: ``doc.add_table(..., treat_as_char=False)`` lets it run across pages.
+        filled stays as it is and ``doc.save()`` warns about it: ``doc.tables.fix_page_overflow(scope="edited")``
+        lets it run across pages, and ``doc.add_table(..., treat_as_char=False)`` makes it a flowing
+        table from the start.
 
         *in_margins* (:class:`~hwpx.objects.CellMargins`, HWPUNIT) sets the table's inner cell margins
         and every cell's ``hp:cellMargin`` (``table.set_in_margins``), checked first.
@@ -927,6 +968,7 @@ class HwpxDocument(metaclass=_DocumentType):
         height: int | None = None,
         width_mm: float | None = None,
         height_mm: float | None = None,
+        keep_aspect: bool = False,
         alignment: Alignment | str | None = None,
         brightness: int = 0,
         contrast: int = 0,
@@ -944,6 +986,12 @@ class HwpxDocument(metaclass=_DocumentType):
         char_pr_id_ref: str | int | None = None,
     ) -> Picture:
         """Embed image data and place a picture object in a new paragraph.
+
+        With ``keep_aspect=True``, give a width or a height (HWPUNIT or mm) to scale a PNG, JPEG, GIF,
+        BMP or TIFF by its pixel ratio. With neither, the width is 14400 HWPUNIT. Passing both dimensions,
+        specifying a zero size or using an image with unreadable dimensions raises ``HwpxValueError``
+        (``media-picture-aspect``). By default an omitted height follows the PNG dimensions or falls back
+        to the width with a ``UserWarning``.
 
         *alignment* (``LEFT``, ``CENTER`` or ``RIGHT``) places the picture in its line. *brightness* and
         *contrast* (-100 to 100), *effect* (``REAL_PIC``, ``GRAY_SCALE`` or ``BLACK_WHITE``) and *alpha*
@@ -967,6 +1015,7 @@ class HwpxDocument(metaclass=_DocumentType):
             height=height,
             width_mm=width_mm,
             height_mm=height_mm,
+            keep_aspect=keep_aspect,
             alignment=None if alignment is None else str(alignment),
             brightness=brightness,
             contrast=contrast,
@@ -1184,3 +1233,9 @@ class HwpxDocument(metaclass=_DocumentType):
 # The guide for 6.x names 7.0 renamed or removed on the model and value-type classes
 # (hwpx._removed_names): the classes all exist once this module has loaded.
 _install_removed_name_hints()
+
+
+# Every public call that writes puts the document back when it is refused (hwpx._write_guard).
+from ._write_guard import install as _install_write_guard  # noqa: E402
+
+_install_write_guard()

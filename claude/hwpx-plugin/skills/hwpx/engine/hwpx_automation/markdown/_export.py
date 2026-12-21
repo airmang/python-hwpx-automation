@@ -805,7 +805,7 @@ def _html_table_to_md(tbl, grid, rows, cols, caption_text, doc, mapping, depth: 
                     attrs.append(f'rowspan="{rowspan}"')
                 attr_s = (" " + " ".join(attrs)) if attrs else ""
                 content = _cell_to_md(pos.cell, doc, mapping, depth + 1, notes_out)
-                tag = "th" if r == 0 else "td"
+                tag = "th" if r == 0 or pos.cell.is_header else "td"
                 out.append(f"<{tag}{attr_s}>{content}</{tag}>")
             out.append("</tr>")
         out.append("</table>")

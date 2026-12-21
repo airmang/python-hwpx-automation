@@ -109,7 +109,13 @@ def _replace_in_one_paragraph(doc: Any, paragraph: Any, find_text: str, replace_
     return replaced
 
 
-def search_scope(doc: Any, text: str | None = None, match_case: bool = True) -> dict:
+def search_scope(
+    doc: Any,
+    text: str | None = None,
+    match_case: bool = True,
+    *,
+    text_transform: Any = None,
+) -> dict:
     """What :func:`find_in_doc` and :func:`replace_in_doc` look at, and what they leave.
 
     Both visit the body paragraphs and the cells of the tables reached from them (``scanned``).
@@ -124,10 +130,18 @@ def search_scope(doc: Any, text: str | None = None, match_case: bool = True) -> 
         read_elements=located_paragraph_elements(doc),
         needle=text or None,
         match_case=match_case,
+        text_transform=text_transform,
     )
 
 
-def find_in_doc(doc: Any, text_to_find: str, match_case: bool = True, max_results: int = 50) -> dict:
+def find_in_doc(
+    doc: Any,
+    text_to_find: str,
+    match_case: bool = True,
+    max_results: int = 50,
+    *,
+    text_transform: Any = None,
+) -> dict:
     if text_to_find == "":
         raise ValueError("text_to_find는 빈 문자열일 수 없습니다.")
     matches: list[dict] = []
@@ -136,6 +150,8 @@ def find_in_doc(doc: Any, text_to_find: str, match_case: bool = True, max_result
     for resolved in iter_paragraph_locations(doc):
         location = resolved.location
         haystack_raw = resolved.paragraph.text or ""
+        if text_transform is not None:
+            haystack_raw = text_transform(haystack_raw)
         haystack = haystack_raw if match_case else haystack_raw.lower()
         cursor = 0
         while True:

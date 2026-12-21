@@ -23,12 +23,10 @@ edited many times.
 
 from __future__ import annotations
 
-import io
-import zipfile
 from dataclasses import dataclass
 
 from hwpx.document import HwpxDocument
-from ..opc.security import guard_zip_file, read_member
+from ..opc.security import ArchiveReader
 
 __all__ = [
     "IdempotenceReport",
@@ -47,6 +45,9 @@ class IdempotenceReport:
     removed_parts: tuple[str, ...] = ()
 
     def summary(self) -> str:
+        """One line saying whether saving again gave the same parts, and which parts changed, were added or were removed
+        when it did not."""
+
         if self.ok:
             return "idempotent: re-save reproduced identical part contents"
         bits: list[str] = []
@@ -59,6 +60,8 @@ class IdempotenceReport:
         return "non-idempotent: " + "; ".join(bits)
 
     def to_dict(self) -> dict[str, object]:
+        """This value as a plain ``dict``, for JSON output."""
+
         return {
             "ok": self.ok,
             "changed_parts": list(self.changed_parts),
@@ -76,16 +79,13 @@ def _part_contents(data: bytes) -> tuple[dict[str, bytes], list[str]]:
     them as a divergence rather than ignore them.
     """
 
-    contents: dict[str, bytes] = {}
-    duplicates: list[str] = []
-    with zipfile.ZipFile(io.BytesIO(data)) as archive:
-        guard_zip_file(archive)
-        for info in archive.infolist():
-            name = info.filename
-            if name in contents:
-                duplicates.append(name)
-            contents[name] = read_member(archive, info)
-    return contents, duplicates
+    with ArchiveReader(data) as archive:
+        contents = archive.read_all()
+        # Directory entries hold nothing, but an extra or missing one is still a difference.
+        for info in archive.zipfile.infolist():
+            if info.is_dir():
+                contents.setdefault(info.filename, b"")
+        return contents, list(archive.duplicates)
 
 
 def check_idempotent_pair(first: bytes, second: bytes) -> IdempotenceReport:

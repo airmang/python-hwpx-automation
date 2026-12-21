@@ -26,13 +26,16 @@ from __future__ import annotations
 
 import html
 import re
+import xml.etree.ElementTree as ET
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Iterable, Mapping, Sequence
 
-from .errors import HwpxError, HwpxTypeError
-from .oxml.table_sizes import COLUMN_FLOOR_EXTRA, GridPositions, effective_cell_margin_source
-from .opc.security import guard_zip_file, read_member, read_zip_members
+from . import _xml_text as xt
+from .errors import HwpxError, HwpxTypeError, HwpxValueError
+from .oxml.table_sizes import (COLUMN_FLOOR_EXTRA, MAX_TABLE_GRID_POSITIONS, GridPositions, check_copies,
+                                effective_cell_margin_source)
+from .opc.security import MAX_ZIP_MEMBER_BYTES, ArchiveReader
 from .mutation_report import MutationReport, project_byte_splice
 from .patch import (
     _RUN_OPEN_RE,
@@ -246,6 +249,81 @@ def _all_paragraph_spans(cell: bytes) -> list[tuple[int, int]]:
 _P_OPEN_TAG_RE = re.compile(rb"<(?P<prefix>(?:[A-Za-z_][\w.-]*:)?)p\b[^>]*>")
 
 
+def _reference_cell_edits(
+    cell: bytes, text: str, scope: Mapping[str, str], *, fit_runs: list[tuple[int, int]] | None,
+) -> tuple[list[tuple[int, int, bytes]], str] | None:
+    """Share the range plan with TableCell, but splice the original bytes.
+
+    Only direct text and the edited paragraph's cache can change. In
+    particular, never reserialize a memo body or shrink text inside it.
+    """
+    from .opc.security import parse_xml_stdlib
+    from .oxml._reference_text import plan_cell_edit, refuse_range
+    from .oxml._document_primitives import _HP, _text_element_content
+
+    declarations = "".join(
+        f' xmlns{":" + key if key else ""}="{html.escape(uri, quote=True)}"' for key, uri in scope.items()
+    )
+    try:
+        root = parse_xml_stdlib(f"<root{declarations}>".encode() + cell + b"</root>")[0]
+    except ValueError as exc:
+        raise refuse_range() from exc
+    sublist = root.find(f"{_HP}subList")
+    if sublist is None:
+        raise refuse_range()
+    changes = plan_cell_edit(sublist, text, shrink=fit_runs is not None)
+    if changes is None:
+        return None
+    original = "\n".join(
+        "".join(_text_element_content(t) for t in para.findall(f"{_HP}run/{_HP}t"))
+        for para in sublist.findall(f"{_HP}p")
+    )
+    if not changes:
+        return [], original
+    # ET and the byte scanner both enumerate elements in start-tag order,
+    # including nested content. Latin-1 keeps string and byte offsets equal.
+    xml = cell.decode("latin-1")
+    spans: dict[ET.Element, tuple[int, int]] = {}
+    names = {mark.tag.rpartition("}")[2] for change in changes for _, mark in change.marks}
+    names.update(change.node.tag.rpartition("}")[2] for change in changes if change.side)
+    if fit_runs is not None:
+        names.add("run")
+    for name in sorted(names | {"t", "ctrl", "linesegarray"}):
+        nodes = [n for n in root.iter() if n.tag.rpartition("}")[2] == name]
+        offsets = xt.element_spans(xml, name)
+        if len(nodes) != len(offsets):
+            raise refuse_range()
+        spans.update(zip(nodes, offsets))
+    if fit_runs is not None:
+        for run in {change.run for change in changes if change.value}:
+            start, end = spans[run]
+            fit_runs.append((start, next(xt.iter_tags(xml, start, end)).end))
+    edits = []
+    for change in changes:
+        start, end = spans[change.node]
+        tag = next(xt.iter_tags(xml, start, end))
+        prefix = (tag.prefix + ":" if tag.prefix else "").encode("latin-1")
+        chunks = []
+        prev = 0
+        for offset, mark in change.marks:
+            chunks.append(_escaped_text(change.value[prev:offset], prefix))
+            chunks.append(cell[slice(*spans[mark])])
+            prev = offset
+        chunks.append(_escaped_text(change.value[prev:], prefix))
+        content = b"".join(chunks)
+        closing = b"</" + prefix + b"t>"
+        if change.side:
+            pos = start if change.side < 0 else end
+            edits.append((pos, pos, b"<" + prefix + b"t>" + content + closing))
+        elif tag.empty:
+            edits.append((tag.end - 2, tag.end, b">" + content + closing))
+        else:
+            edits.append((tag.end, cell.rindex(b"</", tag.end, end), content))
+    for cache in sublist.findall(f"{_HP}p/{_HP}linesegarray"):
+        edits.append((*spans[cache], b""))
+    return edits, original
+
+
 def _cell_text_edits(
     cell: bytes, text: str, shrink: tuple[str, str] | None, scope: Mapping[str, str] | None = None
 ) -> tuple[list[tuple[int, int, bytes]], str | None]:
@@ -356,12 +434,17 @@ def _header_part_name(parts: Mapping[str, bytes]) -> str | None:
     return next((n for n in parts if n.endswith("header.xml")), None)
 
 def _charpr_height(header: bytes, cid: str) -> int | None:
-    m = re.search(rb'<(?:[A-Za-z_][\w.-]*:)?charPr\b[^>]*?\bid="' + re.escape(cid.encode()) + rb'"[^>]*?\bheight="(\d+)"', header)
-    return int(m.group(1)) if m else None
+    """The ``height`` of charPr *cid*, its attributes in any order."""
+    text = header.decode("utf-8")
+    found = xt.find_element(text, "charPr", attribute=("id", cid))
+    if found is None:
+        return None
+    height = xt.attributes(text[found[0]:found[1]]).get("height", "")
+    return int(height) if height.isdigit() else None
 
 def _cell_run_charpr(cell: bytes) -> str | None:
-    m = re.search(rb'<(?:[A-Za-z_][\w.-]*:)?run\b[^>]*?\bcharPrIDRef="(\d+)"', cell)
-    return m.group(1).decode() if m else None
+    """The charPr of the first run of *cell* (comments and CDATA are not runs)."""
+    return next((run.char_pr for run in xt.runs(cell.decode("utf-8")) if run.char_pr is not None), None)
 
 _ATTR_RE = re.compile(rb'\b([A-Za-z_][\w.:-]*)="([^"]*)"')
 
@@ -397,32 +480,19 @@ def _iattr_value(attrs: Mapping[str, str], name: str) -> int:
 
 def _materialize_charpr(header: bytes, base_id: str, new_height: int, cache: dict[tuple[str, int], str]) -> tuple[bytes, str]:
     """Clone charPr *base_id* with *new_height*, append it to the charProperties
-    list (itemCnt bumped), return (new_header, new_charpr_id). Deduped via *cache*."""
+    list (itemCnt bumped), return (new_header, new_charpr_id). Deduped via *cache*.
+    A self-closing charPr is copied as it is, and a height it lacks is put in."""
     key = (base_id, new_height)
     if key in cache:
         return header, cache[key]
-    bid = re.escape(base_id.encode())
-    m = re.search(rb'<(?:[A-Za-z_][\w.-]*:)?charPr\b[^>]*?\bid="' + bid + rb'".*?</(?:[A-Za-z_][\w.-]*:)?charPr>', header, re.DOTALL)
-    if m is None:
-        m = re.search(rb'<(?:[A-Za-z_][\w.-]*:)?charPr\b[^>]*?\bid="' + bid + rb'"[^>]*/>', header)
-    if m is None:
-        raise KeyError(f"base charPr {base_id} not found")
-    ids = [int(x) for x in re.findall(rb'<(?:[A-Za-z_][\w.-]*:)?charPr\b[^>]*?\bid="(\d+)"', header)]
-    new_id = str((max(ids) + 1) if ids else 0)
-    clone = re.sub(rb'(\bid=")\d+(")', rb'\g<1>' + new_id.encode() + rb'\g<2>', m.group(0), count=1)
-    if re.search(rb'\bheight="\d+"', clone):
-        clone = re.sub(rb'(\bheight=")\d+(")', rb'\g<1>' + str(new_height).encode() + rb'\g<2>', clone, count=1)
-    close = re.search(rb'</(?:[A-Za-z_][\w.-]*:)?charProperties>', header)
-    if close is None:
-        raise KeyError("charProperties close tag not found")
-    header = header[:close.start()] + clone + header[close.start():]
-    header = re.sub(
-        rb'(<(?:[A-Za-z_][\w.-]*:)?charProperties\b[^>]*?\bitemCnt=")(\d+)(")',
-        lambda mm: mm.group(1) + str(int(mm.group(2)) + 1).encode() + mm.group(3),
-        header, count=1,
-    )
+
+    def resized(copy: str) -> str:
+        tag = next(xt.iter_tags(copy))
+        return xt.set_attribute(copy[:tag.end], "height", str(new_height)) + copy[tag.end:]
+
+    text, new_id = xt.clone_list_item(header.decode("utf-8"), "charProperties", "charPr", base_id, resized)
     cache[key] = new_id
-    return header, new_id
+    return text.encode("utf-8"), new_id
 
 def _shrunk_font_id(header: bytes, table_bytes: bytes, cell_bytes: bytes, text: str, target_lines: int,
                     min_font_pt: float, cache: dict[tuple[str, int], str]) -> tuple[bytes, str, str] | None:
@@ -503,6 +573,8 @@ class ResolvedCellTarget:
     col: int
 
     def to_dict(self) -> dict[str, Any]:
+        """This value as a plain ``dict``, for JSON output."""
+
         return {
             "sectionPath": self.section_path,
             "tableIndex": self.table_index,
@@ -575,12 +647,11 @@ class CellFillResult:
 def _norm_anchor(s: str) -> str:
     return re.sub(r"[\s\[\]().·,:/\-]+", "", str(s)).lower()
 
-_ANCHOR_T = re.compile(rb"<(?:[A-Za-z_][\w.-]*:)?t>(.*?)</(?:[A-Za-z_][\w.-]*:)?t>", re.DOTALL)
 _ANCHOR_TR = re.compile(rb"<(?:[A-Za-z_][\w.-]*:)?tr\b")
 
 def _text_of(chunk: bytes) -> str:
-    txt = "".join(m.group(1).decode("utf-8", "replace") for m in _ANCHOR_T.finditer(chunk))
-    return re.sub(r"<[^>]+>", "", txt)  # strip inline run markup (markpenEnd, tab, ...)
+    """The decoded text of the ``t`` elements in *chunk* (inline marks, tabs and comments left out)."""
+    return xt.text_of(chunk.decode("utf-8", "replace"))
 
 def _phys_row_count(table: bytes) -> int:
     return len(_ANCHOR_TR.findall(_mask_nested_tables(table[_open_tag_end(table):])))
@@ -744,16 +815,9 @@ def resolve_cell_target(
     """
 
     source_bytes = _read_source_bytes(source)
-    import io
-    import zipfile
 
-    with zipfile.ZipFile(io.BytesIO(source_bytes), "r") as archive:
-        guard_zip_file(archive)
-        parts = {
-            info.filename: read_member(archive, info)
-            for info in archive.infolist()
-            if not info.is_dir()
-        }
+    with ArchiveReader(source_bytes) as archive:
+        parts = archive.read_all()
 
     # _resolve_anchor_cells also accepts concrete coordinates.  A placeholder
     # text value is supplied only because its historical fill-cell record shape
@@ -835,11 +899,8 @@ def fill_cells(
         open_safety, _ = _finalize(source_bytes, output_path, source=source)
         return CellFillResult(source_bytes, (), (), (), True, "none", open_safety)
 
-    import io
-    import zipfile
-    with zipfile.ZipFile(io.BytesIO(source_bytes), "r") as zf:
-        guard_zip_file(zf)
-        parts = read_zip_members(zf)
+    with ArchiveReader(source_bytes) as zf:
+        parts = zf.read_all()
 
     # FR-002: resolve table/cell anchors to concrete (table_index,row,col) first.
     resolved_cells, anchor_skips = _resolve_anchor_cells(parts, cells)
@@ -901,16 +962,34 @@ def fill_cells(
             # wrap past it gets its run pointed at a smaller (materialised) charPr.
             shrink: tuple[str, str] | None = None
             target = mx or fit_max_lines
-            if target and header_xml is not None and text.strip():
+            reference_edits = None
+            fit_runs: list[tuple[int, int]] = []
+            if any(key in cell_bytes for key in (
+                b"fieldBegin", b"bookmark", b"markpen", b"insertBegin", b"insertEnd", b"deleteBegin", b"deleteEnd",
+            )):
+                try:
+                    reference_edits = _reference_cell_edits(
+                        cell_bytes, text, section_scope, fit_runs=fit_runs if target else None,
+                    )
+                except HwpxValueError as exc:
+                    skipped.append(CellSkipped(section_path, ti, row, col, exc.code))
+                    continue
+            if (reference_edits is None or fit_runs) and target and header_xml is not None and text.strip():
                 res = _shrunk_font_id(header_xml, table, cell_bytes, text, target, min_font_pt, charpr_cache)
                 if res is not None:
                     header_xml, base_id, new_id = res
                     header_changed = True
                     shrink = (base_id, new_id)
+                    if reference_edits is not None:
+                        for start, end in fit_runs:
+                            opening = cell_bytes[start:end].decode("latin-1")
+                            if xt.attributes(opening).get("charPrIDRef") == base_id:
+                                changed = xt.set_attribute(opening, "charPrIDRef", new_id)
+                                reference_edits[0].append((start, end, changed.encode("latin-1")))
             # Replace the WHOLE cell's own visible text with `text` (stale multi-line
             # template content — e.g. stacked 성취기준 codes — does not survive);
             # a nested table in the cell keeps its bytes (_cell_text_edits).
-            edits, first_orig = _cell_text_edits(cell_bytes, text, shrink, section_scope)
+            edits, first_orig = reference_edits or _cell_text_edits(cell_bytes, text, shrink, section_scope)
             if not edits:
                 continue
             span = (ts + cell.start, ts + cell.end)
@@ -1268,7 +1347,7 @@ def _collapse_zone_line(prefix: str, axis: str, removed: int) -> str:
         start, end = _si(zone, "cellzone", f"start{axis}Addr"), _si(zone, "cellzone", f"end{axis}Addr")
         if start is None or end is None:
             return zone
-        start = start - 1 if start > removed else start
+        start = start - 1 if start >= removed and start > 0 else start
         end = max(end - 1 if end >= removed and end > 0 else end, start)
         return _ss(_ss(zone, "cellzone", f"start{axis}Addr", start), "cellzone", f"end{axis}Addr", end)
 
@@ -1350,6 +1429,33 @@ def _delete_rows(table: str, del_rows: Iterable[int]) -> str:
     return _rebuild(_drop_zone_lines(prefix, "Row", del_rows), rows, suffix, rowcnt=len(rows))
 
 
+def _reorder_zone_rows(prefix: str, order: Sequence[int]) -> str:
+    """Remap ``hp:cellzone`` row addresses under row permutation *order*.
+
+    Raises :class:`TableStructureError` (a :class:`ValueError`) if *order*
+    splits any contiguous ``hp:cellzone`` across non-adjacent rows.
+    """
+    new_row = {src: dest for dest, src in enumerate(order)}
+
+    def remap(match: re.Match[str]) -> str:
+        zone = match.group(0)
+        start = _si(zone, "cellzone", "startRowAddr")
+        end = _si(zone, "cellzone", "endRowAddr")
+        if start is None or end is None:
+            return zone
+        if not (0 <= start <= end < len(order)):
+            return zone
+        dests = sorted(new_row[r] for r in range(start, end + 1))
+        if dests[-1] - dests[0] + 1 != len(dests):
+            raise TableStructureError(
+                f"reorder_rows: order {list(order)} splits cellzone rows {start}..{end}"
+            )
+        zone = _ss(zone, "cellzone", "startRowAddr", dests[0])
+        return _ss(zone, "cellzone", "endRowAddr", dests[-1])
+
+    return re.sub(r"<hp:cellzone\b[^>]*>", remap, prefix)
+
+
 def _reorder_rows(table: str, order: Sequence[int]) -> str:
     """물리 행 재배열 — 편집기 [표>정렬…] 대응의 엔진 프리미티브.
 
@@ -1371,6 +1477,7 @@ def _reorder_rows(table: str, order: Sequence[int]) -> str:
                 raise TableStructureError(
                     "reorder_rows: vertical merge (rowSpan>1) present — refuse"
                 )
+    prefix = _reorder_zone_rows(prefix, order)
     new_rows = [
         _map_cells(rows[src], lambda tc, dest=dest: _ss(tc, "cellAddr", "rowAddr", dest))
         for dest, src in enumerate(order)
@@ -1446,7 +1553,7 @@ def _split_cell_vertical(table: str, row: int, col: int, sizes: Sequence[int], *
             raise TableStructureError("split_cell_vertical: boundary beyond table rows")
         new_tc = _ss(target, "cellSpan", "rowSpan", sizes[i])
         new_tc = _ss(new_tc, "cellAddr", "rowAddr", boundary)
-        new_tc = _PARA_ID_RE.sub(fresh_id, _empty_cell_like(new_tc))
+        new_tc = _PARA_ID_RE.sub(fresh_id, _empty_split_part(new_tc))
         rows[boundary] = _insert_tc_in_order(rows[boundary], new_tc, col)
     out = _rebuild(prefix, rows, suffix)
     _validate_or_raise(out)
@@ -1514,7 +1621,7 @@ def _split_cell_columns(table: str, row: int, col: int, parts: int, fresh_id: Ca
             return _ss(tc, "cellSpan", "colSpan", index[lines[start + span]] - index[lines[start]])
         pieces = []
         for part in range(parts):
-            piece = _drop_line_caches(tc) if part == 0 else _PARA_ID_RE.sub(fresh_id, _empty_cell_like(tc))
+            piece = _drop_line_caches(tc) if part == 0 else _PARA_ID_RE.sub(fresh_id, _empty_split_part(tc))
             piece = _ss(piece, "cellAddr", "colAddr", index[cuts[part]])
             piece = _ss(piece, "cellSpan", "colSpan", index[cuts[part + 1]] - index[cuts[part]])
             pieces.append(_ss(piece, "cellSz", "width", sizes[part]))
@@ -1561,7 +1668,7 @@ def _split_cell_rows(table: str, row: int, col: int, parts: int, fresh_id: Calla
     opening = re.match(r"<hp:tr\b[^>]*>", rows[last])
     new_rows[last + 1:last + 1] = [(opening.group(0) if opening else "<hp:tr>") + "</hp:tr>"] * added
     for part in range(1, parts):
-        piece = _PARA_ID_RE.sub(fresh_id, _empty_cell_like(target))
+        piece = _PARA_ID_RE.sub(fresh_id, _empty_split_part(target))
         piece = _ss(piece, "cellAddr", "rowAddr", row + part * each)
         piece = _ss(_ss(piece, "cellSpan", "rowSpan", each), "cellSz", "height", sizes[part])
         new_rows[row + part * each] = _insert_tc_in_order(new_rows[row + part * each], piece, col)
@@ -1596,6 +1703,15 @@ def _split_cell(
         for part in [start for start in starts if start >= col][:cols]:
             table = _split_cell_rows(table, row, part, rows, fresh_id)
     return table
+
+
+def _empty_split_part(tc: str) -> str:
+    """Only the original part remains addressable through the cell field name."""
+    part = _empty_cell_like(tc)
+    opening = part[:next(xt.iter_tags(part)).end]
+    if not xt.attributes(opening).get("name"):
+        return part
+    return xt.set_attribute(opening, "name", "") + part[len(opening):]
 
 
 def _empty_cell_like(tc: str) -> str:
@@ -1658,113 +1774,108 @@ def _fresh_ids(table: str, used_ids: set[int] | None) -> Callable[[re.Match[str]
     return fresh_id
 
 
-_OPENING_RE = re.compile(r'''<([\w:.-]+)\b((?:"[^"]*"|'[^']*'|[^'">])*)>''')
-_CLONE_ATTR_RE = re.compile(r'''(\s([\w:.-]+)\s*=\s*)(["'])(.*?)\3''', re.S)
-_MEMO_PARAMS_RE = re.compile(
-    r'(<hp:fieldBegin\b[^>]*\btype=(["\'])MEMO\2[^>]*>)(.*?</hp:parameters>)', re.S)
-#: Marks a number a clone must not share with what it copies; :func:`_number_clones` fills it in.
-_CLONE_MARK_RE = re.compile(r"hwpx-clone:(\d+):([oizfm]):([^\"'<:]*):")
-_clone_serial = iter(range(1, 1 << 62))
+def _clone_refused(what: str) -> Exception:
+    return TableStructureError(
+        f"cannot copy cell content with local identities or references ({what}); insert blank cells instead",
+        suggestion="빈 칸으로 넣으세요: table.insert_rows(...) / table.insert_columns(...)는 기본이 빈 칸이다"
+        "(copy_content=True 를 빼세요). apply_table_ops 는 \"blank\": True.",
+    )
 
 
 def _clone_content(content: str, fresh_id: Callable[[re.Match[str]], str]) -> str:
-    """Copy cell content as Hancom pastes a copy: fresh paragraph ids here; objects (pictures,
-    shapes, equations, notes), fields and memos marked for fresh numbers (:func:`_number_clones`).
-    A field keeps its ``fieldid`` and name and a bookmark its name, as Hancom's copy does; a
-    connector copied loses its ends (``subjectIDRef="0"``). A table copied takes a fresh ``id`` and
-    a ``zOrder`` on top, as Hancom numbers a pasted table. Content that points into another part
-    or definition (a chart, linked text boxes, a header or footer) refuses. A nested table's
-    marker is copied as is; its table is copied on restore."""
-    serial = next(_clone_serial)
-
-    def mark(kind: str, value: str) -> str:
-        return f"hwpx-clone:{serial}:{kind}:{value}:"
-
-    def opening(match: re.Match[str]) -> str:
-        tag, body = match.group(1), match.group(2)
-        attrs = {m.group(2): m.group(4) for m in _CLONE_ATTR_RE.finditer(body)}
-        linked = any(attrs.get(name) not in (None, "", "0") for name in ("linkListIDRef", "linkListNextIDRef"))
-        if linked or "chartIDRef" in attrs or tag in ("hp:header", "hp:footer"):
-            raise TableStructureError(
-                "cannot copy cell content with local identities or references (a header, footer, chart "
-                "or linked text box); insert blank cells instead",
-                suggestion="빈 칸으로 넣으세요: table.insert_rows(...) / table.insert_columns(...)는 기본이 빈 칸이다"
-                "(copy_content=True 를 빼세요). apply_table_ops 는 \"blank\": True.",
-            )
-        if tag == "hp:p":
-            return match.group(0)
-        memo = tag == "hp:fieldBegin" and attrs.get("type") == "MEMO"
-        # Hancom saves the shapes inside a group with zOrder 0 and ids of 0 or shared within the
-        # group; only the group is numbered, so a copied shape keeps both.
-        grouped = attrs.get("groupLevel") not in (None, "", "0")
-
-        def attr(m: re.Match[str]) -> str:
-            name, value = m.group(2), m.group(4)
-            if name == "subjectIDRef":
-                value = "0"
-            elif tag == "hp:fieldBegin" and name == "id" and value:
-                value = mark("f", value)
-            elif tag == "hp:fieldEnd" and name == "beginIDRef" and value:
-                value = mark("f", value)
-            elif memo and name == "zorder":
-                value = mark("m", attrs.get("id", ""))
-            elif tag not in ("hp:fieldBegin", "hp:fieldEnd") and name == "id" and value not in ("", "0") and not grouped:
-                value = mark("o", value)
-            elif name in ("instid", "instId") and value not in ("", "0"):
-                value = mark("i", value)
-            elif name == "zOrder" and value and not grouped:
-                value = mark("z", value)
-            return m.group(1) + m.group(3) + value + m.group(3)
-
-        return "<" + tag + _CLONE_ATTR_RE.sub(attr, body) + ">"
-
-    def memo_params(match: re.Match[str]) -> str:
-        found = re.search(r'''\sid\s*=\s*["']([^"']*)["']''', match.group(1))
-        memo_mark = mark("m", found.group(1) if found else "")
-        params = re.sub(r'(<hp:integerParam name="Number">)[^<]*', lambda m: m.group(1) + memo_mark, match.group(3))
-        params = re.sub(r'(<hp:stringParam name="ID">memo)\d+', lambda m: m.group(1) + memo_mark, params)
-        params = re.sub(r'(<hp:stringParam name="Command">MEMO/[^/<]*/)\d+', lambda m: m.group(1) + memo_mark, params)
-        return match.group(1) + params
-
-    content = _MEMO_PARAMS_RE.sub(memo_params, content)
-    content = _OPENING_RE.sub(opening, content)
-    return _PARA_ID_RE.sub(fresh_id, content)
+    """Copy cell content as Hancom pastes a copy: fresh paragraph ids here; objects, fields and
+    memos marked for fresh numbers (:func:`hwpx._xml_text.mark_clone`, filled in by
+    :func:`_number_clones`). Content that points into another part or definition refuses. A nested
+    table's marker is copied as is; its table is copied on restore."""
+    return _PARA_ID_RE.sub(fresh_id, xt.mark_clone(content, refuse=_clone_refused))
 
 
 def _number_clones(table: str, context: str) -> str:
-    """Fill in the numbers :func:`_clone_content` marked, as Hancom numbers what it pastes: each
-    copied object a fresh ``id`` and ``instid`` used nowhere in *context* (the document), a
-    ``zOrder`` above the document's, each copied field a fresh ``id`` its end follows, and each
-    copied memo the next memo number (its ``Number``, ``zorder``, ``memoN`` id and command)."""
-    if "hwpx-clone:" not in table:
-        return table
-    text = context + table
-    occupied = {int(v) for v in re.findall(r'''\s(?:id|instid|instId|beginIDRef)\s*=\s*["'](\d+)["']''', text)}
-    z_order = max((int(v) for v in re.findall(r'''\szOrder\s*=\s*["'](-?\d+)["']''', text)), default=-1)
-    memo = max((int(v) for v in re.findall(r'<hp:integerParam name="Number">(\d+)<', "".join(
-        m.group(0) for m in _MEMO_PARAMS_RE.finditer(text)))), default=0)
-    assigned: dict[tuple[str, str, str], int] = {}
-    next_number = 1
+    """Fill in the numbers :func:`_clone_content` marked (:func:`hwpx._xml_text.number_clones`)."""
+    return xt.number_clones(table, context)
 
-    def number(match: re.Match[str]) -> str:
-        nonlocal next_number, z_order, memo
-        serial, kind, original = match.groups()
-        key = (serial, kind, original)
-        if key not in assigned:
-            if kind == "z":
-                z_order += 1
-                assigned[key] = z_order
-            elif kind == "m":
-                memo += 1
-                assigned[key] = memo
-            else:
-                while next_number in occupied:
-                    next_number += 1
-                occupied.add(next_number)
-                assigned[key] = next_number
-        return str(assigned[key])
 
-    return _CLONE_MARK_RE.sub(number, table)
+#: Gives the id of the border fill that is the one named, with the line of the side named drawn as
+#: the line of its opposite side (see :func:`_join_side`).
+BorderJoin = Callable[[str, str], str]
+
+_OPPOSITE_SIDE = {"top": "bottom", "bottom": "top", "left": "right", "right": "left"}
+
+
+def _join_side(tc: str, side: str, joined: BorderJoin | None) -> str:
+    """*tc* with the line of its *side* drawn as the line of its opposite side, as Hancom draws the
+    line between a row or column it inserts and the one it was inserted next to.
+
+    Measured on Hancom 2024 (#980, ``tests/fixtures/hancom_saved/table_insert_lines.txt``): a new row
+    below a row takes that row's border fill with its top line drawn as its bottom line (above: the
+    bottom line as the top line; a column right: the left line as the right line; left: the right
+    line as the left line), so the line a heading row draws under itself is not drawn again between
+    the new rows. Past the table's edge the new cells keep the border fill as it is and the cells
+    that were at the edge change instead: their line at the old edge becomes the line of their
+    opposite side. *joined* makes the border fill; without one the cell stays as it is."""
+    if joined is None:
+        return tc
+    opening = tc[: tc.index(">") + 1]  # the cell's start tag
+    reference = xt.attributes(opening).get("borderFillIDRef")
+    if not reference:
+        return tc
+    new = joined(reference, side)
+    if new == reference:
+        return tc
+    return xt.set_attribute(opening, "borderFillIDRef", new) + tc[len(opening):]
+
+
+def _header_border_join(header: list[str]) -> BorderJoin:
+    """A :data:`BorderJoin` over the header XML in ``header[0]``, which it replaces when it adds a
+    border fill. A border fill the header lacks, or one without the two lines, stays as it is."""
+    memo: dict[tuple[str, str], str] = {}
+
+    def line(item: str, side: str) -> tuple[int, int] | None:
+        found = xt.find_element(item, f"{side}Border")
+        return None if found is None else (found[0], found[1])  # its start tag
+
+    def body(item: str) -> str:
+        opening = item[: item.index(">") + 1]
+        return re.sub(r'\sid="[^"]*"', "", opening, count=1) + item[len(opening):]
+
+    def joined(reference: str, side: str) -> str:
+        key = (reference, side)
+        if key in memo:
+            return memo[key]
+        memo[key] = reference
+        found = xt.find_element(header[0], "borderFill", attribute=("id", reference))
+        if found is None:
+            return reference
+        item = header[0][found[0]:found[2]]
+        target, source = line(item, side), line(item, _OPPOSITE_SIDE[side])
+        if target is None or source is None:
+            return reference
+        values = xt.attributes(item[source[0]:source[1]])
+
+        def edit(copy: str) -> str:
+            place = line(copy, side)
+            assert place is not None  # the copy has the lines of the item
+            tag = copy[place[0]:place[1]]
+            for name in ("type", "width", "color"):
+                if name in values:
+                    tag = xt.set_attribute(tag, name, values[name])
+            return copy[: place[0]] + tag + copy[place[1]:]
+
+        want = body(edit(item))
+        if want == body(item):
+            return reference
+        listed = xt.find_element(header[0], "borderFills")
+        if listed is not None:
+            position = listed[1]
+            while (other := xt.find_element(header[0], "borderFill", start=position, end=listed[2])) is not None:
+                if body(header[0][other[0]:other[2]]) == want:
+                    memo[key] = xt.attributes(header[0][other[0]:other[1]]).get("id", reference)
+                    return memo[key]
+                position = other[2]
+        header[0], memo[key] = xt.clone_list_item(header[0], "borderFills", "borderFill", reference, edit)
+        return memo[key]
+
+    return joined
 
 
 def _insert_row_by_clone(
@@ -1775,6 +1886,7 @@ def _insert_row_by_clone(
     side: str = "below",
     blank: bool = False,
     used_ids: set[int] | None = None,
+    joined: BorderJoin | None = None,
 ) -> str:
     """Insert *count* rows after (or with *side* ``"above"``, before) physical row
     *ref_row* by cloning it (formatting preserved, paragraph ids refreshed). Rows past
@@ -1786,7 +1898,10 @@ def _insert_row_by_clone(
     Merged cells follow Hancom's row insertion: a cell running on across the new rows
     grows its rowSpan over them instead of being cloned, and next to a merged cell
     that ends (or, above, starts) at *ref_row* each new row gets an empty cell of its
-    format and width."""
+    format and width.
+
+    With *joined* the line between the new rows and *ref_row* is drawn as Hancom draws it
+    (:func:`_join_side`)."""
     _guard_flat(table)
     if side not in ("above", "below"):
         raise TableStructureError(f"insert_row_by_clone: side must be 'above' or 'below', got {side!r}")
@@ -1809,11 +1924,26 @@ def _insert_row_by_clone(
 
     # build the clones from the ORIGINAL rows, before the shift
     ref = _clone_row_template(rows, ref_row, side=side, blank=blank)
+    facing = "bottom" if side == "above" else "top"  # the side of a new row that faces ref_row
+    past_edge = first == (0 if side == "above" else len(rows))
+    inner = ref
+    if not past_edge:
+        ref = inner = _map_cells(ref, lambda tc: _join_side(tc, facing, joined))
+    else:  # the new rows are the table's edge now: the cells that were there join them instead
+        def join_edge(tc: str) -> str:
+            ra, rs = _si(tc, "cellAddr", "rowAddr") or 0, _si(tc, "cellSpan", "rowSpan") or 1
+            at_edge = ra == 0 if side == "above" else ra + rs - 1 == ref_row
+            return _join_side(tc, _OPPOSITE_SIDE[facing], joined) if at_edge else tc
+
+        rows = [_map_cells(r, join_edge) for r in rows]
+        inner = _map_cells(ref, lambda tc: _join_side(tc, _OPPOSITE_SIDE[facing], joined))
+    outermost = count - 1 if side == "below" else 0  # past the edge, the new row that is the edge
     shifted = [_map_cells(r, shift) for r in rows]
     fresh_id = _fresh_ids(table, used_ids)
     clones = []
     for k in range(count):
-        clone = _map_cells(ref, lambda tc: _ss(tc, "cellAddr", "rowAddr", first + k))
+        source = ref if k == outermost else inner
+        clone = _map_cells(source, lambda tc: _ss(tc, "cellAddr", "rowAddr", first + k))
         clone = _clone_content(clone, fresh_id)
         clones.append(clone)
     new_rows = shifted[:first] + clones + shifted[first:]
@@ -1870,6 +2000,7 @@ def _insert_column_by_clone(
     side: str = "right",
     blank: bool = False,
     used_ids: set[int] | None = None,
+    joined: BorderJoin | None = None,
 ) -> str:
     """Insert *count* columns right (or with *side* ``"left"``, left) of grid column *ref_col*
     by cloning it (formatting preserved, paragraph ids refreshed). Columns past them shift,
@@ -1882,7 +2013,10 @@ def _insert_column_by_clone(
     Merged cells follow Hancom's insertion as in :func:`_insert_row_by_clone`: a cell running
     on across the new columns grows its colSpan and width over them instead of being cloned,
     and next to a merged cell that ends (or, on the left, starts) at *ref_col* each new
-    column gets an empty cell of its format and rows."""
+    column gets an empty cell of its format and rows.
+
+    With *joined* the line between the new columns and *ref_col* is drawn as Hancom draws it
+    (:func:`_join_side`)."""
     _guard_flat(table)
     if side not in ("left", "right"):
         raise TableStructureError(f"insert_column_by_clone: side must be 'left' or 'right', got {side!r}")
@@ -1900,12 +2034,18 @@ def _insert_column_by_clone(
     width = widths[ref_col]
     first = ref_col + 1 if side == "right" else ref_col  # the first new column
     fresh_id = _fresh_ids(table, used_ids)
+    facing = "right" if side == "left" else "left"  # the side of a new column that faces ref_col
+    past_edge = first == (0 if side == "left" else columns)
+    outermost = count - 1 if side == "right" else 0  # past the edge, the new column that is the edge
 
     def clones(tc: str) -> str:
         if blank or (_si(tc, "cellSpan", "colSpan") or 1) > 1:
             tc = _ss(_ss(_empty_cell_like(tc), "cellSpan", "colSpan", 1), "cellSz", "width", width)
+        inner = _join_side(tc, _OPPOSITE_SIDE[facing] if past_edge else facing, joined)
         return "".join(
-            _clone_content(_ss(tc, "cellAddr", "colAddr", first + k), fresh_id) for k in range(count)
+            _clone_content(
+                _ss(tc if past_edge and k == outermost else inner, "cellAddr", "colAddr", first + k), fresh_id)
+            for k in range(count)
         )
 
     def widen(tc: str) -> str:
@@ -1915,6 +2055,9 @@ def _insert_column_by_clone(
             tc = _ss(tc, "cellSpan", "colSpan", span + count)
             return _ss(tc, "cellSz", "width", (_si(tc, "cellSz", "width") or 0) + count * width)
         moved = _ss(tc, "cellAddr", "colAddr", col + count) if col >= first else tc
+        if past_edge and (col == 0 if side == "left" else col + span - 1 == ref_col):
+            # the new columns are the table's edge now: the cells that were there join them
+            moved = _join_side(moved, _OPPOSITE_SIDE[facing], joined)
         if side == "right" and col + span - 1 == ref_col:
             return moved + clones(tc)
         if side == "left" and col == ref_col:
@@ -2214,33 +2357,69 @@ _STRUCT_OPS = {
 }
 
 
+def _clone_row_op(t: str, o: Any, ids: set[int], joined: BorderJoin | None = None) -> str:
+    return _insert_row_by_clone(
+        t, o["ref_row"], int(o.get("count", 1)), side=str(o.get("side", "below")),
+        blank=bool(o.get("blank", False)), used_ids=ids, joined=joined)
+
+
+def _clone_column_op(t: str, o: Any, ids: set[int], joined: BorderJoin | None = None) -> str:
+    return _insert_column_by_clone(
+        t, int(o["ref_col"]), int(o.get("count", 1)), side=str(o.get("side", "right")),
+        blank=bool(o.get("blank", False)), used_ids=ids, joined=joined)
+
+
 #: The ops whose new paragraphs take ids unused in the whole document.
-_CLONE_OPS = {
+_CLONE_OPS: dict[str, Callable[..., str]] = {
     "split_cell": lambda t, o, ids: _split_cell(
         t, int(o["row"]), int(o["col"]), rows=int(o.get("rows", 1)), cols=int(o.get("cols", 1)), used_ids=ids),
-    "insert_row_by_clone": lambda t, o, ids: _insert_row_by_clone(
-        t, o["ref_row"], int(o.get("count", 1)), side=str(o.get("side", "below")),
-        blank=bool(o.get("blank", False)), used_ids=ids),
-    "insert_column_by_clone": lambda t, o, ids: _insert_column_by_clone(
-        t, int(o["ref_col"]), int(o.get("count", 1)), side=str(o.get("side", "right")),
-        blank=bool(o.get("blank", False)), used_ids=ids),
+    "insert_row_by_clone": _clone_row_op,
+    "insert_column_by_clone": _clone_column_op,
     "insert_block_by_clone": lambda t, o, ids: _insert_block_by_clone(
         t, int(o["ref_rows"][0]), int(o["ref_rows"][1]), int(o.get("count", 1)), used_ids=ids),
     "split_cell_vertical": lambda t, o, ids: _split_cell_vertical(
         t, int(o["row"]), int(o["col"]), o["sizes"], used_ids=ids),
 }
+#: The ops that draw the line between what they insert and what was there (:func:`_join_side`).
+_JOINING_OPS = frozenset({"insert_row_by_clone", "insert_column_by_clone"})
+
+
+def _check_grid_copies(table: str, op: Mapping[str, Any]) -> None:
+    """Refuse a row, column or row-block copy whose count would take the table past
+    :data:`MAX_TABLE_GRID_POSITIONS`, before a copy is made (:func:`check_copies`)."""
+    name = op.get("op")
+    if name not in ("insert_row_by_clone", "insert_column_by_clone", "insert_block_by_clone"):
+        return
+    count = int(op.get("count", 1))
+    if count < 1:
+        return  # the op refuses it
+    _grid, report = build_grid(table.encode("utf-8"))
+    rows, cols = report.row_count, report.col_count
+    if name == "insert_column_by_clone":
+        each = rows
+    elif name == "insert_block_by_clone":
+        each = (abs(int(op["ref_rows"][1]) - int(op["ref_rows"][0])) + 1) * cols
+    else:
+        each = cols
+    check_copies(str(name), count=count, each=each, held=rows * cols, limit=MAX_TABLE_GRID_POSITIONS,
+                 unit="grid positions")
 
 
 def _restructure_table(
     table: str, op: Mapping[str, Any], *, used_ids: set[int] | None = None, context: str = "",
+    joined: BorderJoin | None = None,
 ) -> str:
     """One table's XML after *op*, an :func:`apply_table_ops` op dict naming one of its row,
     column and cell edits, with the grid checked. New paragraphs take ids neither in the
     table nor in *used_ids*; copied objects, fields and memos take numbers not in *context*
-    (the document's sections) either. A refused edit raises :class:`TableStructureError`."""
+    (the document's sections) either. A row or column insertion draws the line between the new
+    cells and their neighbours through *joined* (:func:`_join_side`). A refused edit raises
+    :class:`TableStructureError`."""
     name = op.get("op")
+    _check_grid_copies(table, op)
     if name in _CLONE_OPS:
-        new_table = _with_nested_hidden(table, lambda t: _CLONE_OPS[name](t, op, set(used_ids or ())),
+        extra = (joined,) if name in _JOINING_OPS else ()
+        new_table = _with_nested_hidden(table, lambda t: _CLONE_OPS[name](t, op, set(used_ids or ()), *extra),
                                         used_ids=set(used_ids or ()))
         new_table = _number_clones(new_table, context)
     elif name == "autofit_columns":
@@ -2350,11 +2529,8 @@ def _apply_cell_line_spacing(
     각 문단 paraPr을 lineSpacing 변형으로 재매핑하고 linesegarray를 제거한다
     (stale 캐시 줄겹침 방지). 표를 품은 셀은 셀 자신의 문단만 바꾸고 안쪽 표·글상자는
     바이트 그대로 둔다."""
-    import io
-    import zipfile
-    with zipfile.ZipFile(io.BytesIO(source_bytes), "r") as zf:
-        guard_zip_file(zf)
-        parts = read_zip_members(zf)
+    with ArchiveReader(source_bytes) as zf:
+        parts = zf.read_all()
     header_name = _header_part_name(parts)
     header = parts.get(header_name) if header_name else None
     transcript: list[dict[str, Any]] = []
@@ -2548,6 +2724,8 @@ def _clone_table(section: bytes, ts: int, te: int, count: int, *, used_ids: set[
         block = section[ps:pe].decode("utf-8")
     else:
         block = _paragraph_for(section, ps, ts, section[ts:te].decode("utf-8"))
+    check_copies("clone_table", count=count, each=len(block.encode("utf-8")), held=len(section),
+                 limit=MAX_ZIP_MEMBER_BYTES, unit="bytes in the section")
     fresh_id = _fresh_ids(section.decode("utf-8"), used_ids)
     clones = _number_clones("".join(_clone_content(block, fresh_id) for _ in range(count)), context)
     return section[:pe] + clones.encode("utf-8") + section[pe:]
@@ -2620,25 +2798,17 @@ def _merge_tables(section: bytes, spans: list[tuple[int, int]], ti: int) -> tupl
     return new_section, _table_dims(merged_table)
 
 
-_TEXT_SPAN_RE = re.compile(rb"<(?:[A-Za-z_][\w.-]*:)?t\b[^>]*>(.*?)</(?:[A-Za-z_][\w.-]*:)?t>", re.DOTALL)
-
-
 def _blank_region(section: bytes, start: int, end: int) -> bool:
     """True if ``section[start:end]`` carries no non-whitespace ``hp:t`` text
     -- used by merge_table to refuse silently eating real content that sits
     between the two tables being joined."""
-    for m in _TEXT_SPAN_RE.finditer(section[start:end]):
-        if m.group(1).strip():
-            return False
-    return True
+    return not _text_of(section[start:end]).strip()
 
 
 def _sections(data: bytes) -> dict[str, bytes]:
-    import io
-    import zipfile
-    with zipfile.ZipFile(io.BytesIO(data)) as z:
-        guard_zip_file(z)
-        return {n: read_member(z, n) for n in z.namelist() if re.search(r"section\d+\.xml$", n)}
+    with ArchiveReader(data) as z:
+        section_names = list(dict.fromkeys(n for n in z.zipfile.namelist() if re.search(r"section\d+\.xml$", n)))
+        return z.read_all(section_names)
 
 
 def _table_dims(table: str | bytes) -> str:
@@ -2720,6 +2890,11 @@ def apply_table_ops(
                 for o in ops if o.get("op") == "fill_cell"]
 
     sections = _sections(source_bytes)
+    # The header an inserted row or column takes its joining border fills from (:func:`_join_side`):
+    # read at the first such op, and replaced only by an op that applied.
+    header_name: str | None = None
+    header_text: str | None = None
+    header_read = header_changed = False
     table_height = None
     skipped: list[CellSkipped] = []
     changed: set[str] = set()
@@ -2768,6 +2943,7 @@ def apply_table_ops(
             continue
         ts, te = spans[ti]
         dims_before = _table_dims(section[ts:te])
+        staged_header: list[str] | None = None
         try:
             if name == "delete_table":
                 new_section = _delete_table(section, ts, te)
@@ -2797,8 +2973,18 @@ def apply_table_ops(
                 used_ids = {int(m.group(2)) for data in sections.values()
                             for m in _PARA_ID_RE.finditer(data.decode("utf-8"))} if name in _CLONE_OPS else None
                 context = "".join(data.decode("utf-8") for data in sections.values()) if name in _CLONE_OPS else ""
-                new_table = _restructure_table(section[ts:te].decode("utf-8"), op, used_ids=used_ids,
-                                               context=context)
+                if name in _JOINING_OPS:
+                    if not header_read:
+                        header_read = True
+                        with ArchiveReader(source_bytes) as archive:
+                            header_name = _header_part_name(dict.fromkeys(archive.zipfile.namelist(), b""))
+                            if header_name is not None:
+                                header_text = archive.read_all([header_name])[header_name].decode("utf-8")
+                    if header_text is not None:
+                        staged_header = [header_text]
+                new_table = _restructure_table(
+                    section[ts:te].decode("utf-8"), op, used_ids=used_ids, context=context,
+                    joined=_header_border_join(staged_header) if staged_header is not None else None)
                 if name in {"delete_column", "delete_row", "insert_row_by_clone", "insert_column_by_clone",
                             "insert_block_by_clone", "split_cell"}:
                     if table_height is None:
@@ -2812,21 +2998,36 @@ def apply_table_ops(
                 skipped.append(CellSkipped(sp, ti, -1, -1, f"unknown op {name!r}"))
                 _log(name, sp, ti, f"refused: unknown op {name!r}", resolvedBy=resolved_by)
                 continue
-        except TableStructureError as exc:
+        except (TableStructureError, HwpxValueError) as exc:  # a refused size is a refused edit
             skipped.append(CellSkipped(sp, ti, -1, -1, f"{name}: {exc}"))
             _log(name, sp, ti, f"refused: {exc}", resolvedBy=resolved_by, dims=dims_before)
             continue
+        if new_section != section:
+            # A field or tracked change running over paragraphs stays begin-then-end whatever the op.
+            before = xt.broken_pairs(section.decode("utf-8"))
+            added = xt.broken_pairs(new_section.decode("utf-8")) - before
+            if added:
+                reason = xt.describe_broken_pairs(added)
+                skipped.append(CellSkipped(sp, ti, -1, -1, f"{name}: {reason}"))
+                _log(name, sp, ti, f"refused: {reason}", resolvedBy=resolved_by, dims=dims_before)
+                continue
         sections[sp] = new_section
         changed.add(sp)
+        if staged_header is not None and staged_header[0] != header_text:
+            header_text, header_changed = staged_header[0], True
         _log(name, sp, ti, "would_apply" if dry_run else "applied",
              resolvedBy=resolved_by, dims=f"{dims_before}→{dims_after}")
 
     intermediate = source_bytes
     if changed:
+        replacements = {sp: sections[sp] for sp in changed}
+        if header_changed and header_name is not None and header_text is not None:
+            replacements[header_name] = header_text.encode("utf-8")
+            changed.add(header_name)
         try:
-            intermediate = _patch_zip_entries(source_bytes, {sp: sections[sp] for sp in changed})
+            intermediate = _patch_zip_entries(source_bytes, replacements)
         except ValueError:
-            intermediate = _rewrite_zip_entries(source_bytes, {sp: sections[sp] for sp in changed})
+            intermediate = _rewrite_zip_entries(source_bytes, replacements)
 
     if spacing_ops:
         intermediate, sp_transcript, sp_skips = _apply_cell_line_spacing(intermediate, spacing_ops)
@@ -3058,16 +3259,16 @@ def _strip_trailing_table_text(
     import html
 
     source_bytes = _read_source_bytes(source)
-    import io
-    import zipfile
 
-    with zipfile.ZipFile(io.BytesIO(source_bytes), "r") as archive:
-        guard_zip_file(archive)
-        section_names = [
-            info.filename for info in archive.infolist()
-            if not info.is_dir() and re.search(r"section\d+\.xml$", info.filename)
-        ]
-        sections = {name: read_member(archive, name).decode("utf-8") for name in section_names}
+    with ArchiveReader(source_bytes) as archive:
+        section_names = list(
+            dict.fromkeys(
+                info.filename for info in archive.zipfile.infolist()
+                if not info.is_dir() and re.search(r"section\d+\.xml$", info.filename)
+            )
+        )
+        raw_sections = archive.read_all(section_names)
+        sections = {name: raw_sections[name].decode("utf-8") for name in section_names if name in raw_sections}
 
     applied: list[CellApplied] = []
     changed_parts: dict[str, bytes] = {}

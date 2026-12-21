@@ -48,6 +48,8 @@ class FieldLocation:
     child_index: int
 
     def to_dict(self) -> dict[str, Any]:
+        """This value as a plain ``dict``, for JSON output."""
+
         return {
             "sectionIndex": self.section_index,
             "paragraphIndex": self.paragraph_index,
@@ -65,6 +67,8 @@ class FieldParameter:
     value: str
 
     def to_dict(self) -> dict[str, Any]:
+        """This value as a plain ``dict``, for JSON output."""
+
         return {"name": self.name, "value": self.value}
 
 
@@ -170,6 +174,8 @@ class FormField:
 
     @property
     def field_id(self) -> str:
+        """The field's id: the ``id`` of its ``hp:fieldBegin``, which its ``hp:fieldEnd`` names."""
+
         return self._field_id
 
     @property
@@ -269,6 +275,8 @@ class FormField:
 
     @property
     def is_placeholder(self) -> bool:
+        """Whether the field still shows its prompt text instead of a value."""
+
         return self._is_placeholder
 
     @property
@@ -286,10 +294,14 @@ class FormField:
 
     @property
     def location(self) -> FieldLocation:
+        """Where the field is (:class:`FieldLocation`: section, paragraph and, in a table, the cell)."""
+
         return self._location
 
     @property
     def parameters(self) -> tuple[FieldParameter, ...]:
+        """The field's parameters as :class:`FieldParameter` values, in file order."""
+
         return self._parameters
 
     @property
@@ -354,10 +366,14 @@ class CellField:
 
     @property
     def name(self) -> str:
+        """The cell's field name (``hp:tc/@name``)."""
+
         return str(self._cell.field_name)
 
     @property
     def text(self) -> str:
+        """The text of the cell."""
+
         return str(self._cell.text)
 
     @text.setter
@@ -366,9 +382,13 @@ class CellField:
 
     @property
     def cell(self) -> Any:
+        """The table cell that carries the field name."""
+
         return self._cell
 
     def to_dict(self) -> dict[str, Any]:
+        """This value as a plain ``dict``, for JSON output."""
+
         row, col = self._cell.address
         return {"name": self.name, "text": self.text, "row": row, "column": col}
 
@@ -394,10 +414,14 @@ class TextBoxField:
 
     @property
     def name(self) -> str:
+        """The text box's ``name`` attribute (``""`` when it has none)."""
+
         return str(self._draw_text.get("name") or "")
 
     @property
     def text(self) -> str:
+        """The text inside the text box."""
+
         from .._document.fields import text_box_text
 
         return text_box_text(self._draw_text)
@@ -414,9 +438,13 @@ class TextBoxField:
 
     @property
     def element(self) -> Any:
+        """The text box's ``hp:drawText`` element."""
+
         return self._draw_text
 
     def to_dict(self) -> dict[str, Any]:
+        """This value as a plain ``dict``, for JSON output."""
+
         return {"name": self.name, "text": self.text}
 
     def __repr__(self) -> str:  # pragma: no cover - debugging aid
@@ -455,6 +483,8 @@ class FieldControl:
     element: Any = field(repr=False, compare=False)
 
     def to_dict(self) -> dict[str, Any]:
+        """This value as a plain ``dict``, for JSON output."""
+
         return {
             "fieldType": self.field_type,
             "fieldId": self.field_id,
@@ -487,6 +517,8 @@ class FormulaField:
     element: Any = field(repr=False, compare=False)
 
     def to_dict(self) -> dict[str, Any]:
+        """This value as a plain ``dict``, for JSON output."""
+
         return {
             "fieldId": self.field_id,
             "formula": self.formula,
@@ -523,6 +555,8 @@ class Bookmark:
     _section: Any = field(default=None, repr=False, compare=False)
 
     def to_dict(self) -> dict[str, Any]:
+        """This value as a plain ``dict``, for JSON output."""
+
         return {
             "name": self.name,
             "kind": self.kind,
@@ -533,12 +567,15 @@ class Bookmark:
     def rename(self, name: str) -> "Bookmark":
         """Give the bookmark the name *name* and return it so named.
 
-        The document's hyperlinks to the bookmark (``#old``) are pointed at the new
-        name, so they keep reaching it.
+        Hyperlinks and cross references follow the new name, keeping their other options.
         """
 
         from ..errors import HwpxValueError
-        from ..oxml.hyperlink_form import hyperlink_target, set_hyperlink_target
+        from ..oxml.hyperlink_form import (
+            bookmark_links,
+            bookmark_marks,
+            retarget_bookmark_link,
+        )
 
         new_name = str(name).strip()
         if not new_name:
@@ -553,20 +590,35 @@ class Bookmark:
         old_name = self.element.get("name") or self.name
         if self.kind == "field":
             old_name = old_name.strip()  # as a field bookmark's name is read; a point's is read as written
-        self.element.set("name", new_name)
         if held is None or not _in_document(self.element, held):
-            # Removed from the document: the name is its own, and no hyperlink of the document points
-            # at a bookmark that is not there (re-pointing them changed a document the bookmark left).
+            self.element.set("name", new_name)  # Detached handles never retarget live links.
             return Bookmark(new_name, self.kind, self.text, self.location, self.element, held)
-        held.mark_dirty()  # a section, or the master page holding the bookmark
-        for holder in _document_holders(held):
-            changed = False
-            for begin in holder.element.iter(self.element.tag.rsplit("}", 1)[0] + "}fieldBegin"):
-                if begin.get("type") == "HYPERLINK" and hyperlink_target(begin) == f"#{old_name}":
-                    set_hyperlink_target(begin, f"#{new_name}")
-                    changed = True
-            if changed:
-                holder.mark_dirty()
+
+        holders = _document_holders(held)
+        links = [(holder, link) for holder in holders
+                 for link, target in bookmark_links([holder.element]) if target == old_name]
+        if new_name != old_name:
+            for node, target in bookmark_marks([holder.element for holder in holders]):
+                if node is not self.element and (target == new_name or (links and target == old_name)):
+                    raise HwpxValueError(
+                        "The bookmark name would make the destination ambiguous.",
+                        code="ref-bookmark-name-conflict", context={"name": target},
+                        suggestion="Choose a unique bookmark name.",
+                    )
+        for _, link in links:
+            cross = link.get("type") == "CROSSREF"
+            if new_name.startswith("#") or (";" in new_name if cross else "|" in new_name):
+                raise HwpxValueError(
+                    "The bookmark name cannot be represented in a link to it.",
+                    code="ref-bookmark-name-unsupported",
+                    suggestion="Choose a name without a leading #, semicolon or vertical bar.",
+                )
+
+        self.element.set("name", new_name)
+        held.mark_dirty()
+        for holder, link in links:
+            retarget_bookmark_link(link, old_name, new_name)
+            holder.mark_dirty()
         return Bookmark(new_name, self.kind, self.text, self.location, self.element, held)
 
     def remove(self) -> None:
@@ -709,6 +761,8 @@ class Hyperlink:
 
     @property
     def field_id(self) -> str:
+        """The link field's id (``hp:fieldBegin/@id``)."""
+
         return self._element.get("id", "")
 
     @property
@@ -720,6 +774,8 @@ class Hyperlink:
 
     @property
     def url(self) -> str:
+        """The address the link opens."""
+
         from ..oxml.hyperlink_form import hyperlink_target
 
         return hyperlink_target(self._element)
@@ -760,6 +816,8 @@ class Hyperlink:
 
     @property
     def text(self) -> str:
+        """The text the link shows (``""`` when the field's end is not in the same paragraph)."""
+
         from ..oxml._document_primitives import _text_element_content
         from ..oxml.hyperlink_form import field_end_in_paragraph
 
@@ -858,14 +916,21 @@ class CrossReference:
 
     @property
     def element(self) -> Any:
+        """The field's begin element (``hp:fieldBegin``)."""
+
         return self._element
 
     @property
     def ref_type(self) -> str:
+        """The kind of target (the field's ``RefType`` parameter)."""
+
         return self._parameter("RefType")
 
     @property
     def content_type(self) -> str:
+        """What the reference shows (the field's ``RefContentType`` parameter, such as ``OBJECT_TYPE_PAGE`` or
+        ``OBJECT_TYPE_NUMBER``)."""
+
         return self._parameter("RefContentType")
 
     @content_type.setter
@@ -876,6 +941,8 @@ class CrossReference:
 
     @property
     def target(self) -> str:
+        """What the reference points at: the field's ``RefPath`` without its leading ``?`` and trailing ``;``."""
+
         path = self._parameter("RefPath")
         target = path[1:] if path.startswith("?") else path
         return target[:-1] if target.endswith(";") else target
@@ -893,12 +960,16 @@ class CrossReference:
 
     @property
     def text(self) -> str:
+        """The text the reference shows in the document now."""
+
         from .._document.fields import cross_reference_text
 
         return cross_reference_text(self._doc, self._element)
 
     @property
     def hyperlink(self) -> bool:
+        """Whether the reference is also a link to its target (``RefHyperLink``)."""
+
         return self._parameter("RefHyperLink").strip().lower() in ("1", "true")
 
     @hyperlink.setter
@@ -915,6 +986,8 @@ class CrossReference:
 
     @property
     def parameters(self) -> tuple[FieldParameter, ...]:
+        """The field's parameters as :class:`FieldParameter` values, in file order."""
+
         return tuple(
             FieldParameter(name=param.get("name", ""), value=param.text or "")
             for holder in self._element
@@ -931,6 +1004,8 @@ class CrossReference:
         remove_form_field(self._doc, self._element, keep_text=keep_text)
 
     def to_dict(self) -> dict[str, Any]:
+        """This value as a plain ``dict``, for JSON output."""
+
         return {
             "refType": self.ref_type,
             "contentType": self.content_type,
@@ -968,6 +1043,8 @@ class TocEntry:
     paragraph: Any = field(repr=False, compare=False)
 
     def to_dict(self) -> dict[str, Any]:
+        """This value as a plain ``dict``, for JSON output."""
+
         return {"text": self.text, "level": self.level, "page": self.page, "target": self.target}
 
 
@@ -977,11 +1054,10 @@ class TableOfContents:
     ``title`` is the text after the field's start (``<제목 차례>``), ``entries`` its entries
     (:class:`TocEntry`), ``levels`` how many outline levels it collects (``ContentsLevel``),
     ``hyperlink`` whether its entries link to their headings and ``leader`` the tab leader before
-    the page numbers. ``refresh_on_open`` is the field's ``dirty`` mark: while it is on, Hancom
-    builds the table again -- entries, styles and page numbers -- the next time it opens the
-    document; it is settable. :meth:`rebuild` rewrites the heading entries from the outline as it is
-    now, page numbers left for Hancom; :meth:`remove` takes the table out. ``element`` is the
-    ``<hp:fieldBegin>``.
+    the page numbers. Setting ``refresh_on_open=True`` marks the field ``dirty`` to request a refresh.
+    Automatic filling on open is unverified for caption-only tables. :meth:`rebuild` rewrites
+    heading entries and preserves caption blocks. :meth:`remove` takes the table out.
+    ``element`` is the ``<hp:fieldBegin>``.
     """
 
     __slots__ = ("_doc", "_element")
@@ -992,6 +1068,8 @@ class TableOfContents:
 
     @property
     def element(self) -> Any:
+        """The field's begin element (``hp:fieldBegin``)."""
+
         return self._element
 
     def _values(self) -> dict[str, str]:
@@ -1009,25 +1087,42 @@ class TableOfContents:
 
     @property
     def title(self) -> str:
+        """The title shown above the entries."""
+
         from ..tools.toc_author import toc_title
 
         return toc_title(self._doc, self._element)
 
     @property
     def entries(self) -> tuple[TocEntry, ...]:
+        """The entries the table of contents holds now, as :class:`TocEntry` values."""
+
         from ..tools.toc_author import toc_entries
 
         return toc_entries(self._doc, self._element)
 
     @property
     def levels(self) -> int | None:
-        """How many outline levels it collects (``ContentsLevel``); ``None`` when it does not say."""
+        """How many outline levels it collects; ``None`` when it does not say. Hancom writes it as
+        ``ContentsLevel`` counted from 0 (its "3 수준" is 2), so this is that value plus one."""
 
         value = self._values().get("ContentsLevel", "")
-        return int(value) if value.isdigit() else None
+        return int(value) + 1 if value.isdigit() else None
+
+    @property
+    def styles(self) -> tuple[str, ...]:
+        """The paragraph styles it collects (Hancom's 스타일로 모으기, ``ContentsStyles``) as Hancom
+        lists them -- the outline styles first when it collects outline paragraphs too; ``()``
+        when it does not collect by style."""
+
+        from ..tools.toc_author import toc_collects
+
+        return toc_collects(self._values())[1]
 
     @property
     def hyperlink(self) -> bool:
+        """Whether the entries are links to their headings (``ContentsHyperlink``; on when the field does not say)."""
+
         return self._values().get("ContentsHyperlink", "1") not in ("0", "false")
 
     @property
@@ -1051,7 +1146,7 @@ class TableOfContents:
 
     @property
     def refresh_on_open(self) -> bool:
-        """Whether Hancom builds the table again when it next opens the document (``dirty``)."""
+        """Whether the field requests a refresh (``dirty``)."""
 
         return (self._element.get("dirty") or "0").strip().lower() in ("1", "true")
 
@@ -1063,7 +1158,7 @@ class TableOfContents:
             raise HwpxValueError(
                 f"refresh_on_open must be True or False; got {value!r}",
                 code="toc-refresh-value",
-                suggestion="Pass True for Hancom to build the table again when it opens the document.",
+                suggestion="Pass True to request a refresh from Hancom.",
             )
         wanted = "1" if value else "0"
         if self._element.get("dirty") != wanted:
@@ -1076,8 +1171,9 @@ class TableOfContents:
         One entry per outline paragraph of level 1 to :attr:`levels` (not marked 차례 숨기기), in
         document order: its number and text, its level's 차례 N style and the look of the entries
         the table had, linked to the heading when :attr:`hyperlink`. Page numbers are left empty
-        and :attr:`refresh_on_open` is turned on, so Hancom fills them in (python-hwpx lays out no
-        pages). Blocks after the heading entries ("<표 차례>" …) stay as they are."""
+        and :attr:`refresh_on_open` is turned on. Later blocks ("<표 차례>" …) stay as they are.
+        For tables or pictures alone, or both together, preserve all cached entries and page
+        numbers and only request a refresh."""
 
         from ..tools.toc_author import rebuild_toc
 
@@ -1092,6 +1188,8 @@ class TableOfContents:
         remove_toc(self._doc, self._element)
 
     def to_dict(self) -> dict[str, Any]:
+        """This value as a plain ``dict``, for JSON output."""
+
         return {
             "title": self.title,
             "levels": self.levels,

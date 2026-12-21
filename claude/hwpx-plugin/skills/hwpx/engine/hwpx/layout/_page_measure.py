@@ -421,6 +421,9 @@ class _Measure:
         #: the rows of cells measured already, by what goes into them (see :func:`_kept_cell_row`); ``None``:
         #: each cell is measured every time
         self.cell_rows: dict[Any, _Row] | None = None
+        #: While a table set as a character is measured: the tables measured in it, so a table nested n deep is
+        #: measured once rather than once for every time each table around it measures its cells (088 S2).
+        self.nested_heights: dict[tuple[bytes, int, Any], int] | None = None
         self._labelled: set[str] | None = None
         #: how far apart the default tab stops of the section at hand are (see :func:`_tab_stop`)
         self.tab_stop = _DEFAULT_TAB_STOP
@@ -2214,8 +2217,49 @@ def _inline_table_height(measure: _Measure, table: Any) -> int:
     """A table set as a character (or placed top and bottom in a cell): its rows as the estimate measures
     them. When the row model does not follow the table (merged rows, a nested table) but every paragraph in
     it keeps a valid layout cache, Hancom laid it out as it is, and the height it saved (hp:sz) is the height
-    it draws."""
+    it draws.
 
+    The tables in it are measured once each while it is measured (``measure.nested_heights``): its cells are
+    measured more than once (their rows, their first lines, what they keep), and without that a table nested
+    n deep is measured that many times over at every level. Nothing changes the document while one table is
+    measured, so the tables keep their heights for that long and no longer."""
+
+    heights = measure.nested_heights
+    outermost = heights is None
+    if heights is None:
+        heights = measure.nested_heights = {}
+    try:
+        # By content: a cell is measured on a copy (without its layout caches), so the same table comes back as
+        # another element every time its cell is measured again.
+        # While placements are traced, the table the copy came from too: the first measure of it keeps its rows
+        # (``measure.inline_tables``), which a later one would only find already kept.
+        key = (_content_key(table), measure.tab_stop, measure.source_control(table))
+        height = heights.get(key)
+        if height is None:
+            height = heights[key] = _measured_inline_table_height(measure, table)
+        return height
+    finally:
+        if outermost:
+            measure.nested_heights = None
+
+
+def _content_key(element: Any) -> bytes:
+    """*element* serialized without its tail: equal for a copy with the same content."""
+
+    if hasattr(element, "getparent"):
+        from lxml import etree  # type: ignore[reportAttributeAccessIssue]  # lxml has no complete bundled typing
+
+        return etree.tostring(element, with_tail=False)
+    import xml.etree.ElementTree as ElementTree
+
+    tail, element.tail = element.tail, None
+    try:
+        return ElementTree.tostring(element)
+    finally:
+        element.tail = tail
+
+
+def _measured_inline_table_height(measure: _Measure, table: Any) -> int:
     if _holds_table(table) or any(_row_span(tc) != 1 for tc in table.iter(f"{HP}tc")):
         paragraphs = list(table.iter(f"{HP}p"))
         if paragraphs and all(_cache_lines(paragraph) for paragraph in paragraphs):
@@ -2584,10 +2628,36 @@ def _on_paper(obj: Any) -> bool:
 
 def _floating(obj: Any) -> bool:
     """An object in front of or behind the text, not set as a character: the text flows as if it were not
-    there."""
+    there (but see :func:`_framing_table`)."""
 
     pos = obj.find(f"{HP}pos")
-    return obj.get("textWrap") in _FLOATING and (pos is None or pos.get("treatAsChar") != "1")
+    return obj.get("textWrap") in _FLOATING and (pos is None or pos.get("treatAsChar") != "1") \
+        and not _framing_table(obj)
+
+
+def _framing_table(obj: Any) -> bool:
+    """A table in front of or behind the text that moves with it, placed down from the top of the body's last
+    paragraph of its section, which holds nothing else (no text, no other object): the frame a school letter
+    is drawn in. Hancom lays its rows out and splits them across pages as it would a table placed top and
+    bottom there (the next page holding the rest of its rows); with no text after it, nothing else moves."""
+
+    if _local(obj) != "tbl" or obj.get("textWrap") not in _FLOATING:
+        return False
+    pos = obj.find(f"{HP}pos")
+    if pos is None or pos.get("treatAsChar") == "1" or pos.get("flowWithText") == "0" \
+            or pos.get("vertRelTo") != "PARA" or pos.get("vertAlign", "TOP") != "TOP" or obj.find(f"{HP}sz") is None:
+        return False
+    run = obj.getparent()
+    paragraph = None if run is None else run.getparent()
+    section = None if paragraph is None else paragraph.getparent()
+    if run is None or _local(run) != "run" or paragraph is None or _local(paragraph) != "p" \
+            or section is None or _local(section) != "sec" \
+            or any(_local(after) == "p" for after in paragraph.itersiblings()):
+        return False
+    for child in (child for each in paragraph.findall(f"{HP}run") for child in each):
+        if child is not obj and (_local(child) in _OBJECTS or (_local(child) == "t" and _t_text(child))):
+            return False
+    return True
 
 
 def _text_size(measure: _Measure, runs: list[Any], paragraph: Any = None) -> tuple[int, list[Any], list[int]]:
@@ -2893,8 +2963,10 @@ def _inline_content(measure: _Measure, paragraph: Any, runs: list[Any], anchored
     """The paragraph's text with each object set as a character, composed character and ruby text in its
     place (U+FFFC), each character's size and style (ruby text's is the height of its line), each
     object's place -> its width and height, and each composed character's or ruby text's place -> its
-    width. A control shown on a line (see :func:`_shown_control`) after the first character is an object of no
-    width as tall as its run's characters (those before it stand on the first line, see :func:`_head_size`).
+    width. A control shown on a line (see :func:`_shown_control`) after the first character or the section's
+    definition is an object of no width as tall as its run's characters (those before it stand on the first
+    line, see :func:`_head_size`): after the definition, one before an object too wide for the line stands on
+    an empty line of its own, as Hancom sets a school form's page number before its title table.
     Objects placed otherwise (but *anchored* and *placed*, laid out apart), and line spacing between
     lines or at least with an object among text, are not followed."""
 
@@ -2904,11 +2976,14 @@ def _inline_content(measure: _Measure, paragraph: Any, runs: list[Any], anchored
     looks: list[Any] = []
     objects: dict[int, tuple[int, int]] = {}
     marks: dict[int, int] = {}
+    headed = False  # after a section's definition, a control shown on a line stands on one of its own
     for run in runs:
         ref = run.get("charPrIDRef")
         height, look = measure.char_height(ref), measure.style(paragraph.get("paraPrIDRef"), [ref])
         for child in run:
             name = _local(child)
+            if name == "secPr":
+                headed = True
             if name in _OBJECTS and (_floating(child) or _on_paper(child) or child is anchored
                                      or any(child is obj for obj in placed)):
                 continue
@@ -2929,7 +3004,7 @@ def _inline_content(measure: _Measure, paragraph: Any, runs: list[Any], anchored
                 continue
             elif name == "t":
                 part = _t_text(child)
-            elif text and _shown_control(child):  # a character of no width as tall as its run's, on the line it
+            elif (text or headed) and _shown_control(child):  # no width, as tall as its run's, on the line it
                 objects[len(text)] = (0, height)  # falls on: an object's that fits, the next past one wider than it
                 if controls is not None:
                     controls[len(text)] = measure.source_control(child)
@@ -2991,7 +3066,7 @@ def _wraps_top_and_bottom(obj: Any, column: int) -> bool:
     side (the text going to either side, or to the wider), pushes the text below it either way."""
 
     wrap = obj.get("textWrap")
-    if wrap == "TOP_AND_BOTTOM":
+    if wrap == "TOP_AND_BOTTOM" or _framing_table(obj):
         return True
     width = _extent(obj, "width")
     if wrap != "SQUARE" or width >= column:

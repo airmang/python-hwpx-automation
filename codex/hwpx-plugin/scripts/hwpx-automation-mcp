@@ -17,10 +17,10 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PLUGIN_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
 
-VERIFIED_SERVER_PACKAGE="python-hwpx-automation[mcp,oracle,preview]==8.1.0"
-VERIFIED_CORE_PACKAGE="python-hwpx[preview]==7.1.0"
-CONSTRAINT_SERVER_PACKAGE="python-hwpx-automation[mcp,oracle,preview]>=8.1.0,<9"
-CONSTRAINT_CORE_PACKAGE="python-hwpx[preview]>=7.1.0,<8"
+VERIFIED_SERVER_PACKAGE="python-hwpx-automation[mcp,oracle,preview]==8.3.2"
+VERIFIED_CORE_PACKAGE="python-hwpx[preview]==7.3.1"
+CONSTRAINT_SERVER_PACKAGE="python-hwpx-automation[mcp,oracle,preview]>=8.3.2,<9"
+CONSTRAINT_CORE_PACKAGE="python-hwpx[preview]>=7.3.1,<8"
 
 STACK_CHANNEL="${HWPX_STACK_CHANNEL:-floor}"
 case "${STACK_CHANNEL}" in
@@ -42,6 +42,7 @@ CORE_PACKAGE="${HWPX_PYTHON_HWPX_PACKAGE:-${DEFAULT_CORE_PACKAGE}}"
 STACK_AUTO_UPDATE="${HWPX_STACK_AUTO_UPDATE:-1}"
 STACK_UPDATE_INTERVAL_HOURS="${HWPX_STACK_UPDATE_INTERVAL_HOURS:-24}"
 case "${STACK_UPDATE_INTERVAL_HOURS}" in ''|*[!0-9]*) STACK_UPDATE_INTERVAL_HOURS=24 ;; esac
+STACK_UPDATE_INTERVAL_HOURS=$((10#${STACK_UPDATE_INTERVAL_HOURS}))  # "08" is eight hours, not bad octal
 STACK_IDENTITY_URL="${HWPX_STACK_IDENTITY_URL:-https://raw.githubusercontent.com/airmang/hwpx-plugins/main/packaging/product-identity.json}"
 
 # Expected versions derive from the package requests, never from separate
@@ -70,7 +71,7 @@ _pinned_version() {
 }
 EXPECTED_SERVER_VERSION="${HWPX_AUTOMATION_VERSION:-${HWPX_MCP_SERVER_VERSION:-$(_pinned_version "${SERVER_PACKAGE}")}}"
 EXPECTED_CORE_VERSION="${HWPX_PYTHON_HWPX_VERSION:-$(_pinned_version "${CORE_PACKAGE}")}"
-export HWPX_SKILL_VERSION="${HWPX_SKILL_VERSION:-8.1.0}"
+export HWPX_SKILL_VERSION="${HWPX_SKILL_VERSION:-8.3.2}"
 if [ "${HWPX_LAUNCHER_EMBEDDED:-0}" != "1" ]; then
   export HWPX_PLUGIN_ROOT="${HWPX_PLUGIN_ROOT:-${PLUGIN_ROOT}}"
 fi
@@ -110,7 +111,6 @@ fi
 RUNTIME_ROOT="${HWPX_AUTOMATION_RUNTIME_ROOT:-${HWPX_MCP_RUNTIME_ROOT:-${HWPX_MCP_SERVER_VENV:-${PLUGIN_ROOT}/.hwpx-mcp-runtime}}}"
 ENV_ROOT="${RUNTIME_ROOT}/envs"
 LOCK_DIR="${RUNTIME_ROOT}/install.lock"
-RECOVERY_LOCK_DIR="${RUNTIME_ROOT}/install.lock.recovery"
 mkdir -p "${ENV_ROOT}"
 
 UV_PYTHON="$(uv python find)"
@@ -343,6 +343,155 @@ except Exception:
 PY
 }
 
+# --- Ownership: locks and build folders -----------------------------------
+# A lock is a directory holding its owner's record: `pid`, and `started` (the
+# process start time `ps -o lstart=` prints). An owner holds only while a
+# process with that pid runs and started at that time, so a pid the system
+# reused for another process holds nothing. A lock with a pid but no start
+# (an older launcher's, or a system without `ps -o lstart`) is judged by its
+# pid alone. A lock with no pid yet is being written; after a minute it is
+# abandoned (its owner died between mkdir and the record). Build folders use
+# the same rule through a sibling `<build>.owner` record, written before the
+# build starts. Every lock is taken, waited for and reclaimed by the functions
+# below, and the EXIT trap releases what this process owns on every exit path.
+
+_process_started() {
+  LC_ALL=C ps -o lstart= -p "$1" 2>/dev/null | sed 's/^ *//; s/ *$//'
+}
+
+# $1 = directory. Writes this process's record (start first, so a pid is never
+# read without the start it goes with).
+_write_owner() {
+  _process_started "$$" > "$1/started.tmp.$$" && mv -f "$1/started.tmp.$$" "$1/started"
+  printf '%s\n' "$$" > "$1/pid.tmp.$$" && mv -f "$1/pid.tmp.$$" "$1/pid"
+}
+
+# $1 = directory with an owner record. True while that owner still runs.
+_owner_alive() {
+  local pid started
+  pid="$(cat "$1/pid" 2>/dev/null || true)"
+  case "${pid}" in ''|*[!0-9]*) return 1 ;; esac
+  started="$(cat "$1/started" 2>/dev/null || true)"
+  if [ -z "${started}" ]; then
+    kill -0 "${pid}" 2>/dev/null
+    return $?
+  fi
+  [ "$(_process_started "${pid}")" = "${started}" ]
+}
+
+# $1 = directory. True when nobody owns it any more: its owner stopped, or it
+# has carried no owner record for a minute.
+_abandoned() {
+  [ -d "$1" ] || return 1
+  if [ -f "$1/pid" ]; then
+    ! _owner_alive "$1"
+  else
+    [ -n "$(find "$1" -maxdepth 0 -mmin +1 2>/dev/null)" ]
+  fi
+}
+
+_owner_record() {
+  printf '%s|%s' "$(cat "$1/pid" 2>/dev/null || true)" "$(cat "$1/started" 2>/dev/null || true)"
+}
+
+# $1 = lock. Removes it when abandoned, one reclaimer at a time, and only the
+# lock that was judged (a lock someone took meanwhile carries another record).
+_reclaim_if_abandoned() {
+  local lock="$1" recovery="$1.recovery" seen stale
+  if _abandoned "${recovery}"; then
+    rm -rf "${recovery}" 2>/dev/null || true
+  fi
+  _abandoned "${lock}" || return 0
+  seen="$(_owner_record "${lock}")"
+  mkdir "${recovery}" 2>/dev/null || return 0
+  _write_owner "${recovery}"
+  if [ "$(_owner_record "${lock}")" = "${seen}" ] && _abandoned "${lock}"; then
+    stale="${lock}.stale.$$"
+    if mv "${lock}" "${stale}" 2>/dev/null; then
+      rm -rf "${stale}"
+    fi
+  fi
+  rm -rf "${recovery}" 2>/dev/null || true
+}
+
+# $1 = lock. Takes it now (reclaiming an abandoned one first) or returns 1.
+_lock_try() {
+  _reclaim_if_abandoned "$1"
+  if mkdir "$1" 2>/dev/null; then
+    _write_owner "$1"
+    return 0
+  fi
+  return 1
+}
+
+# $1 = lock. Waits for as long as a running owner holds it: a first install on
+# a slow network may take minutes, and a live owner is never taken from.
+_lock_wait() {
+  until _lock_try "$1"; do
+    sleep 0.1
+  done
+}
+
+# $1 = lock. Releases it if this process owns it.
+_lock_release() {
+  if [ "$(cat "$1/pid" 2>/dev/null || true)" = "$$" ]; then
+    rm -rf "$1" 2>/dev/null || true
+  fi
+}
+
+# Removes every build folder whose builder stopped (killed mid-build, power
+# loss). A build folder without a record comes from an older launcher, named
+# `.build-<fingerprint>-<pid>`: it goes once that pid no longer runs.
+_reclaim_builds() {
+  local record build pid
+  for record in "${RUNTIME_ROOT}"/.build-*.owner; do
+    [ -d "${record}" ] || continue
+    if _abandoned "${record}"; then
+      rm -rf "${record%.owner}" "${record}" 2>/dev/null || true
+    fi
+  done
+  for build in "${RUNTIME_ROOT}"/.build-*; do
+    case "${build}" in *.owner) continue ;; esac
+    [ -d "${build}" ] && [ ! -d "${build}.owner" ] || continue
+    pid="${build##*-}"
+    case "${pid}" in ''|*[!0-9]*) continue ;; esac
+    if ! kill -0 "${pid}" 2>/dev/null; then
+      rm -rf "${build}" 2>/dev/null || true
+    fi
+  done
+}
+
+OWN_BUILD=""
+HELD_LOCKS=""
+
+# Prints this process's build folder after recording it as ours.
+_begin_build() {
+  OWN_BUILD="${RUNTIME_ROOT}/.build-${FINGERPRINT}-$$"
+  rm -rf "${OWN_BUILD}" "${OWN_BUILD}.owner"
+  mkdir -p "${OWN_BUILD}.owner"
+  _write_owner "${OWN_BUILD}.owner"
+}
+
+# The one exit path: this process's build folder and every lock it holds.
+_release_own() {
+  local lock
+  if [ -n "${OWN_BUILD}" ]; then
+    rm -rf "${OWN_BUILD}" "${OWN_BUILD}.owner" 2>/dev/null || true
+    OWN_BUILD=""
+  fi
+  for lock in ${HELD_LOCKS}; do
+    _lock_release "${lock}"
+  done
+  HELD_LOCKS=""
+}
+
+_hold_until_exit() {
+  HELD_LOCKS="${HELD_LOCKS} $1"
+  trap _release_own EXIT
+  trap 'exit 130' INT
+  trap 'exit 143' TERM
+}
+
 # One refresh pass. Runs only inside the detached job (HWPX_STACK_REFRESH_JOB=1)
 # or by an operator invoking the launcher with that variable. Exits 0 on every
 # path: a refresh failure is recorded in update-state.json, never surfaced as
@@ -353,10 +502,10 @@ _run_refresh() {
   if [ "${STACK_AUTO_UPDATE}" != "1" ] || ! _request_is_floating; then
     exit 0
   fi
-  if ! mkdir "${REFRESH_LOCK_DIR}" 2>/dev/null; then
+  if ! _lock_try "${REFRESH_LOCK_DIR}"; then
     exit 0
   fi
-  trap 'rmdir "${REFRESH_LOCK_DIR}" 2>/dev/null || true' EXIT INT TERM
+  _hold_until_exit "${REFRESH_LOCK_DIR}"
   touch "${STAMP_FILE}"
   current_dir="$(_current_generation)"
   if [ -z "${current_dir}" ]; then
@@ -365,7 +514,10 @@ _run_refresh() {
   current_python="${current_dir}/bin/python"
   read -r core automation <<<"$(_installed_versions "${current_python}")"
   plugin_latest="$(_fetch_plugin_latest "${current_python}")"
-  if ! dry_run_output="$(uv pip install --dry-run --upgrade --python "${current_python}" "${SERVER_PACKAGE}" "${CORE_PACKAGE}" 2>&1)"; then
+  if ! dry_run_output="$(uv pip install --dry-run --upgrade \
+    --refresh-package python-hwpx-automation \
+    --refresh-package python-hwpx \
+    --python "${current_python}" "${SERVER_PACKAGE}" "${CORE_PACKAGE}" 2>&1)"; then
     _write_state "${current_python}" "${core}" "${automation}" "" "" \
       "refresh: dependency resolution failed: $(printf '%s\n' "${dry_run_output}" | tail -n 1)" "${plugin_latest}"
     exit 0
@@ -376,16 +528,15 @@ _run_refresh() {
     _write_state "${current_python}" "${core}" "${automation}" "" "" "" "${plugin_latest}"
     exit 0
   fi
-  build="${RUNTIME_ROOT}/.build-${FINGERPRINT}-$$"
+  _begin_build
+  build="${OWN_BUILD}"
   if ! result="$(_build_generation "${build}")"; then
-    rm -rf "${build}"
     _write_state "${current_python}" "${core}" "${automation}" "${latest_core}" "${latest_automation}" \
       "refresh: candidate ${latest_core:-${core}}/${latest_automation:-${automation}} failed the self-check; keeping ${core}/${automation}" \
       "${plugin_latest}"
     exit 0
   fi
   if ! new_dir="$(_install_generation "${build}" "${result}")"; then
-    rm -rf "${build}"
     _write_state "${current_python}" "${core}" "${automation}" "${latest_core}" "${latest_automation}" \
       "refresh: relocated console self-check failed for ${latest_core:-${core}}/${latest_automation:-${automation}}; keeping ${core}/${automation}" \
       "${plugin_latest}"
@@ -419,6 +570,7 @@ _maybe_spawn_refresh() {
   if [ "${STACK_AUTO_UPDATE}" != "1" ] || ! _request_is_floating; then
     return 0
   fi
+  _reclaim_if_abandoned "${REFRESH_LOCK_DIR}"
   if [ -d "${REFRESH_LOCK_DIR}" ] || ! _refresh_due; then
     return 0
   fi
@@ -428,62 +580,22 @@ _maybe_spawn_refresh() {
   )
 }
 
+_reclaim_builds
 current_dir="$(_current_generation)"
 if [ -z "${current_dir}" ]; then
-  acquired=0
-  for _attempt in $(seq 1 1200); do
-    if [ -d "${RECOVERY_LOCK_DIR}" ]; then
-      sleep 0.1
-      continue
-    fi
-    if mkdir "${LOCK_DIR}" 2>/dev/null; then
-      printf '%s\n' "$$" > "${LOCK_DIR}/pid"
-      acquired=1
-      break
-    fi
-    lock_pid=""
-    if [ -f "${LOCK_DIR}/pid" ]; then
-      lock_pid="$(cat "${LOCK_DIR}/pid" 2>/dev/null || true)"
-    fi
-    if [ -n "${lock_pid}" ] && ! kill -0 "${lock_pid}" 2>/dev/null; then
-      if mkdir "${RECOVERY_LOCK_DIR}" 2>/dev/null; then
-        current_lock_pid="$(cat "${LOCK_DIR}/pid" 2>/dev/null || true)"
-        if [ "${current_lock_pid}" = "${lock_pid}" ] \
-          && ! kill -0 "${current_lock_pid}" 2>/dev/null; then
-          stale_lock="${RUNTIME_ROOT}/install.lock.stale.$$.$_attempt"
-          if mv "${LOCK_DIR}" "${stale_lock}" 2>/dev/null; then
-            rm -rf "${stale_lock}"
-          fi
-        fi
-        rmdir "${RECOVERY_LOCK_DIR}" 2>/dev/null || true
-      fi
-      continue
-    fi
-    sleep 0.1
-  done
-  if [ "${acquired}" != "1" ]; then
-    echo "timed out waiting for the HWPX runtime installation lock" >&2
-    exit 75
-  fi
-
-  BUILD_DIR="${RUNTIME_ROOT}/.build-${FINGERPRINT}-$$"
-  cleanup_runtime_build() {
-    rm -rf "${BUILD_DIR}"
-    rm -rf "${LOCK_DIR}"
-  }
-  trap cleanup_runtime_build EXIT INT TERM
-
+  _lock_wait "${LOCK_DIR}"
+  _hold_until_exit "${LOCK_DIR}"
   current_dir="$(_current_generation)"
   if [ -z "${current_dir}" ]; then
-    generation_versions="$(_build_generation "${BUILD_DIR}")"
-    current_dir="$(_install_generation "${BUILD_DIR}" "${generation_versions}")"
+    _begin_build
+    generation_versions="$(_build_generation "${OWN_BUILD}")"
+    current_dir="$(_install_generation "${OWN_BUILD}" "${generation_versions}")"
     read -r generation_core generation_automation <<<"${generation_versions}"
     _write_state "${current_dir}/bin/python" "${generation_core}" "${generation_automation}" "" "" "" ""
     touch "${STAMP_FILE}"
   fi
-
+  _release_own
   trap - EXIT INT TERM
-  rm -rf "${LOCK_DIR}"
 fi
 
 _maybe_spawn_refresh

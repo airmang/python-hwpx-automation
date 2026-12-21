@@ -5,37 +5,37 @@
   "files": [
     {
       "source": "SKILL.md",
-      "sourceSha256": "0f225d78a3bc57d9ed94e337f884ba631e0b02d6e19cacb181a46ef83800fa1a",
+      "sourceSha256": "21eb43eb29eb2618661ca04cbbce9a3d3664f1659abb01320e5bf6e9fc60fc31",
       "dest": "plugins/claude/hwpx-plugin/skills/hwpx/SKILL.md",
-      "destSha256": "9322ce408fe34ccd428db7bcbb1d3cf102df0af615ba2fa7010e62d7c159de35",
+      "destSha256": "b13937e6a0e69cc886d3305df2e9c9a18f77e5e6ec51d74330c59de5133a7252",
       "transformed": true
     },
     {
       "source": "packaging/templates/claude-render-notice.md",
       "sourceSha256": "e650c35552fdae6f05e8be8419ce70580f4f0ff9ef16bddbbf9e16ea0ceba97f",
       "dest": "plugins/claude/hwpx-plugin/skills/hwpx/SKILL.md",
-      "destSha256": "9322ce408fe34ccd428db7bcbb1d3cf102df0af615ba2fa7010e62d7c159de35",
+      "destSha256": "b13937e6a0e69cc886d3305df2e9c9a18f77e5e6ec51d74330c59de5133a7252",
       "transformed": true
     },
     {
       "source": "README.md",
-      "sourceSha256": "520162e3131b87886654c0430a0a5c05f42928a3f264cf73e9a8c4a7b4bd8469",
+      "sourceSha256": "e66a77bad6b322c4f489e4bbac5ecfc5234107d1ad6fd5bd327db5bfa1334873",
       "dest": "plugins/claude/hwpx-plugin/skills/hwpx/README.md",
-      "destSha256": "520162e3131b87886654c0430a0a5c05f42928a3f264cf73e9a8c4a7b4bd8469",
+      "destSha256": "e66a77bad6b322c4f489e4bbac5ecfc5234107d1ad6fd5bd327db5bfa1334873",
       "transformed": false
     },
     {
       "source": "CHANGELOG.md",
-      "sourceSha256": "a14cbad633a7c87fbbf0c46d9899f30dd6e06a5e78dc94eb93b67867630b843c",
+      "sourceSha256": "921264b27bd73bf49cb2074eea68c650a0d5616b59c0c17e25b24ad9a2140433",
       "dest": "plugins/claude/hwpx-plugin/skills/hwpx/CHANGELOG.md",
-      "destSha256": "a14cbad633a7c87fbbf0c46d9899f30dd6e06a5e78dc94eb93b67867630b843c",
+      "destSha256": "921264b27bd73bf49cb2074eea68c650a0d5616b59c0c17e25b24ad9a2140433",
       "transformed": false
     },
     {
       "source": "packaging/product-identity.json",
-      "sourceSha256": "b4a1c599c8f92f9ef481a5e49c9a7d14e361768e8083b115cf10ea5dfb9d5f53",
+      "sourceSha256": "007673e11b3766f8ea05d8bd2cbd2edd452d8361698999fe49e756b9c3e0cb08",
       "dest": "plugins/claude/hwpx-plugin/skills/hwpx/packaging/product-identity.json",
-      "destSha256": "b4a1c599c8f92f9ef481a5e49c9a7d14e361768e8083b115cf10ea5dfb9d5f53",
+      "destSha256": "007673e11b3766f8ea05d8bd2cbd2edd452d8361698999fe49e756b9c3e0cb08",
       "transformed": false
     },
     {
@@ -47,9 +47,9 @@
     },
     {
       "source": "references/api.md",
-      "sourceSha256": "784c8d0f5ae138795e9d15b6691710d1e90065f8af1335c8ea71f12787ff8abb",
+      "sourceSha256": "ef8895ffb9f98a681a850737107301aee404aa5074b7eadf0dc5bc5062e51b38",
       "dest": "plugins/claude/hwpx-plugin/skills/hwpx/references/api.md",
-      "destSha256": "784c8d0f5ae138795e9d15b6691710d1e90065f8af1335c8ea71f12787ff8abb",
+      "destSha256": "ef8895ffb9f98a681a850737107301aee404aa5074b7eadf0dc5bc5062e51b38",
       "transformed": false
     },
     {
@@ -166,9 +166,9 @@
     },
     {
       "source": "references/workflows-pii.md",
-      "sourceSha256": "f5bb97f9abaff335119ba77a007529fee5fc14a7e51160dd688297714a1114f7",
+      "sourceSha256": "a47be8b6f0558cc03de0bbfa60e107184dc252a4354c1ad699537f3ef4d9552b",
       "dest": "plugins/claude/hwpx-plugin/skills/hwpx/references/workflows-pii.md",
-      "destSha256": "f5bb97f9abaff335119ba77a007529fee5fc14a7e51160dd688297714a1114f7",
+      "destSha256": "a47be8b6f0558cc03de0bbfa60e107184dc252a4354c1ad699537f3ef4d9552b",
       "transformed": false
     },
     {
@@ -187,9 +187,9 @@
     },
     {
       "source": "references/workflows-forms.md",
-      "sourceSha256": "ec4f1325917b866ff83c360774c6b6d3d12058006e870d04835adf5acebff4ef",
+      "sourceSha256": "c97fc375382d0cfd99f79649e689f7e16b5918c2b009d58cf8437eaac5c2c52d",
       "dest": "plugins/claude/hwpx-plugin/skills/hwpx/references/workflows-forms.md",
-      "destSha256": "ec4f1325917b866ff83c360774c6b6d3d12058006e870d04835adf5acebff4ef",
+      "destSha256": "c97fc375382d0cfd99f79649e689f7e16b5918c2b009d58cf8437eaac5c2c52d",
       "transformed": false
     },
     {
@@ -439,23 +439,30 @@
     },
     {
       "source": "packaging/templates/claude.plugin.json",
-      "sourceSha256": "00e2f2aa44b1c06df125ed7e5c439fdc9309914f7b0c1763e94b6a6f239e535a",
+      "sourceSha256": "2ec3fb7dc7b81b03558b5e304693b4172c2af8c96bf39d8778f5fa5d6fe8549d",
       "dest": "plugins/claude/hwpx-plugin/.claude-plugin/plugin.json",
-      "destSha256": "00e2f2aa44b1c06df125ed7e5c439fdc9309914f7b0c1763e94b6a6f239e535a",
+      "destSha256": "2ec3fb7dc7b81b03558b5e304693b4172c2af8c96bf39d8778f5fa5d6fe8549d",
       "transformed": false
     },
     {
       "source": "packaging/templates/claude-runtime/pyproject.toml",
-      "sourceSha256": "14336be4f1b7689edcf508a6b93e67cd4389454b709c3ecc2c6687c45e63ebae",
+      "sourceSha256": "788e9c930ac07c2f8276997d72fd59800fcf0011e3bdbd4f4c033f007d4498e2",
       "dest": "plugins/claude/hwpx-plugin/server/pyproject.toml",
-      "destSha256": "14336be4f1b7689edcf508a6b93e67cd4389454b709c3ecc2c6687c45e63ebae",
+      "destSha256": "788e9c930ac07c2f8276997d72fd59800fcf0011e3bdbd4f4c033f007d4498e2",
       "transformed": false
     },
     {
       "source": "packaging/templates/claude-runtime/uv.lock",
-      "sourceSha256": "32cfd84035518da89b59158304331af4c4a603dafcdfdb45c99c146927dbdb5a",
+      "sourceSha256": "9a8f7796dd2e3fa78ccc8e0a9e25c74cce75091c940b80f34fdde7fa5f95688f",
       "dest": "plugins/claude/hwpx-plugin/server/uv.lock",
-      "destSha256": "32cfd84035518da89b59158304331af4c4a603dafcdfdb45c99c146927dbdb5a",
+      "destSha256": "9a8f7796dd2e3fa78ccc8e0a9e25c74cce75091c940b80f34fdde7fa5f95688f",
+      "transformed": false
+    },
+    {
+      "source": "packaging/templates/hwpx_launch.py",
+      "sourceSha256": "cd937106046e4c036faf21703d5799b6efe529478b2e16dcebbabde55e0561fa",
+      "dest": "plugins/claude/hwpx-plugin/scripts/hwpx_launch.py",
+      "destSha256": "cd937106046e4c036faf21703d5799b6efe529478b2e16dcebbabde55e0561fa",
       "transformed": false
     },
     {
@@ -467,9 +474,9 @@
     },
     {
       "source": "packaging/templates/claude.mcp.json",
-      "sourceSha256": "bda3986a963ee73209bff9c21cb861be7cf753c2216b91c7d4c4012a412edbba",
+      "sourceSha256": "1e3c3e8cf32e75bbaec6f8d30bc5a6d13fddc3cb97e370d0b966419b815ad49d",
       "dest": "plugins/claude/hwpx-plugin/.mcp.json",
-      "destSha256": "bda3986a963ee73209bff9c21cb861be7cf753c2216b91c7d4c4012a412edbba",
+      "destSha256": "1e3c3e8cf32e75bbaec6f8d30bc5a6d13fddc3cb97e370d0b966419b815ad49d",
       "transformed": false
     }
   ]

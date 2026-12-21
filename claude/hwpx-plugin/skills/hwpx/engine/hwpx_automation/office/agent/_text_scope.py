@@ -8,15 +8,13 @@ shared definitions are checked. Other command families are explicitly unscoped.
 
 from __future__ import annotations
 
-import io
-import zipfile
 from collections.abc import Mapping, Sequence
 from copy import deepcopy
 from dataclasses import dataclass
 from difflib import SequenceMatcher
 from typing import Any, NoReturn
 
-from hwpx.opc.security import guard_zip_file, parse_xml_stdlib, read_member
+from hwpx.opc.security import ArchiveReader, parse_xml_stdlib
 
 from ...upstream import same_but_save_dates
 from .document import HwpxAgentDocument
@@ -321,32 +319,25 @@ class TextScope:
         if self.targets is None:
             return
         report.update(ok=False, status="checked", targetCount=len(self.targets))
-        with (
-            zipfile.ZipFile(io.BytesIO(before)) as a,
-            zipfile.ZipFile(io.BytesIO(after)) as b,
-        ):
+        with ArchiveReader(before) as a, ArchiveReader(after) as b:
             self._verify_members(a, b)
         report.update(ok=True)
         verification["semanticDiff"].update(ok=True, basis="verified-text-scope")
 
-    def _verify_members(self, before: zipfile.ZipFile, after: zipfile.ZipFile) -> None:
-        guard_zip_file(before)
-        guard_zip_file(after)
-        if sorted(before.namelist()) != sorted(after.namelist()) or len(after.namelist()) != len(
-            set(after.namelist())
-        ):
+    def _verify_members(self, before: ArchiveReader, after: ArchiveReader) -> None:
+        if sorted(before.zipfile.namelist()) != sorted(after.zipfile.namelist()) or after.duplicates:
             self._fail("package member set changed")
         assert self.targets is not None
         members = {target.member for target in self.targets}
-        for name in before.namelist():
+        for name in before.names():
             if name in members:
                 continue
-            old, new = read_member(before, name), read_member(after, name)
+            old, new = before.read(name), after.read(name)
             if old != new and not (name.endswith(".hpf") and same_but_save_dates(old, new)):
                 self._fail("non-target package payload changed", name)
         for member in members:
-            old = parse_xml_stdlib(read_member(before, member), part_name=member)
-            new = parse_xml_stdlib(read_member(after, member), part_name=member)
+            old = parse_xml_stdlib(before.read(member), part_name=member)
+            new = parse_xml_stdlib(after.read(member), part_name=member)
             self._verify_member(old, new, member)
 
     def _verify_member(self, old: Any, new: Any, member: str) -> None:

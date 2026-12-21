@@ -3,10 +3,11 @@ from __future__ import annotations
 
 import argparse
 import io
+import zlib
 from dataclasses import dataclass
 from pathlib import Path
 from typing import IO, Any, Sequence
-from zipfile import ZIP_DEFLATED, ZIP_STORED, ZipFile, ZipInfo
+from zipfile import ZIP_DEFLATED, ZIP_STORED, BadZipFile, ZipFile, ZipInfo
 
 from lxml import etree
 
@@ -17,7 +18,7 @@ from ..quality.report import VisualCompleteReport
 from ..quality.save_pipeline import write_bytes_atomically
 from .package_validator import MIMETYPE_PATH, validate_editor_open_safety, validate_package
 from .recover import recover_entries
-from ..opc.security import HwpxSecurityError, guard_zip_file, read_member
+from ..opc.security import ArchiveReader, HwpxSecurityError
 from ..opc.xml_utils import parse_untrusted_xml
 
 __all__ = [
@@ -75,22 +76,29 @@ def _read_entries(
 ) -> tuple[_BufferedEntry, ...]:
     entries: list[_BufferedEntry] = []
     total_size = 0
-    with ZipFile(source_path, "r") as archive:
-        # The per-entry/total limits below sum declared sizes, so the archive
-        # still needs the ratio, entry-count and member-name checks.
-        guard_zip_file(archive)
-        for info in archive.infolist():
+    # The reader applies the engine's limits; the caller's own (narrower) limits are added on top.
+    with ArchiveReader(source_path) as reader:
+        for info in reader.zipfile.infolist():
             if info.is_dir():
                 continue
             if info.file_size > max_entry_size:
                 raise ValueError(f"entry exceeds max_entry_size={max_entry_size}: {info.filename}")
-            total_size += info.file_size
-            if total_size > max_total_size:
+            remaining = max_total_size - total_size
+            member_limit = min(max_entry_size, remaining)
+            try:
+                payload = reader.read(info, limit=member_limit)
+            except HwpxSecurityError:
+                if remaining >= max_entry_size:
+                    raise
+                # What ran out is the archive's budget, not this entry's.
+                payload = None
+            if payload is None or total_size + len(payload) > max_total_size:
                 raise ValueError(f"archive exceeds max_total_size={max_total_size}")
+            total_size += len(payload)
             entries.append(
                 _BufferedEntry(
                     info=info,
-                    payload=read_member(archive, info, limit=max_entry_size),
+                    payload=payload,
                 )
             )
     return tuple(entries)
@@ -185,34 +193,6 @@ def _repair_section_ids(part_name: str, payload: bytes) -> bytes:
     return etree.tostring(root, xml_declaration=True, encoding="UTF-8", standalone=True)
 
 
-def _move_section_properties_to_first_paragraph(root: etree._Element) -> bool:
-    """Move a section's settings into its first paragraph when a later paragraph holds them.
-
-    Hancom reads a section's ``hp:secPr`` only from the first paragraph; in a later one it gives the
-    section default paper and margins (``section-properties-not-first``). The ``hp:secPr`` and the
-    page-level controls of its paragraph (columns, header, footer, page numbering) move to the front
-    of the first paragraph, as ``paragraph.insert_before`` puts them, and both paragraphs lose their
-    line layout cache. Returns whether anything moved.
-    """
-
-    from ..oxml._paragraph_text_edit import move_section_settings
-
-    paragraphs = [child for child in root if _local_name(child) == "p"]
-    if not paragraphs:
-        return False
-
-    def holds(paragraph: etree._Element) -> bool:
-        return any(_local_name(grand) == "secPr"
-                   for run in paragraph if _local_name(run) == "run" for grand in run)
-
-    if holds(paragraphs[0]):
-        return False
-    holder = next((paragraph for paragraph in paragraphs[1:] if holds(paragraph)), None)
-    if holder is None:
-        return False
-    return move_section_settings(holder, paragraphs[0])
-
-
 def _add_missing_column_definition(root: etree._Element) -> bool:
     """Write the one-column definition Hancom writes right after a section's ``hp:secPr`` when its first
     paragraph has none (``section-columns-missing``): without it Hancom opens the section with default paper
@@ -247,8 +227,9 @@ def _repair_section_layout_cache(part_name: str, payload: bytes) -> bytes:
     except (etree.XMLSyntaxError, HwpxSecurityError):
         return payload
 
-    changed = _move_section_properties_to_first_paragraph(root)
-    changed = _add_missing_column_definition(root) or changed
+    # A hp:secPr in a later paragraph stays where it is: Hancom reads it as the start of a new section
+    # (#912), so moving it would change the pages Hancom shows.
+    changed = _add_missing_column_definition(root)
     for paragraph in root.iter():
         if _local_name(paragraph) != "p":
             continue
@@ -270,8 +251,16 @@ def _publish_validated_archive(data: bytes, destination: Path) -> tuple[bool, di
     integrity check, package validation and the editor-open safety check.
     """
 
-    with ZipFile(io.BytesIO(data), "r") as archive:
-        crc_ok = archive.testzip() is None
+    crc_ok = True
+    with ArchiveReader(data) as archive:
+        for info in archive.zipfile.infolist():
+            if info.is_dir():
+                continue
+            try:
+                archive.verify(info)
+            except (BadZipFile, zlib.error, EOFError):
+                crc_ok = False
+                break
     if not crc_ok:
         raise ValueError("repaired archive failed ZIP CRC/integrity self-check")
 
@@ -297,6 +286,9 @@ def repair_repack(
     max_entry_size: int = 64 * 1024 * 1024,
     max_total_size: int = 512 * 1024 * 1024,
 ) -> RepairResult:
+    """Write a copy of a damaged HWPX package at *output_path* by reading every member that can be read and packing them
+    again; returns a :class:`RepairResult`. The source is not changed."""
+
     source_path = Path(source)
     if not source_path.is_file():
         raise FileNotFoundError(f"input file not found: {source_path}")
@@ -465,6 +457,10 @@ def repair_from_recovered(
     max_total_size: int = 512 * 1024 * 1024,
     max_source_size: int = 512 * 1024 * 1024,
 ) -> RepairResult:
+    """Write a copy of a damaged HWPX at *output_path* from the members recovered by scanning the file's local ZIP
+    records, for an archive whose directory cannot be read; returns a :class:`RepairResult`. The source is not
+    changed."""
+
     destination = Path(output_path)
     _prepare_output_path(destination, overwrite=overwrite)
 

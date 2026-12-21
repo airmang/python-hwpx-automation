@@ -6,6 +6,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 import xml.etree.ElementTree as ET
 
+from ._document_primitives import guarded_setattr, unknown_getattr
 from ._document_primitives import _serialize_xml
 
 if TYPE_CHECKING:
@@ -21,6 +22,10 @@ if TYPE_CHECKING:
 
 class _HwpxOxmlSimplePart:
     """Common base for standalone XML parts that are not sections or headers."""
+
+    if not TYPE_CHECKING:  # type checkers keep reporting a name that does not exist
+        __getattr__ = unknown_getattr  # a missing name: say which public name was meant
+        __setattr__ = guarded_setattr  # an assignment to one: warn that the file is not changed
 
     def __init__(
         self,
@@ -198,6 +203,14 @@ class HwpxOxmlSettings(_HwpxOxmlSimplePart):
     독스트링 참조). 읽기 전용: 이 트레인은 원장 read=none 해소가 목표라
     쓰기 경로는 열지 않는다.
     """
+
+    def attach_document(self, document: "HwpxOxmlDocument") -> None:
+        """Attach, and note a caret that already points at nothing: a save keeps that one as written."""
+
+        from .caret import remember_caret_as_read
+
+        super().attach_document(document)
+        remember_caret_as_read(document)
 
     def to_model(self) -> "ApplicationSettings":
         from .settings import parse_application_settings

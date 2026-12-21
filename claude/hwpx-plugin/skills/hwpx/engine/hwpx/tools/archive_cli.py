@@ -19,13 +19,26 @@ from ..errors import HwpxError, HwpxValueError
 from ..opc.package import judge_document_target, names_same_file, refuse_existing_hwp_target
 from ..opc.relationships import is_header_part_name, is_section_part_name
 from ..oxml.namespaces import HWPML_COMPAT_ROOT_NAMESPACES
-from .package_validator import _has_standalone_yes_declaration, validate_editor_open_safety, validate_package
-from ..opc.security import HwpxSecurityError, guard_zip_file, read_member
+from .package_validator import (
+    _DRAWN_NOWHERE_ERROR_MARKERS,
+    _has_standalone_yes_declaration,
+    _refuses_save,
+    validate_editor_open_safety,
+    validate_package,
+)
+from ..opc.security import (
+    MAX_ZIP_ENTRIES,
+    MAX_ZIP_MEMBER_BYTES,
+    MAX_ZIP_TOTAL_UNCOMPRESSED_BYTES,
+    ArchiveReader,
+    HwpxSecurityError,
+)
 from ..opc.xml_utils import parse_untrusted_xml
 from ..quality.save_pipeline import _make_missing_folders, _remove_made_folders, write_bytes_atomically
 
 _XML_SUFFIXES = (".xml", ".hpf")
 _PACK_METADATA_NAME = ".hwpx-pack-metadata.json"
+_MAX_PACK_METADATA_BYTES = 4 * 1024 * 1024
 
 __all__ = [
     "ArchiveEntryInfo",
@@ -207,12 +220,12 @@ def _normalize_hwpml_compat_root(rel_path: str, payload: bytes) -> bytes:
 
 
 def _iter_file_entries(archive: ZipFile) -> tuple[ArchiveEntryInfo, ...]:
-    entries: list[ArchiveEntryInfo] = []
+    by_path: dict[str, ArchiveEntryInfo] = {}
     for info in archive.infolist():
         if info.is_dir():
             continue
-        entries.append(ArchiveEntryInfo(path=info.filename, compress_type=info.compress_type))
-    return tuple(entries)
+        by_path[info.filename] = ArchiveEntryInfo(path=info.filename, compress_type=info.compress_type)
+    return tuple(by_path.values())
 
 
 def _metadata_path(root: Path) -> Path:
@@ -229,12 +242,29 @@ def _write_pack_metadata(root: Path, entries: tuple[ArchiveEntryInfo, ...]) -> P
     return destination
 
 
+def _read_bounded_file(path: Path, *, limit: int, label: str) -> bytes:
+    if path.stat().st_size > limit:
+        raise HwpxSecurityError(f"HWPX pack input exceeds size limit: {label} > {limit}")
+    with path.open("rb") as handle:
+        data = handle.read(limit + 1)
+    if len(data) > limit:
+        raise HwpxSecurityError(f"HWPX pack input exceeds size limit: {label} > {limit}")
+    return data
+
+
 def _read_pack_metadata(root: Path) -> tuple[ArchiveEntryInfo, ...]:
     metadata_file = _metadata_path(root)
+    if metadata_file.is_symlink():
+        raise HwpxSecurityError(f"refusing symlink in HWPX input directory: {metadata_file}")
     if not metadata_file.is_file():
         return ()
+    try:
+        metadata_file.resolve().relative_to(root.resolve())
+    except ValueError as exc:
+        raise HwpxSecurityError(f"refusing path outside HWPX input directory: {metadata_file}") from exc
 
-    data = json.loads(metadata_file.read_text(encoding="utf-8"))
+    raw = _read_bounded_file(metadata_file, limit=_MAX_PACK_METADATA_BYTES, label=_PACK_METADATA_NAME)
+    data = json.loads(raw.decode("utf-8"))
     entries: list[ArchiveEntryInfo] = []
     for entry in data.get("entries", []):
         path = str(entry.get("path", "")).strip()
@@ -250,10 +280,18 @@ def _read_pack_metadata(root: Path) -> tuple[ArchiveEntryInfo, ...]:
 
 
 def _discover_files(root: Path) -> set[str]:
+    resolved_root = root.resolve()
     paths: set[str] = set()
     for path in root.rglob("*"):
+        if path.is_symlink():
+            raise HwpxSecurityError(f"refusing symlink in HWPX input directory: {path}")
         if not path.is_file():
             continue
+        resolved = path.resolve()
+        try:
+            resolved.relative_to(resolved_root)
+        except ValueError as exc:
+            raise HwpxSecurityError(f"refusing path outside HWPX input directory: {path}") from exc
         rel_path = path.relative_to(root).as_posix()
         if rel_path == _PACK_METADATA_NAME:
             continue
@@ -285,9 +323,10 @@ def _resolve_write_order(paths: set[str], metadata: tuple[ArchiveEntryInfo, ...]
 
 def _summarize_pack_validation(output_path: Path | bytes) -> dict[str, Any]:
     report = validate_package(output_path)
-    if report.ok:
+    # Packing, like saving, is not refused for what Hancom opens and draws nowhere; the summary still reports it.
+    if report.ok or all(any(m in issue.message for m in _DRAWN_NOWHERE_ERROR_MARKERS) for issue in report.errors):
         safety_report = validate_editor_open_safety(output_path)
-        if safety_report.ok:
+        if not _refuses_save(safety_report):
             return safety_report.to_dict()
         raise ValueError(
             "packed archive failed editor-open safety validation:\n"
@@ -323,15 +362,14 @@ def unpack_hwpx(
     # output folder changes only after every member was read and written, so an input
     # that does not open, or that fails partway, costs none of the folder's old contents.
     final_dir = Path(os.path.abspath(destination))
-    with ZipFile(source_path, "r") as archive:
-        guard_zip_file(archive)
-        entries = _iter_file_entries(archive)
+    with ArchiveReader(source_path) as reader:
+        entries = _iter_file_entries(reader.zipfile)
         made = _make_missing_dirs(final_dir.parent)
         staging = final_dir.parent / f".{final_dir.name}.{os.urandom(4).hex()}.unpack-tmp"
         try:
             staging.mkdir()
             for entry in entries:
-                data = read_member(archive, entry.path)
+                data = reader.read(entry.path)
                 if pretty_xml and entry.path.endswith(_XML_SUFFIXES):
                     data = _format_xml_bytes(data)
                 target = staging / entry.path
@@ -402,22 +440,73 @@ def pack_hwpx(
     metadata = _read_pack_metadata(root)
     compress_types = {entry.path: entry.compress_type for entry in metadata}
     ordered_paths = _resolve_write_order(files, metadata)
+    if len(ordered_paths) > MAX_ZIP_ENTRIES:
+        raise HwpxSecurityError(
+            f"HWPX input directory has too many entries: {len(ordered_paths)} > {MAX_ZIP_ENTRIES}"
+        )
 
     # The archive is built and checked in memory; only then is it written, with the engine's one
     # atomic writer, which makes the output's folder and takes it back when the write fails: a call
     # that writes no file leaves no folder (and no temporary file) either.
+    resolved_root = root.resolve()
+    mimetype_path = root / "mimetype"
+    if mimetype_path.is_symlink():
+        raise HwpxSecurityError(f"refusing symlink for mimetype: {mimetype_path}")
+    try:
+        mimetype_path.resolve().relative_to(resolved_root)
+    except ValueError as exc:
+        raise HwpxSecurityError(f"refusing mimetype outside HWPX input directory: {mimetype_path}") from exc
+
+    total_uncompressed = 0
+    mimetype_bytes = _read_bounded_file(mimetype_path, limit=MAX_ZIP_MEMBER_BYTES, label="mimetype")
+    total_uncompressed += len(mimetype_bytes)
+    if total_uncompressed > MAX_ZIP_TOTAL_UNCOMPRESSED_BYTES:
+        raise HwpxSecurityError(
+            f"HWPX input directory exceeds total size limit: {total_uncompressed} > {MAX_ZIP_TOTAL_UNCOMPRESSED_BYTES}"
+        )
+
     buffer = io.BytesIO()
     with ZipFile(buffer, "w", ZIP_DEFLATED) as archive:
-        archive.write(root / "mimetype", "mimetype", compress_type=ZIP_STORED)
+        archive.writestr("mimetype", mimetype_bytes, compress_type=ZIP_STORED)
         for rel_path in ordered_paths:
             if rel_path == "mimetype":
                 continue
+            part_path = root / rel_path
+            if part_path.is_symlink():
+                raise HwpxSecurityError(f"refusing symlink in HWPX input directory: {part_path}")
+            try:
+                part_path.resolve().relative_to(resolved_root)
+            except ValueError as exc:
+                raise HwpxSecurityError(f"refusing path outside HWPX input directory: {part_path}") from exc
+            remaining = MAX_ZIP_TOTAL_UNCOMPRESSED_BYTES - total_uncompressed
+            if remaining < 0:
+                raise HwpxSecurityError(
+                    f"HWPX input directory exceeds total size limit: {total_uncompressed} > {MAX_ZIP_TOTAL_UNCOMPRESSED_BYTES}"
+                )
+            try:
+                raw_payload = _read_bounded_file(
+                    part_path,
+                    limit=min(MAX_ZIP_MEMBER_BYTES, remaining),
+                    label=rel_path,
+                )
+            except HwpxSecurityError:
+                if remaining < MAX_ZIP_MEMBER_BYTES:
+                    raise HwpxSecurityError(
+                        "HWPX input directory exceeds total size limit: "
+                        f">{MAX_ZIP_TOTAL_UNCOMPRESSED_BYTES}"
+                    ) from None
+                raise
+            total_uncompressed += len(raw_payload)
+            if total_uncompressed > MAX_ZIP_TOTAL_UNCOMPRESSED_BYTES:
+                raise HwpxSecurityError(
+                    f"HWPX input directory exceeds total size limit: {total_uncompressed} > {MAX_ZIP_TOTAL_UNCOMPRESSED_BYTES}"
+                )
             compress_type = compress_types.get(rel_path, ZIP_DEFLATED)
             if compress_type != ZIP_STORED:
                 compress_type = ZIP_DEFLATED
             payload = _normalize_hwpml_compat_root(
                 rel_path,
-                (root / rel_path).read_bytes(),
+                raw_payload,
             )
             archive.writestr(rel_path, payload, compress_type=compress_type)
     data = buffer.getvalue()

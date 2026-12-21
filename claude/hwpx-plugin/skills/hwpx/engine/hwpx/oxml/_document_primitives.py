@@ -7,7 +7,7 @@ import re as _re
 from copy import deepcopy
 from datetime import datetime, timezone
 from random import Random
-from typing import Any, Callable, Iterable, Mapping, Optional, TypeVar, cast
+from typing import TYPE_CHECKING, Any, Callable, Iterable, Mapping, Optional, TypeVar, cast
 from uuid import uuid4
 import xml.etree.ElementTree as ET
 
@@ -29,8 +29,9 @@ from .namespaces import (
     tag_namespace,
 )
 from .color import normalize_color
+from .utils import guarded_setattr as guarded_setattr, unknown_getattr as unknown_getattr
 from .utils import (
-    hancom_text_length, holding_paragraphs, line_seg_past_text, normalize_line_width, tab_elements_in,
+    hancom_text_length, holding_paragraphs, holds_tracked_deletion_mark, line_seg_past_text, normalize_line_width, tab_elements_in,
     tabs_as_elements, without_markup_nodes,
 )
 
@@ -375,6 +376,12 @@ class SameElement:
     __slots__ = ()
     element: Any
 
+    # A name the object does not have: reading it names the public one it most likely meant, and
+    # assigning to it warns that the file is not changed (the functions above).
+    if not TYPE_CHECKING:  # type checkers keep reporting a name that does not exist
+        __getattr__ = unknown_getattr
+        __setattr__ = guarded_setattr
+
     def __eq__(self, other: object) -> bool:
         if not isinstance(other, SameElement):
             return NotImplemented
@@ -606,6 +613,8 @@ def _simple_paragraph_text_length(paragraph: ET.Element) -> int | None:
         for run_child in child:
             run_child_name = _element_local_name(run_child).lower()
             if run_child_name == "t":
+                if holds_tracked_deletion_mark(run_child):
+                    return None
                 total += hancom_text_length(run_child)
             elif run_child_name in {
                 "tab",
@@ -795,6 +804,20 @@ def _reposition_child_after_any(
 
 def _is_tab_control_element(node: ET.Element) -> bool:
     return tag_local_name(node.tag) == "ctrl" and (node.get("id") or "").lower() == "tab"
+
+
+def _run_text_mark(node: ET.Element) -> "str | None":
+    """The character a child of ``hp:run`` written beside ``hp:t`` reads as in ``paragraph.text``:
+    ``"\t"`` for ``hp:tab`` or a tab ``hp:ctrl``, ``"\n"`` for ``hp:lineBreak``, ``None`` for anything
+    else. Hancom writes both inside ``hp:t``; the schema also allows them here (DEV-017) and other
+    writers put them here, so every reading and every offset counts them the same way (#1000)."""
+
+    name = tag_local_name(node.tag)
+    if name == "tab" or _is_tab_control_element(node):
+        return "\t"
+    if name == "lineBreak":
+        return "\n"
+    return None
 
 
 #: U+00A0 (NO-BREAK SPACE) -> hp:nbSpace, U+3000 (IDEOGRAPHIC SPACE) -> hp:fwSpace,
@@ -1968,3 +1991,18 @@ def _default_sublist_attributes() -> dict[str, str]:
         "hasTextRef": "0",
         "hasNumRef": "0",
     }
+
+
+def _header_missing(*, state: bool = False) -> Exception:
+    """The error for a document without a ``header.xml`` part: a ``ValueError`` too, or with *state* the
+    ``HwpxStateError`` the font and tab paths have always raised."""
+
+    from ..errors import HwpxStateError, HwpxValueError
+
+    if state:
+        return HwpxStateError("document does not contain any headers", code="document-header-missing")
+    return HwpxValueError(
+        "document does not contain any headers",
+        code="document-header-missing",
+        suggestion="Check that this is an intact HWPX package.",
+    )

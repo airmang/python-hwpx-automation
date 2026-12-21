@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import io
+import zlib
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
@@ -13,7 +14,7 @@ from xml.etree import ElementTree as ET
 from xml.parsers import expat
 from zipfile import ZIP_DEFLATED as _ZIP_DEFLATED
 from zipfile import ZIP_STORED as _ZIP_STORED
-from zipfile import ZipFile, ZipInfo
+from zipfile import BadZipFile, ZipFile, ZipInfo
 
 from ..errors import HwpxError
 
@@ -21,6 +22,7 @@ from ..errors import HwpxError
 #: open them as safely as the engine does. The archive-sharing helpers below these are
 #: the save path's own and are not in it.
 __all__ = [
+    "ArchiveReader",
     "HwpxSecurityError",
     "ZipGuardLimits",
     "guard_zip_file",
@@ -38,6 +40,100 @@ __all__ = [
     "MAX_ZIP_MIMETYPE_BYTES",
     "MAX_ZIP_SMALL_PART_BYTES",
 ]
+
+#: ODF package manifest. A protected HWPX declares its encrypted parts here.
+_ODF_MANIFEST_PATH = "META-INF/manifest.xml"
+_DEFAULT_PACKAGE_DOCUMENT_PATH = "Contents/content.hpf"
+
+
+def _xml_local_name(tag: object) -> str:
+    return tag.rsplit("}", 1)[-1] if isinstance(tag, str) else ""
+
+
+def _encrypted_part_names(manifest: bytes | None) -> frozenset[str]:
+    """Part names that ``META-INF/manifest.xml`` declares encrypted, as written there.
+
+    Hancom saves a protected HWPX with ODF package encryption: each encrypted part gets an
+    ``odf:file-entry`` with an ``odf:encryption-data`` child and its bytes are ciphertext. A plain
+    document has an empty ``odf:manifest`` or no such part at all. Detection only: an absent or
+    unreadable manifest declares nothing, so the ordinary path reports what is wrong."""
+
+    if not manifest:
+        return frozenset()
+    try:
+        root = parse_xml_stdlib(manifest, part_name=_ODF_MANIFEST_PATH)
+    except ValueError:  # unreadable, or over a guard
+        return frozenset()
+    declared: set[str] = set()
+    for entry in root.iter():
+        if _xml_local_name(entry.tag) != "file-entry":
+            continue
+        if not any(_xml_local_name(child.tag) == "encryption-data" for child in entry):
+            continue
+        for key, value in entry.attrib.items():
+            if _xml_local_name(key) == "full-path" and value.strip():
+                declared.add(value.strip().replace("\\", "/").lstrip("/"))
+    return frozenset(declared)
+
+
+def _declares_distribution(package_document: bytes | None) -> bool:
+    """Whether the package document (``Contents/content.hpf``) marks a distribution document.
+
+    A distribution (배포용) HWPX uses the same ODF encryption as a password document, but its key is
+    not a password the reader types: Hancom opens it without asking. The mark is
+    ``hpf:distribution="1"`` on the root element, which stays plain text."""
+
+    if not package_document:
+        return False
+    try:
+        root = parse_xml_stdlib(package_document, part_name=_DEFAULT_PACKAGE_DOCUMENT_PATH)
+    except ValueError:  # unreadable, or over a guard: no mark
+        return False
+    return any(
+        _xml_local_name(key) == "distribution" and value.strip().lower() in {"1", "true"}
+        for key, value in root.attrib.items()
+    )
+
+
+def _protection_kind(manifest: bytes | None, package_document: bytes | None) -> str | None:
+    """``"password"``, ``"distribution"`` or ``None`` for a package that declares no encryption."""
+
+    if not _encrypted_part_names(manifest):
+        return None
+    return "distribution" if _declares_distribution(package_document) else "password"
+
+
+def _encrypted_part_notice(kind: str, part_name: str) -> tuple[str, str]:
+    """``(message, suggestion)`` for an encrypted part of a *kind* document; one wording everywhere."""
+
+    if kind == "distribution":
+        return (
+            "배포용 HWPX 문서는 지원하지 않습니다"
+            f"('{part_name}' 파트가 암호화돼 있습니다). "
+            "문서 암호가 아니라 배포용 보호로 암호화된 문서라, 한컴오피스에서 배포용 문서 "
+            "보호를 해제한 뒤 다시 저장해 사용하세요.",
+            "한컴오피스에서 배포용 문서 보호를 해제(만든 사람이 정한 배포용 암호 필요)하고 다시 저장한 뒤 여세요.",
+        )
+    return (
+        "암호가 걸린 HWPX 문서입니다"
+        f"('{part_name}' 파트가 암호화돼 있습니다). "
+        "HwpxDocument.open(..., password=...)로 암호를 주어 열거나, 한컴오피스에서 문서 암호를 "
+        "해제한 뒤 다시 저장해 사용하세요.",
+        'HwpxDocument.open(path, password="...")로 여세요(pip install "python-hwpx[crypto]" 필요). '
+        "또는 한컴오피스에서 문서 암호를 해제하고 다시 저장한 뒤 여세요.",
+    )
+
+
+def _encrypted_part_error(kind: str, part_name: str) -> ValueError:
+    """The ``ValueError`` a stdlib reader raises for an encrypted part (code ``open-encrypted``)."""
+
+    message, suggestion = _encrypted_part_notice(kind, part_name)
+    error = ValueError(message)
+    error.code = "open-encrypted"  # type: ignore[attr-defined]
+    error.suggestion = suggestion  # type: ignore[attr-defined]
+    error.context = {"part": part_name, "protection": kind}  # type: ignore[attr-defined]
+    return error
+
 
 def _duplicate_entry_notice(names: Iterable[str]) -> str | None:
     """A sentence saying which names an archive holds more than once and what is read, or ``None``.
@@ -65,7 +161,10 @@ MAX_XML_DEPTH = 256
 MAX_ZIP_ENTRIES = 4096
 MAX_ZIP_MEMBER_BYTES = 128 * 1024 * 1024
 MAX_ZIP_TOTAL_UNCOMPRESSED_BYTES = 512 * 1024 * 1024
-MAX_ZIP_COMPRESSION_RATIO = 1000.0
+#: Above deflate's own ceiling (about 1032:1), so it refuses only a header claiming a ratio deflate
+#: cannot produce. 1000 refused real uniform data, such as a large white picture (088 D1); what bounds
+#: memory is the member and total limits.
+MAX_ZIP_COMPRESSION_RATIO = 1100.0
 MAX_ZIP_READ_CHUNK = 64 * 1024
 # `mimetype` is a short fixed string in every real package; reading it during
 # format sniffing must not be able to cost the full per-member allowance.
@@ -99,19 +198,89 @@ class ZipGuardLimits:
     max_compression_ratio: float = MAX_ZIP_COMPRESSION_RATIO
 
 
+def _current_limits() -> ZipGuardLimits:
+    """The limits as the module constants say now (a test, or a caller, may narrow them at run time)."""
+
+    return ZipGuardLimits(
+        max_entries=MAX_ZIP_ENTRIES,
+        max_member_bytes=MAX_ZIP_MEMBER_BYTES,
+        max_total_uncompressed_bytes=MAX_ZIP_TOTAL_UNCOMPRESSED_BYTES,
+        max_compression_ratio=MAX_ZIP_COMPRESSION_RATIO,
+    )
+
+
 def _iter_file_infos(zf: ZipFile) -> list[ZipInfo]:
     return [info for info in zf.infolist() if not info.is_dir()]
 
 
 def _guard_zip_name(name: str) -> None:
+    if "\x00" in name:
+        raise HwpxSecurityError(f"unsafe ZIP member path: {name!r}")
     normalized = name.replace("\\", "/")
-    if PurePosixPath(normalized).is_absolute() or ".." in PurePosixPath(normalized).parts:
+    posix = PurePosixPath(normalized)
+    if not posix.parts or normalized in ("", ".") or posix.is_absolute() or ".." in posix.parts:
         raise HwpxSecurityError(f"unsafe ZIP member path: {name!r}")
     # ``PurePosixPath`` reads ``C:/x`` as a relative path, but joining it onto an
     # output directory on Windows discards that directory entirely.
     windows = PureWindowsPath(normalized)
     if windows.drive or windows.is_absolute():
         raise HwpxSecurityError(f"unsafe ZIP member path: {name!r}")
+
+
+# The longest deflate stream that says "nothing" which a packer is known to write: one final block,
+# fixed (``03 00``, zlib at every level) or stored (``01 00 00 ff ff``). The allowance is a little above.
+_MAX_EMPTY_DEFLATE_BYTES = 16
+_LOCAL_HEADER_BYTES = 30
+
+
+def _is_empty_deflated_directory(zf: ZipFile, info: ZipInfo) -> bool:
+    """Whether a directory entry that declares compressed bytes holds only an empty deflate stream.
+
+    Packers that write every entry with ``ZIP_DEFLATED`` store an empty directory as a zero-length
+    payload deflated to a few bytes (``Contents/`` = 0/2, #1006). That is the one directory entry with
+    data that is let in, and not on the header's word: the stored bytes themselves are read, at most
+    ``_MAX_EMPTY_DEFLATE_BYTES`` of them, and must be one complete deflate stream that inflates to
+    nothing. Anything that cannot be shown to be that is refused as before.
+    """
+
+    if info.file_size != 0 or info.CRC != 0 or info.flag_bits & 0x1:
+        return False
+    if info.compress_type != _ZIP_DEFLATED:
+        return False
+    if not 0 < info.compress_size <= _MAX_EMPTY_DEFLATE_BYTES:
+        return False
+    handle = zf.fp
+    if handle is None:
+        return False
+    lock = getattr(zf, "_lock", None)
+    try:
+        if lock is not None:
+            lock.acquire()
+        try:
+            position = handle.tell()
+            try:
+                handle.seek(info.header_offset)
+                header = handle.read(_LOCAL_HEADER_BYTES)
+                if len(header) != _LOCAL_HEADER_BYTES or header[:4] != b"PK\x03\x04":
+                    return False
+                skip = int.from_bytes(header[26:28], "little") + int.from_bytes(header[28:30], "little")
+                handle.seek(skip, 1)
+                stored = handle.read(info.compress_size)
+            finally:
+                handle.seek(position)
+        finally:
+            if lock is not None:
+                lock.release()
+    except (OSError, ValueError):
+        return False
+    if len(stored) != info.compress_size:
+        return False
+    inflater = zlib.decompressobj(-zlib.MAX_WBITS)
+    try:
+        produced = inflater.decompress(stored, 1)
+    except zlib.error:
+        return False
+    return not produced and inflater.eof and not inflater.unused_data and not inflater.unconsumed_tail
 
 
 def guard_zip_file(
@@ -121,25 +290,31 @@ def guard_zip_file(
 ) -> None:
     """Validate ZIP metadata before reading member payloads."""
 
-    active_limits = limits or ZipGuardLimits()
-    infos = _iter_file_infos(zf)
-    if len(infos) > active_limits.max_entries:
+    active_limits = limits or _current_limits()
+    all_infos = zf.infolist()
+    if len(all_infos) > active_limits.max_entries:
         raise HwpxSecurityError(
             "ZIP archive has too many entries: "
-            f"{len(infos)} > {active_limits.max_entries}"
+            f"{len(all_infos)} > {active_limits.max_entries}"
         )
 
     # ``is_dir()`` only tests for a trailing slash in the name, so a member can
     # opt out of the size accounting below just by calling itself a directory
     # while still holding a payload that ``ZipFile.open()`` will read. Check the
     # name of every entry, and require the ones excluded here to be empty.
-    for info in zf.infolist():
+    for info in all_infos:
         _guard_zip_name(info.filename)
-        if info.is_dir() and (info.file_size or info.compress_size):
+        if (
+            info.is_dir()
+            and (info.file_size or info.compress_size)
+            and not _is_empty_deflated_directory(zf, info)
+        ):
             raise HwpxSecurityError(
                 "ZIP directory entry carries data: "
                 f"{info.filename}={info.file_size}/{info.compress_size}"
             )
+
+    infos = [info for info in all_infos if not info.is_dir()]
 
     total = 0
     for info in infos:
@@ -198,6 +373,16 @@ def read_member(
     """
 
     name = member.filename if isinstance(member, ZipInfo) else member
+    if isinstance(zf, _SharedReadZipFile):
+        # Inside a save the member was inflated once, in bounded chunks, and is held for every check of
+        # that save: hand on that same object instead of copying it chunk by chunk into a new one.
+        payload = zf.shared_payload(member)
+        if len(payload) > limit:
+            raise HwpxSecurityError(
+                "ZIP member exceeds uncompressed size limit: "
+                f"{name} > {limit}"
+            )
+        return payload
     chunks: list[bytes] = []
     total = 0
     with zf.open(member) as handle:
@@ -224,25 +409,245 @@ def read_zip_members(
     """Read members with per-member and cumulative bounds on what is produced.
 
     ``names`` restricts the read to those members; the cumulative budget still
-    applies across everything read.
+    applies across everything read. A name held more than once reads its last
+    entry, as ``zipfile`` does. This is :meth:`ArchiveReader.read_all` over a
+    borrowed ``ZipFile``.
     """
 
-    active_limits = limits or ZipGuardLimits()
-    wanted = None if names is None else set(names)
-    payloads: dict[str, bytes] = {}
-    total = 0
-    for info in _iter_file_infos(zf):
-        if wanted is not None and info.filename not in wanted:
-            continue
-        data = read_member(zf, info, limit=active_limits.max_member_bytes)
-        total += len(data)
-        if total > active_limits.max_total_uncompressed_bytes:
-            raise HwpxSecurityError(
-                "ZIP archive exceeds total uncompressed size limit: "
-                f"{total} > {active_limits.max_total_uncompressed_bytes}"
+    with ArchiveReader(zf, limits=limits) as reader:
+        return reader.read_all(names)
+
+
+DuplicatePolicy = str  # "last" | "reject"
+_DUPLICATE_POLICIES = ("last", "reject")
+
+
+class ArchiveReader:
+    """One ZIP archive from outside, read under one budget.
+
+    Every reader of HWPX bytes it did not write goes through this class, so the
+    limits hold in one place instead of being re-counted by each caller:
+
+    * opening runs :func:`guard_zip_file` once (entry count, names, declared
+      sizes, methods, encryption, compression ratio);
+    * every :meth:`read` streams the member in bounded chunks and counts the
+      bytes that actually arrive against one running total for the archive, so
+      reading member after member can never inflate more than
+      ``max_total_uncompressed_bytes`` whatever the central directory claims;
+    * a name the archive holds more than once is either read as ``zipfile``
+      reads it, the last entry (``duplicates="last"``, the default), or refused
+      on opening (``duplicates="reject"``); :attr:`duplicates` lists such names
+      either way, and :meth:`names` lists each name once, where it first appears;
+    * a member that does not inflate (``BadZipFile``, ``zlib.error``,
+      ``EOFError``) is re-raised with the ``code`` ``HwpxDocument.open`` gives
+      it (``open-archive-damaged``); an input that is not a ZIP at all carries
+      the code that says what it is instead.
+
+    *source* is bytes, a path, a binary stream or an open ``ZipFile``. A
+    ``ZipFile`` passed in is borrowed and left open by :meth:`close`; anything
+    else is opened here and closed by :meth:`close` or the ``with`` block.
+    Bytes equal to the archive the save in progress wrote share that save's
+    member reads (see :func:`sharing_archive_reads`).
+    """
+
+    def __init__(
+        self,
+        source: Any,
+        *,
+        limits: ZipGuardLimits | None = None,
+        duplicates: DuplicatePolicy = "last",
+    ) -> None:
+        if duplicates not in _DUPLICATE_POLICIES:
+            from ..errors import HwpxValueError
+
+            raise HwpxValueError(
+                f"duplicates must be one of {_DUPLICATE_POLICIES}, not {duplicates!r}",
+                code="package-archive-duplicates-invalid",
+                suggestion='Pass duplicates="last" (read the last entry, as zipfile does) or "reject".',
             )
-        payloads[info.filename] = data
-    return payloads
+        self._limits = limits or _current_limits()
+        self._read_total = 0
+        if isinstance(source, ZipFile):
+            self._zip = source
+            self._owns = False
+        else:
+            self._zip = _open_source(source)
+            self._owns = True
+        try:
+            guard_zip_file(self._zip, limits=self._limits)
+            infos: dict[str, ZipInfo] = {}
+            seen: dict[str, int] = {}
+            for info in _iter_file_infos(self._zip):
+                seen[info.filename] = seen.get(info.filename, 0) + 1
+                infos[info.filename] = info  # the last entry of a name wins, as in zipfile
+            self.duplicates: tuple[str, ...] = tuple(sorted(name for name, count in seen.items() if count > 1))
+            if self.duplicates and duplicates == "reject":
+                notice = _duplicate_entry_notice(info.filename for info in _iter_file_infos(self._zip))
+                raise HwpxSecurityError(f"ZIP archive is refused: {notice}")
+            self._infos = infos
+        except BaseException:
+            self.close()
+            raise
+
+    # -- the archive ---------------------------------------------------
+    @property
+    def zipfile(self) -> ZipFile:
+        """The underlying ``ZipFile``, for metadata (``infolist``) and for copying entries out."""
+
+        return self._zip
+
+    @property
+    def limits(self) -> ZipGuardLimits:
+        """The size and count limits this reader enforces."""
+
+        return self._limits
+
+    @property
+    def bytes_read(self) -> int:
+        """Uncompressed bytes read so far, the amount the running total is charged with."""
+
+        return self._read_total
+
+    def names(self) -> list[str]:
+        """Member names (directories left out), each once, in the order they first appear."""
+
+        return list(self._infos)
+
+    def infos(self) -> list[ZipInfo]:
+        """The ``ZipInfo`` each name reads from (its last entry), in the order of :meth:`names`."""
+
+        return list(self._infos.values())
+
+    def info(self, name: str) -> ZipInfo:
+        """The ``ZipInfo`` of the member *name*; a name that is not in the archive raises ``HwpxLookupError`` (a
+        ``KeyError``)."""
+
+        try:
+            return self._infos[name]
+        except KeyError:
+            from ..errors import HwpxLookupError
+
+            # A KeyError, as zipfile raises for a missing member, so ``except KeyError`` still holds.
+            raise HwpxLookupError(
+                f"There is no item named {name!r} in the archive",
+                code="package-archive-member-missing",
+                context={"name": name},
+            ) from None
+
+    def __contains__(self, name: object) -> bool:
+        return name in self._infos
+
+    # -- reading -------------------------------------------------------
+    def read(self, member: str | ZipInfo, *, limit: int | None = None) -> bytes:
+        """Inflate one member, charging what arrives to the archive's running total.
+
+        *limit* narrows the per-member bound for this read (small parts such as
+        ``mimetype``); it never widens it.
+        """
+
+        info = member if isinstance(member, ZipInfo) else self.info(member)
+        max_total = self._limits.max_total_uncompressed_bytes
+        max_member = self._limits.max_member_bytes
+        if limit is not None:
+            max_member = min(max_member, limit)
+        remaining = max_total - self._read_total
+        if remaining < 0:
+            raise HwpxSecurityError(
+                f"ZIP archive exceeds total uncompressed size limit: {self._read_total} > {max_total}"
+            )
+        try:
+            data = read_member(self._zip, info, limit=min(max_member, remaining))
+        except HwpxSecurityError:
+            if remaining < max_member:
+                raise HwpxSecurityError(
+                    f"ZIP archive exceeds total uncompressed size limit: >{max_total}"
+                ) from None
+            raise
+        except (BadZipFile, zlib.error, EOFError) as error:
+            _give_member_code(error)
+            raise
+        self._read_total += len(data)
+        return data
+
+    def verify(self, member: str | ZipInfo) -> None:
+        """Inflate one member to its end without keeping it, so ``zipfile`` checks its CRC.
+
+        Charged to the running total like :meth:`read`; memory stays at one chunk.
+        """
+
+        info = member if isinstance(member, ZipInfo) else self.info(member)
+        if isinstance(self._zip, _SharedReadZipFile):
+            self.read(info)  # held for the save's other checks anyway
+            return
+        max_total = self._limits.max_total_uncompressed_bytes
+        max_member = self._limits.max_member_bytes
+        member_total = 0
+        try:
+            with self._zip.open(info) as handle:
+                while True:
+                    block = handle.read(MAX_ZIP_READ_CHUNK)
+                    if not block:
+                        break
+                    member_total += len(block)
+                    self._read_total += len(block)
+                    if member_total > max_member:
+                        raise HwpxSecurityError(
+                            f"ZIP member exceeds uncompressed size limit: {info.filename} > {max_member}"
+                        )
+                    if self._read_total > max_total:
+                        raise HwpxSecurityError(
+                            f"ZIP archive exceeds total uncompressed size limit: {self._read_total} > {max_total}"
+                        )
+        except (BadZipFile, zlib.error, EOFError) as error:
+            _give_member_code(error)
+            raise
+
+    def read_all(self, names: Iterable[str] | None = None) -> dict[str, bytes]:
+        """Read every member (or those of *names* the archive holds), under the one running total."""
+
+        wanted = None if names is None else set(names)
+        return {
+            name: self.read(info)
+            for name, info in self._infos.items()
+            if wanted is None or name in wanted
+        }
+
+    # -- lifetime ------------------------------------------------------
+    def close(self) -> None:
+        """Close the ZIP file if this reader opened it; a file handed in open is left open."""
+
+        zf = getattr(self, "_zip", None)
+        if zf is not None and getattr(self, "_owns", False):
+            zf.close()
+        self._owns = False
+
+    def __enter__(self) -> "ArchiveReader":
+        return self
+
+    def __exit__(self, *_exc: object) -> None:
+        self.close()
+
+
+def _open_source(source: Any) -> ZipFile:
+    """``ZipFile`` over *source*; a non-ZIP input raises ``BadZipFile`` carrying the open code."""
+
+    try:
+        if isinstance(source, (bytes, bytearray, memoryview)):
+            return open_archive(bytes(source))
+        if isinstance(source, io.BytesIO):
+            return open_archive(source)
+        return ZipFile(source, "r")
+    except BadZipFile as error:
+        _give_member_code(error, source)
+        raise
+
+
+def _give_member_code(error: BaseException, source: object = None) -> None:
+    try:
+        from ..tools.text_extractor import give_archive_code
+    except ImportError:  # pragma: no cover - the code is a courtesy; the error is raised either way
+        return
+    give_archive_code(error, source)
 
 
 def guard_xml_bytes(
@@ -337,6 +742,17 @@ def guard_xml_depth(
         depth += 1
 
 
+def guard_parsed_tree(root: object, *, part_name: str = "XML payload") -> None:
+    """What every parsed part from outside is checked for: its depth (:func:`guard_xml_depth`) and
+    the sizes its tables give (``hwpx.oxml.table_sizes.guard_table_grids``). The parsers of this
+    package call it; a reader of their trees needs no check of its own (088 S2)."""
+
+    guard_xml_depth(root, part_name=part_name)
+    from ..oxml.table_sizes import guard_table_grids
+
+    guard_table_grids(root)
+
+
 def parse_xml_stdlib(
     payload: bytes,
     *,
@@ -369,7 +785,7 @@ def _parse_xml_stdlib(payload: bytes, *, part_name: str = "XML payload", parse_e
             f"{part_name} is not well-formed XML: the file is damaged. Open and save it in Hancom Office."
         )
         raise error from exc
-    guard_xml_depth(root, part_name=part_name)
+    guard_parsed_tree(root, part_name=part_name)
     return root
 
 
@@ -397,9 +813,10 @@ class _Shared:
 
     def __init__(self) -> None:
         self.data: bytes | None = None
-        self.members: dict[str, bytes] = {}
+        #: Keyed by name *and* where the entry starts: two entries may share a name (:func:`_member_key`).
+        self.members: dict[tuple[str, int], bytes] = {}
         #: Members ``parse_xml_stdlib`` has already read without an error.
-        self.well_formed: set[str] = set()
+        self.well_formed: set[tuple[str, int]] = set()
 
 
 _ACTIVE: ContextVar[_Shared | None] = ContextVar("hwpx_shared_archive_reads", default=None)
@@ -414,7 +831,9 @@ class _SharedReadZipFile(ZipFile):
     from memory.
     """
 
-    def __init__(self, data: bytes, members: dict[str, bytes], well_formed: set[str]) -> None:
+    def __init__(
+        self, data: bytes, members: dict[tuple[str, int], bytes], well_formed: set[tuple[str, int]]
+    ) -> None:
         super().__init__(io.BytesIO(data), "r")
         self._shared_members = members
         self._shared_well_formed = well_formed
@@ -429,19 +848,54 @@ class _SharedReadZipFile(ZipFile):
     ) -> IO[bytes]:
         if mode != "r" or pwd is not None:
             return super().open(name, mode, pwd, force_zip64=force_zip64)
-        filename = name.filename if isinstance(name, ZipInfo) else name
-        payload = self._shared_members.get(filename)
+        return io.BytesIO(self.shared_payload(name))
+
+    def shared_payload(self, name: str | ZipInfo) -> bytes:
+        """The member's content: inflated (CRC checked) on its first read, the same bytes object after."""
+
+        info = name if isinstance(name, ZipInfo) else self.getinfo(name)
+        filename, key = info.filename, _member_key(info)
+        payload = self._shared_members.get(key)
         if payload is None:
             chunks: list[bytes] = []
-            with super().open(name, "r") as handle:
+            total = 0
+            cached_total = sum(len(data) for data in self._shared_members.values())
+            with super().open(info, "r") as handle:
                 while True:
                     block = handle.read(_SHARED_READ_CHUNK)
                     if not block:
                         break
+                    total += len(block)
+                    if total > MAX_ZIP_MEMBER_BYTES:
+                        raise HwpxSecurityError(
+                            f"ZIP member exceeds uncompressed size limit: {filename} > {MAX_ZIP_MEMBER_BYTES}"
+                        )
+                    if cached_total + total > MAX_ZIP_TOTAL_UNCOMPRESSED_BYTES:
+                        raise HwpxSecurityError(
+                            "ZIP archive exceeds total uncompressed size limit: "
+                            f"{cached_total + total} > {MAX_ZIP_TOTAL_UNCOMPRESSED_BYTES}"
+                        )
                     chunks.append(block)
             payload = b"".join(chunks)
-            self._shared_members[filename] = payload
-        return io.BytesIO(payload)
+            self._shared_members[key] = payload
+        return payload
+
+
+def _member_key(info: ZipInfo) -> tuple[str, int]:
+    """What a shared read remembers a member by: its name and where its entry starts. Two entries may share a
+    name; by name alone the second would be handed the first one's bytes and its parse, which is not what
+    ``zipfile`` reads under that name (the last entry)."""
+
+    return info.filename, info.header_offset
+
+
+def _shared_key(archive: "_SharedReadZipFile", name: str | ZipInfo) -> tuple[str, int] | None:
+    if isinstance(name, ZipInfo):
+        return _member_key(name)
+    try:
+        return _member_key(archive.getinfo(name))
+    except KeyError:
+        return None
 
 
 @contextmanager
@@ -491,17 +945,20 @@ def open_archive(source: Any) -> ZipFile:
     return ZipFile(stream if stream is not None else io.BytesIO(source), "r")
 
 
-def note_well_formed(archive: ZipFile, name: str) -> None:
+def note_well_formed(archive: ZipFile, name: str | ZipInfo) -> None:
     """Record that ``parse_xml_stdlib`` read member *name* of *archive* without an error."""
 
-    if isinstance(archive, _SharedReadZipFile):
-        archive._shared_well_formed.add(name)
+    if isinstance(archive, _SharedReadZipFile) and (key := _shared_key(archive, name)) is not None:
+        archive._shared_well_formed.add(key)
 
 
-def is_known_well_formed(archive: ZipFile, name: str) -> bool:
+def is_known_well_formed(archive: ZipFile, name: str | ZipInfo) -> bool:
     """Whether an earlier check of this save already parsed member *name* with ``parse_xml_stdlib``."""
 
-    return isinstance(archive, _SharedReadZipFile) and name in archive._shared_well_formed
+    if not isinstance(archive, _SharedReadZipFile):
+        return False
+    key = _shared_key(archive, name)
+    return key is not None and key in archive._shared_well_formed
 
 
 def _same_bytes(left: bytes, right: bytes) -> bool:

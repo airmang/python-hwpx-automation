@@ -9,6 +9,8 @@ from inspect import signature
 from os import PathLike
 from pathlib import Path
 from typing import Any, ClassVar, Mapping, Sequence, cast
+import base64
+import binascii
 import zlib
 
 from hwpx.document import HwpxDocument
@@ -675,6 +677,41 @@ def validate_image_bytes(
     elif fmt == "gif" and data.startswith((b"GIF87a", b"GIF89a")) and data.endswith(b";"):
         return
     raise ValueError(f"{label} content does not match image_format or is incomplete")
+
+
+MAX_IMAGE_BASE64_CHARS = ((MAX_IMAGE_BYTES + 2) // 3) * 4
+
+
+def _sniff_image_format(data: bytes) -> str | None:
+    if data.startswith(b"\x89PNG\r\n\x1a\n"):
+        return "png"
+    if data.startswith(b"\xff\xd8\xff"):
+        return "jpeg"
+    if data.startswith((b"GIF87a", b"GIF89a")):
+        return "gif"
+    return None
+
+
+def decode_image_base64(image_base64: str, image_format: str | None = None) -> bytes:
+    """Decode an inline image bounded like :func:`read_workspace_image` and held to the same
+    complete PNG, JPEG or GIF check; without *image_format* the bytes say which."""
+
+    cleaned = (image_base64 or "").strip()
+    if len(cleaned) > MAX_IMAGE_BASE64_CHARS:
+        raise ValueError("image_base64 exceeds maximum allowed size (20 MiB)")
+    try:
+        payload = base64.b64decode(cleaned, validate=True)
+    except (binascii.Error, ValueError) as exc:
+        raise ValueError("invalid image_base64 payload") from exc
+    if not payload:
+        raise ValueError("image_base64 decoded to empty payload")
+    if len(payload) > MAX_IMAGE_BYTES:
+        raise ValueError("image_base64 must be at most 20 MiB")
+    fmt = image_format if image_format is not None else _sniff_image_format(payload)
+    if fmt is None:
+        raise ValueError("image_base64 content is not a supported PNG, JPEG, or GIF image")
+    validate_image_bytes(payload, fmt, label="image_base64")
+    return payload
 
 
 def read_workspace_image(

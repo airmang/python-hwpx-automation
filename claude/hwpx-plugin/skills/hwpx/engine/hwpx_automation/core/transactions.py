@@ -12,6 +12,7 @@ from typing import Any, Iterable
 from .. import quality as quality_contract
 from ..storage import (
     build_hwpx_verification_report,
+    take_over_gate_verdict,
     refuse_existing_hwp_overwrite,
     require_hwpx_editor_open_safe,
     require_native_hwp5,
@@ -378,6 +379,7 @@ def save_dry_run(
         # A refused gate raises QualityGateError here, as the real save does.
         with quality_contract.collect_save_receipts() as receipts:
             report = quality_contract.save_through_pipeline(document, tmp_path, quality=quality)
+        take_over_gate_verdict(tmp_path, receipts)  # the gate checked these bytes (EFF-08/15)
         verification = build_hwpx_verification_report(tmp_path)
         if receipts:
             verification["mutationReport"] = quality_contract.mutation_receipt_payload(receipts[-1])

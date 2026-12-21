@@ -8,6 +8,7 @@ import warnings
 from typing import TYPE_CHECKING, Any, Iterable, Mapping, Optional, Sequence
 import xml.etree.ElementTree as ET
 
+from ._document_primitives import guarded_setattr, unknown_getattr
 from ._document_primitives import (
     _require_text,
     keep_ids_clear_of,
@@ -68,6 +69,10 @@ _CLEAR_BODY_CONTENT_NAMES = frozenset(
 
 class HwpxOxmlSection:
     """Represents the contents of a section XML part."""
+
+    if not TYPE_CHECKING:  # type checkers keep reporting a name that does not exist
+        __getattr__ = unknown_getattr  # a missing name: say which public name was meant
+        __setattr__ = guarded_setattr  # an assignment to one: warn that the file is not changed
 
     def __init__(
         self,
@@ -240,6 +245,8 @@ class HwpxOxmlSection:
 
     @property
     def memo_group(self) -> HwpxOxmlMemoGroup | None:
+        """The section's memo group (``hp:memogroup``), or ``None`` when the section has no memos."""
+
         element = self._memo_group_element()
         if element is None:
             return None
@@ -270,6 +277,10 @@ class HwpxOxmlSection:
         char_pr_id_ref: str | int | None = None,
         attributes: Optional[dict[str, str]] = None,
     ) -> HwpxOxmlMemo:
+        """Add a memo with *text* to this section's memo group (made when there is none) and return it. This adds the
+        memo alone; ``doc.notes.add_memo(text, paragraph=...)`` also puts its mark in a paragraph, which is what
+        Hancom shows."""
+
         if text is not None:
             _require_text(text)  # not text: refused before anything is written
         from .memo import checked_memo_attributes
@@ -743,9 +754,9 @@ class HwpxOxmlSection:
         The copies come without section settings (``hp:secPr`` and the columns, header, footer and
         page numbering that go with it), as :meth:`HwpxOxmlParagraph.insert_after` copies: the
         section keeps its own. At index 0 the copies start the section, so its settings move from the
-        paragraph that held them to the front of the first copy. Hancom reads a section's settings
-        only from its first paragraph: with them in a later one, it saves the section with default
-        paper and margins (``section-properties-not-first``).
+        paragraph that held them to the front of the first copy. Hancom reads settings in a later
+        paragraph as the start of a new section, the paragraphs before it on default paper and
+        margins (``section-properties-not-first``).
         """
 
         from ._paragraph_text_edit import move_section_settings, renumber_copied_fields, section_setting_runs
@@ -899,9 +910,14 @@ class HwpxOxmlSection:
         """
 
         tracked = self._tracked_caches
-        if tracked is None or (not self._dirty and not force):
+        if tracked is None:
             return 0
-        return tracked.judge_all(self._element, about_to_rebuild=rebuilding, rebuilt=rebuilt)
+        from ._line_caches import layout_context_of
+
+        context = layout_context_of(self, tracked)
+        if not self._dirty and not force and (context is None or tracked.lays_out_alike(context, self._element)):
+            return 0
+        return tracked.judge_all(self._element, about_to_rebuild=rebuilding, rebuilt=rebuilt, context=context)
 
     def _remember_source(self, source_xml: bytes) -> None:
         """Note the part's bytes and its line caches as read, before anything edits the tree.

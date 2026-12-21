@@ -23,7 +23,7 @@ from ._document_primitives import (
     _child_tag_like,
     _children_by_local,
     _clear_paragraph_layout_cache,
-    _is_tab_control_element,
+    _run_text_mark,
     _text_element_content,
     _object_id,
     _require_nonempty_str,
@@ -50,7 +50,7 @@ from .note_authoring import (
     renumber_notes_holding,
     _paragraph_add_endnote,
     _paragraph_add_footnote,
-    _paragraph_add_number_restart,
+    _paragraph_add_auto_number, _paragraph_add_number_restart,
     _paragraph_endnotes,
     _paragraph_footnotes,
 )
@@ -410,14 +410,22 @@ class HwpxOxmlParagraph(SameElement, ParagraphFormats):
 
     @property
     def text(self) -> str:
-        """Return the concatenated textual content of this paragraph."""
+        """Return the concatenated textual content of this paragraph.
+
+        An inline equation contributes no characters to this string. For
+        example, text runs "Left" and "Right" around an equation read as
+        "LeftRight". Assigning a new string can put both words before the
+        equation. To append to the last text node in this example, use
+        ``p.set_text_preserving_runs(p.text + "!")``. The edit must fit in
+        one unambiguous text node.
+        """
         texts: list[str] = []
         for run in self._run_elements():
             for child in run:
                 if tag_local_name(child.tag) == "t":
                     texts.append(_text_element_content(child))
-                elif tag_local_name(child.tag) == "tab" or _is_tab_control_element(child):
-                    texts.append("\t")
+                else:
+                    texts.append(_run_text_mark(child) or "")
         return "".join(texts)
 
     @text.setter
@@ -433,29 +441,9 @@ class HwpxOxmlParagraph(SameElement, ParagraphFormats):
         _require_text(value)  # before the old text goes
         if value == self.text:
             return
-        runs = self._run_elements()
+        from ._paragraph_text_edit import replace_paragraph_text
 
-        # Identify first run — its charPrIDRef will be kept.
-        first_run = self._ensure_run()
-
-        # Remove existing text/tab nodes from all runs.
-        for run in runs:
-            for child in list(run):
-                if tag_local_name(child.tag) in {"t", "tab"} or _is_tab_control_element(child):
-                    run.remove(child)
-
-        # Remove non-first runs that are now empty (only had text).
-        # Runs with non-text children (tables, shapes, controls) are kept.
-        for run in runs:
-            if run is first_run:
-                continue
-            if len(list(run)) == 0:
-                self.element.remove(run)
-
-        # Write the new text into the first run, preserving tabs as <hp:tab/>.
-        _append_text_with_tabs(first_run, value)
-        _clear_paragraph_layout_cache(self.element)
-        self.section.mark_dirty()
+        replace_paragraph_text(self, value)
 
     def set_text_preserving_runs(self, value: str) -> None:
         """Replace one unambiguous text span without changing run boundaries.
@@ -611,6 +599,17 @@ class HwpxOxmlParagraph(SameElement, ParagraphFormats):
         *,
         char_pr_id_ref: str | int | None = None,
     ) -> ET.Element:
+        run = self._make_run_for_object(run_attributes, char_pr_id_ref=char_pr_id_ref)
+        self._attach_object_run(run)
+        return run
+
+    def _make_run_for_object(
+        self,
+        run_attributes: dict[str, str] | None = None,
+        *,
+        char_pr_id_ref: str | int | None = None,
+    ) -> ET.Element:
+        """Build a detached run so invalid XML attributes fail before an insertion warning."""
         attrs = dict(run_attributes or {})
         if char_pr_id_ref is not None:
             attrs.setdefault("charPrIDRef", str(char_pr_id_ref))
@@ -618,11 +617,12 @@ class HwpxOxmlParagraph(SameElement, ParagraphFormats):
             default_char = self.char_pr_id_ref or "0"
             if default_char is not None:
                 attrs["charPrIDRef"] = str(default_char)
-        run = self.element.makeelement(f"{_HP}run", attrs)
+        return self.element.makeelement(f"{_HP}run", attrs)
+
+    def _attach_object_run(self, run: ET.Element) -> None:
         self.element.append(run)
         note_made_run(self, run)
         _clear_paragraph_layout_cache(self.element)  # its lines change: Hancom lays the paragraph out again
-        return run
 
     def add_run(
         self,
@@ -1369,7 +1369,8 @@ class HwpxOxmlParagraph(SameElement, ParagraphFormats):
         self.section.mark_dirty()
         return HwpxOxmlInlineObject(ctrl, self)
 
-    add_number_restart = _paragraph_add_number_restart
+    # the page counts written into the text (hp:newNum restarts one, hp:autoNum shows one) live beside the notes
+    add_number_restart, add_auto_number = _paragraph_add_number_restart, _paragraph_add_auto_number
 
     def add_page_hiding(
         self,
@@ -1547,9 +1548,9 @@ class HwpxOxmlParagraph(SameElement, ParagraphFormats):
         validate_equation_script(text)  # LaTeX or unpaired braces: Hancom would not draw it as an equation
         base_unit = equation_base_unit(font_size)
         font = validate_equation_font(font)
-        from ..equation.measure import measure_equation
+        from ..equation.measure import _measure
 
-        measured = measure_equation(text, base_unit=base_unit)
+        measured = _measure(text, base_unit, font)  # the box Hangul saves depends on the font
         if width is not None or height is not None:
             width, height = validate_box_size((measured.width if width is None else width,
                                                measured.height if height is None else height), kind="equation")

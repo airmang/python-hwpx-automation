@@ -9,15 +9,18 @@ import hashlib
 import logging
 import os
 import re
+import shutil
 import tempfile
 import threading
-import zipfile
+import weakref
 from collections import OrderedDict
 from dataclasses import dataclass, field
 from io import BytesIO
 from pathlib import Path
 from typing import Any, Dict, List, Mapping, Optional, Protocol, Tuple, cast
 from urllib import error, parse, request
+
+from hwpx.opc.security import ArchiveReader, ZipGuardLimits
 
 try:  # python-hwpx >= 2.10.3
     from hwpx.tools.package_validator import validate_package
@@ -306,6 +309,9 @@ class LocalDocumentStorage:
             os.close(tmp_fd)
             with quality_contract.collect_save_receipts() as receipts:
                 report = quality_contract.save_through_pipeline(document, tmp_path, quality=quality)
+            # The gate already checked these exact bytes (audit EFF-08/15): take its verdict over
+            # instead of running the same three checks again on them.
+            take_over_gate_verdict(tmp_path, receipts)
             verification_report = build_hwpx_verification_report(tmp_path, pre_save_snapshot)
             if not verification_report["openSafety"]["ok"]:
                 raise RuntimeError(
@@ -349,8 +355,9 @@ class RemoteDocumentClient(Protocol):
 #: The one package error the open gate admits. python-hwpx reports a section whose
 #: ``hp:secPr`` sits in a later paragraph than its first one with this code in the
 #: message (6.x's ``section.insert_paragraphs(0, ...)`` left files that way). Such a
-#: file opens and reads as it is, and python-hwpx 7.0.2 moves the settings back to
-#: the first paragraph when the document is saved.
+#: file opens and reads as it is: Hancom starts a new section at that paragraph.
+#: python-hwpx 7.0.2 through 7.1.x report it as a package error and move the settings
+#: to the first paragraph when saving; after python-hwpx#912 it is a warning and kept.
 _SECTION_SETTINGS_NOT_FIRST_MARKER = "(section-properties-not-first)"
 
 
@@ -399,8 +406,9 @@ def require_hwpx_editor_open_safe(
     """Fail only on conditions expected to stop an editor from opening HWPX.
 
     A file whose only package error is ``section-properties-not-first`` is admitted
-    (the returned report still says ``ok: False``): read tools read it, and a save
-    through python-hwpx 7.0.2 moves the settings to the first paragraph. Any other
+    (the returned report still says ``ok: False``; after python-hwpx#912 the shape is a
+    warning and the report says ``ok: True``): read tools read it, and a save keeps or
+    moves the settings as the installed python-hwpx does. Any other
     failure is refused as ``DOCUMENT_OPEN_FAILED``, whose suggestion names
     ``repair_hwpx``; the error carries no path and none of the validators' text.
     """
@@ -498,6 +506,7 @@ class _RestDocumentClient:
     timeout: float | None
     headers: Mapping[str, str]
     allow_private_network: bool | None = None
+    max_response_bytes: int = 128 * 1024 * 1024
     _network_policy: NetworkPolicy = field(init=False, repr=False)
     _opener: Any = field(init=False, repr=False)
 
@@ -518,13 +527,18 @@ class _RestDocumentClient:
             req.add_header(key, value)
         try:
             with self._opener.open(req, timeout=self.timeout) as response:
-                return response.read()
+                data = response.read(self.max_response_bytes + 1)
         except error.HTTPError as exc:
             if exc.code == 404:
                 raise FileNotFoundError(path) from exc
             raise RuntimeError(f"HTTP download failed: {exc}") from exc
         except error.URLError as exc:
             raise RuntimeError(f"HTTP download failed: {exc}") from exc
+        if len(data) > self.max_response_bytes:
+            raise ValueError(
+                f"HTTP download exceeded maximum size of {self.max_response_bytes} bytes"
+            )
+        return data
 
     def upload(self, path: str, data: bytes) -> None:
         url = self._build_url(path)
@@ -573,6 +587,21 @@ class HttpDocumentStorage:
         )
         self._cache_dir = Path(tempfile.mkdtemp(prefix="hwpx_http_cache_"))
         self._cache: Dict[str, Path] = {}
+        self._cache_finalizer = weakref.finalize(
+            self, shutil.rmtree, str(self._cache_dir), True
+        )
+
+    def close(self) -> None:
+        """Remove the temporary cache directory created for this HTTP storage."""
+
+        self._cache.clear()
+        self._cache_finalizer()
+
+    def __enter__(self) -> HttpDocumentStorage:
+        return self
+
+    def __exit__(self, exc_type: Any, exc: Any, tb: Any) -> None:
+        self.close()
 
     def resolve_path(self, path: str, *, must_exist: bool = True) -> Path:
         # HTTP storage treats the provided path as an opaque identifier.
@@ -649,34 +678,37 @@ class HttpDocumentStorage:
             dir=str(cache_path.parent),
         )
         tmp_path = Path(tmp_path_str)
+        replaced = False
 
         try:
             os.close(tmp_fd)
-            report = quality_contract.save_through_pipeline(document, tmp_path, quality=quality)
-            verification_report = build_hwpx_verification_report(tmp_path, pre_save_snapshot)
-            if not verification_report["openSafety"]["ok"]:
-                raise RuntimeError(
-                    "saved HWPX failed open-safety verification: "
-                    + verification_report["openSafety"]["summary"]
-                )
-            verification_report["visualComplete"] = quality_contract.visual_complete_block(report)
-            payload = _published_bytes(document, target, tmp_path, verification_report)
-            if is_hwp5_target(target):
-                tmp_path.write_bytes(payload)
-        except quality_contract.QualityGateError:
-            tmp_path.unlink(missing_ok=True)
-            raise
-        except Exception as exc:  # pragma: no cover - unexpected save error
-            tmp_path.unlink(missing_ok=True)
-            raise RuntimeError(f"HTTP storage save failed: {exc}") from exc
+            try:
+                report = quality_contract.save_through_pipeline(document, tmp_path, quality=quality)
+                verification_report = build_hwpx_verification_report(tmp_path, pre_save_snapshot)
+                if not verification_report["openSafety"]["ok"]:
+                    raise RuntimeError(
+                        "saved HWPX failed open-safety verification: "
+                        + verification_report["openSafety"]["summary"]
+                    )
+                verification_report["visualComplete"] = quality_contract.visual_complete_block(report)
+                payload = _published_bytes(document, target, tmp_path, verification_report)
+                if is_hwp5_target(target):
+                    tmp_path.write_bytes(payload)
+            except quality_contract.QualityGateError:
+                raise
+            except Exception as exc:  # pragma: no cover - unexpected save error
+                raise RuntimeError(f"HTTP storage save failed: {exc}") from exc
 
-        try:
-            self._client.upload(remote_key, payload)
-        except Exception as exc:  # pragma: no cover - handled in tests for fake clients
-            tmp_path.unlink(missing_ok=True)
-            raise RuntimeError(f"HTTP storage save failed: {exc}") from exc
-        os.replace(tmp_path, cache_path)
-        return verification_report
+            try:
+                self._client.upload(remote_key, payload)
+            except Exception as exc:  # pragma: no cover - handled in tests for fake clients
+                raise RuntimeError(f"HTTP storage save failed: {exc}") from exc
+            os.replace(tmp_path, cache_path)
+            replaced = True
+            return verification_report
+        finally:
+            if not replaced:
+                tmp_path.unlink(missing_ok=True)
 
     def _cache_path(self, path: str) -> Path:
         suffix = Path(path).suffix or ".hwpx"
@@ -837,24 +869,7 @@ def _compute_hwpx_open_safety_report(
     else:
         try:
             assert validate_package is not None
-            assert is_editor_open_blocking_issue is not None
-            package_report = validate_package(source)
-            package_errors = _issue_messages(package_report, "errors")
-            blocking_issues = [
-                issue for issue in package_report.errors if is_editor_open_blocking_issue(issue)
-            ]
-            advisory_issues = [
-                issue for issue in package_report.errors if not is_editor_open_blocking_issue(issue)
-            ]
-            blocking_package_errors = [str(issue) for issue in blocking_issues]
-            compatibility_warnings = [str(issue) for issue in advisory_issues]
-            package_payload = {
-                "ok": not blocking_package_errors,
-                "validatorOk": bool(package_report.ok),
-                "errors": blocking_package_errors,
-                "warnings": [*_issue_messages(package_report, "warnings"), *compatibility_warnings],
-                "validatorErrors": package_errors,
-            }
+            package_payload = _package_payload(validate_package(source))
         except Exception as exc:  # noqa: BLE001
             package_payload = {
                 "ok": False,
@@ -865,12 +880,7 @@ def _compute_hwpx_open_safety_report(
             }
 
     try:
-        document_report = validate_document_path(source)
-        document_payload = {
-            "ok": bool(document_report.ok),
-            "errors": _issue_messages(document_report, "errors"),
-            "warnings": _issue_messages(document_report, "warnings"),
-        }
+        document_payload = _document_payload(validate_document_path(source))
     except Exception as exc:  # noqa: BLE001
         document_payload = {
             "ok": False,
@@ -887,6 +897,103 @@ def _compute_hwpx_open_safety_report(
     except Exception as exc:  # noqa: BLE001
         reopen_payload = {"ok": False, "error": str(exc)}
 
+    return _open_safety_payload(package_payload, document_payload, reopen_payload)
+
+
+def _package_payload(package_report: Any) -> Dict[str, Any]:
+    assert is_editor_open_blocking_issue is not None
+    package_errors = _issue_messages(package_report, "errors")
+    blocking_issues = [
+        issue for issue in package_report.errors if is_editor_open_blocking_issue(issue)
+    ]
+    advisory_issues = [
+        issue for issue in package_report.errors if not is_editor_open_blocking_issue(issue)
+    ]
+    blocking_package_errors = [str(issue) for issue in blocking_issues]
+    compatibility_warnings = [str(issue) for issue in advisory_issues]
+    return {
+        "ok": not blocking_package_errors,
+        "validatorOk": bool(package_report.ok),
+        "errors": blocking_package_errors,
+        "warnings": [*_issue_messages(package_report, "warnings"), *compatibility_warnings],
+        "validatorErrors": package_errors,
+    }
+
+
+def _document_payload(document_report: Any) -> Dict[str, Any]:
+    return {
+        "ok": bool(document_report.ok),
+        "errors": _issue_messages(document_report, "errors"),
+        "warnings": _issue_messages(document_report, "warnings"),
+    }
+
+
+# The checks python-hwpx's own save gate runs, as this module imported them. A saved archive's
+# verdict is taken over from the gate only while these are still the ones in use here.
+_ENGINE_OPEN_SAFETY_CHECKS = (validate_package, is_editor_open_blocking_issue, validate_document_path, open_document)
+
+
+def remember_open_safety_from_save(data: bytes, gate_report: Any) -> bool:
+    """Take over the save gate's open-safety verdict for the archive it just wrote.
+
+    ``doc.save`` runs python-hwpx's ``validate_editor_open_safety`` on the archive it writes --
+    the package check, the document check and a reopen, the three checks
+    :func:`build_hwpx_open_safety_report` runs -- and returns that report as
+    ``MutationReport.editor_open_safety``, bound to those bytes by their digest. Checking the
+    same bytes again only repeats the work, so a passing report is remembered under *data*'s
+    key, as if this module had computed it. Nothing is remembered for a failing or missing
+    report, or while any of the checks here has been replaced (a test double, a reloaded
+    module): then the next check runs in full. Returns whether the verdict was taken over.
+    """
+
+    if gate_report is None or not getattr(gate_report, "ok", False):
+        return False
+    if not data.startswith(b"PK\x03\x04"):
+        # An .hwp save's report is about the HWPX it was made from, not these bytes.
+        return False
+    current =(validate_package, is_editor_open_blocking_issue, validate_document_path, open_document)
+    if any(now is not then for now, then in zip(current, _ENGINE_OPEN_SAFETY_CHECKS)):
+        return False
+    if validate_package is None or is_editor_open_blocking_issue is None:
+        return False
+    package_report = getattr(gate_report, "validate_package", None)
+    document_report = getattr(gate_report, "validate_document", None)
+    if package_report is None or document_report is None or not getattr(gate_report, "reopen_ok", False):
+        return False
+    report = _open_safety_payload(
+        _package_payload(package_report),
+        _document_payload(document_report),
+        {"ok": True, "error": None},
+    )
+    if not report["ok"]:
+        return False
+    key = _open_safety_memo_key(data)
+    with _OPEN_SAFETY_MEMO_LOCK:
+        _OPEN_SAFETY_MEMO[key] = copy.deepcopy(report)
+        _OPEN_SAFETY_MEMO.move_to_end(key)
+        while len(_OPEN_SAFETY_MEMO) > _OPEN_SAFETY_MEMO_LIMIT:
+            _OPEN_SAFETY_MEMO.popitem(last=False)
+    return True
+
+
+def take_over_gate_verdict(path: Path, receipts: Any) -> bool:
+    """:func:`remember_open_safety_from_save` for the file a ``doc.save`` in a
+    ``collect_save_receipts()`` block just wrote at *path* (its last receipt)."""
+
+    if not receipts:
+        return False
+    try:
+        data = Path(path).read_bytes()
+    except OSError:
+        return False
+    return remember_open_safety_from_save(data, getattr(receipts[-1], "editor_open_safety", None))
+
+
+def _open_safety_payload(
+    package_payload: Dict[str, Any],
+    document_payload: Dict[str, Any],
+    reopen_payload: Dict[str, Any],
+) -> Dict[str, Any]:
     ok = bool(package_payload["ok"] and document_payload["ok"] and reopen_payload["ok"])
     failures: List[str] = []
     if not package_payload["ok"]:
@@ -976,6 +1083,19 @@ def build_hwpx_verification_report(
     }
 
 
+_MAX_SNAPSHOT_MEMBER_BYTES = 64 * 1024 * 1024
+_MAX_SNAPSHOT_TOTAL_BYTES = 256 * 1024 * 1024
+
+
+def _snapshot_limits() -> ZipGuardLimits:
+    """The snapshot's limits as the module says now (a test may narrow them)."""
+
+    return ZipGuardLimits(
+        max_member_bytes=_MAX_SNAPSHOT_MEMBER_BYTES,
+        max_total_uncompressed_bytes=_MAX_SNAPSHOT_TOTAL_BYTES,
+    )
+
+
 def _collect_hwpx_snapshot(source: HwpxVerificationSource) -> Dict[str, Any]:
     missing_files: List[str] = []
     section_reports: List[Dict[str, Any]] = []
@@ -991,8 +1111,10 @@ def _collect_hwpx_snapshot(source: HwpxVerificationSource) -> Dict[str, Any]:
 
     source = _hwpx_view(source)
     archive_source = BytesIO(source) if isinstance(source, bytes) else source
-    with zipfile.ZipFile(archive_source) as archive:
-        names = set(archive.namelist())
+    # The snapshot's limits on core's one ZIP budget: a member over 64 MiB, or more than 256 MiB in all,
+    # is refused (HwpxSecurityError, a ValueError) as the reader inflates it.
+    with ArchiveReader(archive_source, limits=_snapshot_limits()) as archive:
+        names = set(archive.names())
         for required in _REQUIRED_HWPX_FILES:
             if required not in names:
                 missing_files.append(required)
@@ -1000,7 +1122,8 @@ def _collect_hwpx_snapshot(source: HwpxVerificationSource) -> Dict[str, Any]:
         section_names = sorted(name for name in names if _SECTION_XML_RE.match(name))
         totals["sections"] = len(section_names)
         for section_name in section_names:
-            xml_text = archive.read(section_name).decode("utf-8", errors="replace")
+            raw_xml = archive.read(section_name)
+            xml_text = raw_xml.decode("utf-8", errors="replace")
             section_index = int(section_name.removeprefix("Contents/section").removesuffix(".xml"))
             placeholder_examples: List[str] = []
             placeholder_count = 0

@@ -100,31 +100,37 @@ _QUOTE_PREFIXES = tuple(
 )
 
 
-def _keyword(word: str) -> str | None:
-    """The name the reader knows *word* as (``ANGLE`` → ``angle``), or ``None`` for an ordinary word."""
+# The limit words are keywords in lower case and capitalised, and letters in capitals: Hangul 2024 saved
+# ``LIM x``, ``LIMSUP x`` and ``LIMINF x`` as wide as their letters set apart (#944, #957).
+_NOT_IN_CAPITALS = frozenset({"LIM", "LIMSUP", "LIMINF"})
+
+
+def _keyword(word: str, as_spelled: frozenset[str] = frozenset()) -> str | None:
+    """The name the reader knows *word* as (``ANGLE`` → ``angle``), or ``None`` for an ordinary word.
+    A keyword in *as_spelled* keeps its spelling (the measurer's ``Lim``, wider than ``lim``)."""
 
     if word in _KEYWORDS:
         return word
     lower = word.lower()
-    if lower in _CASELESS and (word.isupper() or word.istitle()):
-        return lower
+    if lower in _CASELESS and (word.isupper() or word.istitle()) and word not in _NOT_IN_CAPITALS:
+        return word if word in as_spelled else lower
     return None
 
 
-def _split_word(run: str) -> list[str]:
+def _split_word(run: str, as_spelled: frozenset[str] = frozenset()) -> list[str]:
     """An ASCII letter run as Hancom reads it: keyword names at its front split off, the rest read again."""
 
     if not run.isascii():
         return [run]
     parts: list[str] = []
     while run:
-        name = _keyword(run)
+        name = _keyword(run, as_spelled)
         if name is not None:
             parts.append(name)
             break
         for size in range(min(len(run) - 1, _LONGEST_KEYWORD), 1, -1):
-            name = _keyword(run[:size])
-            if name is not None and name not in _NO_PREFIX:
+            name = _keyword(run[:size], as_spelled)
+            if name is not None and name.lower() not in _NO_PREFIX:
                 break
         else:
             parts.append(run)
@@ -196,7 +202,7 @@ def _needs_literal_quotes(word: str) -> bool:
     return word.isascii() and word.lower().startswith(_QUOTE_PREFIXES)
 
 
-def _tokenize(source: str) -> list[str]:
+def _tokenize(source: str, as_spelled: frozenset[str] = frozenset()) -> list[str]:
     tokens: list[str] = []
     i = 0
     n = len(source)
@@ -221,7 +227,7 @@ def _tokenize(source: str) -> list[str]:
                     break
             else:
                 i = _lex_run(source, i, tokens, str.isalpha)
-                tokens.extend(_split_word(tokens.pop()))
+                tokens.extend(_split_word(tokens.pop(), as_spelled))
         else:
             # Any other single character (operators like + - = < > , ! ; :).
             tokens.append(ch)
@@ -316,6 +322,8 @@ class _Parser:
         return self._sequence(depth=0)
 
     def _sequence(self, *, depth: int, stop: str | tuple[str, ...] | None = None) -> str:
+        if depth > MAX_GROUP_DEPTH:
+            raise EquationConversionError("equation nesting depth exceeded")
         stops = (stop,) if isinstance(stop, str) else stop or ()
         nodes: list[str] = []
         while True:
@@ -333,7 +341,7 @@ class _Parser:
             if token in ("^", "_"):
                 self._next()
                 base = nodes.pop() if nodes else ""
-                nodes.append(_combine_script(base, token, self._atom(depth)))
+                nodes.append(_combine_script(base, token, self._atom(depth + 1)))
                 continue
             if token in READ_MARKS:
                 self._next()
@@ -345,13 +353,13 @@ class _Parser:
                 # ``C LSUB {3}``: the script goes before the atom it follows (₃C).
                 self._next()
                 base = nodes.pop() if nodes else ""
-                nodes.append(_combine_script("{}", LEFT_SCRIPTS[token], self._atom(depth)))
+                nodes.append(_combine_script("{}", LEFT_SCRIPTS[token], self._atom(depth + 1)))
                 nodes.append(base)
                 continue
             if token in ("over", "atop", "choose"):
                 self._next()
                 numerator = _strip_braces(nodes.pop() if nodes else "")
-                denominator = _strip_braces(self._operand(depth))
+                denominator = _strip_braces(self._operand(depth + 1))
                 if token == "over":
                     nodes.append(f"\\frac{{{numerator}}}{{{denominator}}}")
                 elif token == "choose":
@@ -371,10 +379,12 @@ class _Parser:
         operand = self._atom(depth)
         while self._peek() in ("^", "_"):
             operator = self._next() or "^"
-            operand = _combine_script(operand, operator, self._atom(depth))
+            operand = _combine_script(operand, operator, self._atom(depth + 1))
         return operand
 
     def _atom(self, depth: int) -> str:
+        if depth > MAX_GROUP_DEPTH:
+            raise EquationConversionError("equation nesting depth exceeded")
         token = self._next()
         bold = False
         while token in _FONT_SWITCHES:
@@ -407,30 +417,30 @@ class _Parser:
                 return bold
             return "{" + self._group(depth) + "}"
         if token == "sqrt":
-            return f"\\sqrt{{{_strip_braces(self._atom(depth))}}}"
+            return f"\\sqrt{{{_strip_braces(self._atom(depth + 1))}}}"
         if token == "binom":
-            top = _strip_braces(self._atom(depth))
-            return f"\\binom{{{top}}}{{{_strip_braces(self._atom(depth))}}}"
+            top = _strip_braces(self._atom(depth + 1))
+            return f"\\binom{{{top}}}{{{_strip_braces(self._atom(depth + 1))}}}"
         if token == "root":
             # ``root {n} of {x}`` is the n-th root; without ``of`` Hancom draws a square root
             # (``root3`` is √3, ``{root3 a}`` √(3a)), as ``sqrt`` does.
-            index = _strip_braces(self._atom(depth))
+            index = _strip_braces(self._atom(depth + 1))
             if self._peek() != "of":
                 return f"\\sqrt{{{index}}}"
             self._next()
-            radicand = _strip_braces(self._atom(depth))
+            radicand = _strip_braces(self._atom(depth + 1))
             return f"\\sqrt[{index}]{{{radicand}}}"
         if token in ACCENTS:
-            return f"{ACCENTS[token]}{{{_strip_braces(self._atom(depth))}}}"
+            return f"{ACCENTS[token]}{{{_strip_braces(self._atom(depth + 1))}}}"
         if token in MATRIX_ENVIRONMENTS:
-            return self._matrix(MATRIX_ENVIRONMENTS[token], depth)
+            return self._matrix(MATRIX_ENVIRONMENTS[token], depth + 1)
         if token in PILES:
             # Rows stacked without delimiters. An empty ``pile{#}`` only props a bracket up: it reads as nothing.
-            pile = self._matrix("matrix", depth)
+            pile = self._matrix("matrix", depth + 1)
             cells = pile.replace("\\\\", " ").replace("\\,", " ").replace("~", " ").replace("&", " ").split()
             return "" if cells == ["\\begin{matrix}", "\\end{matrix}"] else pile
         if token in ("LEFT", "left"):
-            return self._left_right(depth)
+            return self._left_right(depth + 1)
         if token in ("RIGHT", "right"):
             # A bare RIGHT without a matching LEFT: emit the delimiter literally.
             delim = self._next()
@@ -517,6 +527,8 @@ class _Parser:
         return f"\\left{left} {body} \\right{right}"
 
     def _matrix(self, environment: str, depth: int) -> str:
+        if depth > MAX_GROUP_DEPTH:
+            raise EquationConversionError("equation nesting depth exceeded")
         if self._peek() != "{":
             # Malformed: treat the environment name as a literal identifier.
             return environment
@@ -545,12 +557,12 @@ class _Parser:
             if token in ("^", "_"):
                 self._next()
                 base = current.pop() if current else ""
-                current.append(_combine_script(base, token, self._atom(depth)))
+                current.append(_combine_script(base, token, self._atom(depth + 1)))
                 continue
             if token in ("over", "choose"):
                 self._next()
                 numerator = _strip_braces(current.pop() if current else "")
-                denominator = _strip_braces(self._operand(depth))
+                denominator = _strip_braces(self._operand(depth + 1))
                 command = "\\frac" if token == "over" else "\\binom"
                 current.append(f"{command}{{{numerator}}}{{{denominator}}}")
                 continue

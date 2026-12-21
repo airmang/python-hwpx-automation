@@ -23,15 +23,21 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 from xml.etree import ElementTree as ET
-from zipfile import BadZipFile, ZipFile
+from zipfile import BadZipFile
 
 from hwpx import HwpxDocument, experimental
 from hwpx.errors import HwpxError
-from hwpx.opc.security import guard_zip_file, parse_xml_stdlib, read_member
+from hwpx.opc.security import ArchiveReader, parse_xml_stdlib
 from hwpx.oxml.section_format import PAGE_PORTRAIT
 from hwpx.oxml.table_sizes import cell_margins_of
 from hwpx.tools.exporter import ListLabels
 
+try:  # the advances Hancom lays a face's glyphs out at (python-hwpx's measured table)
+    from hwpx.form_fit.measure import glyph_advance_em as _glyph_advance_em
+except ImportError:  # pragma: no cover - a core without the table
+    _glyph_advance_em = None
+
+from ._metrics_font import CHARACTERS as _METRIC_CHARACTERS, TTF_BASE64 as _METRICS_TTF
 from .equation_render import render_equation
 
 _HP_NS = "http://www.hancom.co.kr/hwpml/2011/paragraph"
@@ -116,6 +122,8 @@ class _PlacedLine:
     #: Objects placed as characters this line holds. A flow page draws them inside the line;
     #: a page at coordinates draws each at its own place after the line.
     hosted: list[_AnchorMarkup] = field(default_factory=list)
+    #: Room kept in the line's text for the objects set as characters in it (see :func:`_inline_rooms`).
+    rooms: tuple[tuple[int, str, str], ...] = ()
 
 
 @dataclass(frozen=True)
@@ -328,15 +336,9 @@ def _safe_int(value: str | None, default: int = 0) -> int:
 
 def _read_package_parts(source: str | Path | bytes) -> tuple[dict[str, bytes], list[str]]:
     warnings: list[str] = []
-    archive: io.BytesIO | Path
     try:
-        if isinstance(source, bytes):
-            archive = io.BytesIO(source)
-        else:
-            archive = Path(source)
-        with ZipFile(archive) as zf:
-            guard_zip_file(zf)
-            return {name: read_member(zf, name) for name in zf.namelist()}, warnings
+        with ArchiveReader(source if isinstance(source, bytes) else Path(source)) as archive:
+            return archive.read_all(), warnings
     except (BadZipFile, FileNotFoundError, OSError) as exc:
         raise ValueError(f"unable to read HWPX package: {exc}") from exc
 
@@ -412,10 +414,22 @@ def _collect_style_maps(header: ET.Element | None) -> dict[str, dict[str, Any]]:
 
     for node in header.findall(f".//{_HH}paraPr"):
         para[node.get("id", "")] = _parse_para_style(node)
+    faces = _font_faces(header)
     for node in header.findall(f".//{_HH}charPr"):
         underline = node.find(f"{_HH}underline")
+        font_ref = node.find(f"{_HH}fontRef")
+        spacing = node.find(f"{_HH}spacing")
+        ratio = node.find(f"{_HH}ratio")
         chars[node.get("id", "")] = {
+            "font_family": _font_family(
+                faces.get("HANGUL", {}).get(font_ref.get("hangul", "")) if font_ref is not None else None,
+                faces.get("LATIN", {}).get(font_ref.get("latin", "")) if font_ref is not None else None,
+            ),
             "font_size_pt": _char_height_to_pt(node.get("height")),
+            "latin_face": faces.get("LATIN", {}).get(font_ref.get("latin", "")) if font_ref is not None else None,
+            "latin_ratio": _safe_int(ratio.get("latin") if ratio is not None else None, 100),
+            "use_font_space": node.get("useFontSpace") in {"1", "true"},
+            "letter_spacing": _safe_int(spacing.get("hangul") if spacing is not None else None, 0),
             "color": _css_color(node.get("textColor")),
             "bold": node.find(f"{_HH}bold") is not None,
             "italic": node.find(f"{_HH}italic") is not None,
@@ -425,6 +439,95 @@ def _collect_style_maps(header: ET.Element | None) -> dict[str, dict[str, Any]]:
     for node in header.findall(f".//{_HH}borderFill"):
         borders[node.get("id", "")] = _parse_border_fill(node)
     return {"para": para, "char": chars, "border": borders}
+
+
+#: Fallbacks after a run's own faces, by the look of its Hangul face: Hancom's own fonts first (installed with
+#: 한/글), then the common system and web fonts of the same kind.
+_SERIF_FALLBACK = ("'HCR Batang', '함초롬바탕', 'Noto Serif KR', 'Nanum Myeongjo', 'AppleMyungjo', "
+                   "'Batang', serif")
+_SANS_FALLBACK = ("'HCR Dotum', '함초롬돋움', 'Malgun Gothic', 'Apple SD Gothic Neo', 'Noto Sans KR', "
+                  "'Nanum Gothic', sans-serif")
+_SERIF_HINTS = ("바탕", "명조", "궁서", "batang", "myeongjo", "myungjo", "gungsuh", "serif", "times", "georgia")
+_FONT_NAME_UNSAFE = re.compile(r"""['"\\;:<>{}()\[\]/\x00-\x1f\x7f]""")
+
+
+#: The spaces and form symbols drawn at Hancom's advances (half an em, a whole em) in the preview's own metrics
+#: font (see ``scripts/build_preview_metrics_font.py``): each stretch of them is set in a span of that font only,
+#: so the run's faces keep the line's baseline. A run whose shape uses the font's own space keeps its spaces.
+_METRIC_RUN = re.compile("[" + re.escape(_METRIC_CHARACTERS) + "]+")
+_METRIC_SYMBOL_RUN = re.compile("[" + re.escape(_METRIC_CHARACTERS.replace(" ", "").replace("\xa0", "")) + "]+")
+_METRICS_FONT_FACE = (
+    "@font-face { font-family: 'HWPX Preview Metrics'; "
+    f"src: url(data:font/ttf;base64,{_METRICS_TTF}) format('truetype'); "
+    "unicode-range: " + ", ".join(f"U+{ord(ch):04X}" for ch in _METRIC_CHARACTERS) + "; }"
+)
+
+
+_BLANK_SPLIT = re.compile("(_+)")
+
+
+def _blank_spacing(char: Mapping[str, Any] | None) -> str:
+    """The letter-spacing that moves each underscore of the metrics font (half an em) to the advance Hancom
+    lays one out at in the run's Latin face (python-hwpx's glyph table; half an em where it lists none),
+    widened or narrowed by the run's 장평 and spaced by its 자간."""
+    char = char or {}
+    advance = None
+    face = char.get("latin_face")
+    if face and _glyph_advance_em is not None:
+        try:
+            advance = _glyph_advance_em(face, "_")
+        except Exception:  # a face the table cannot read: the metrics font's own half em
+            advance = None
+    ratio = max(50, min(200, int(char.get("latin_ratio") or 100))) / 100
+    spacing = max(-50, min(50, int(char.get("letter_spacing") or 0))) / 100
+    return f"{(advance or 0.5) * ratio - 0.5 + spacing:.4f}em"
+
+
+def _metric_text(text: str, char: Mapping[str, Any] | None = None) -> str:
+    """*text* escaped, its spaces and form symbols set at Hancom's advances (see :data:`_METRIC_RUN`)."""
+    pattern = _METRIC_SYMBOL_RUN if char and char.get("use_font_space") else _METRIC_RUN
+    out, at = [], 0
+    for match in pattern.finditer(text):
+        out.append(html.escape(text[at:match.start()]))
+        for piece in _BLANK_SPLIT.split(match.group()):
+            if not piece:
+                continue
+            if piece[0] == "_":  # a blank: each underscore at the advance Hancom gives the run's Latin face
+                out.append(f'<span class="hwpx-m" style="letter-spacing: {_blank_spacing(char)}">{piece}</span>')
+            else:
+                out.append(f'<span class="hwpx-m">{html.escape(piece)}</span>')
+        at = match.end()
+    out.append(html.escape(text[at:]))
+    return "".join(out)
+
+
+def _font_faces(header: ET.Element) -> dict[str, dict[str, str]]:
+    """The faces of each language's font list (``hh:fontface@lang``): font ``id`` -> face name."""
+    faces: dict[str, dict[str, str]] = {}
+    for fontface in header.findall(f".//{_HH}fontface"):
+        names = faces.setdefault(fontface.get("lang", ""), {})
+        for font in fontface.findall(f"{_HH}font"):
+            face = font.get("face")
+            if face:
+                names[font.get("id", "")] = face
+    return faces
+
+
+def _safe_font_name(face: str | None) -> str | None:
+    """A face name fit to stand quoted in CSS: what could end the string or the declaration is dropped."""
+    if not face:
+        return None
+    cleaned = _FONT_NAME_UNSAFE.sub("", face).strip()[:64]
+    return cleaned or None
+
+
+def _font_family(hangul: str | None, latin: str | None) -> str | None:
+    """The CSS ``font-family`` of a run: its Hangul face, its Latin face, then fonts of the same kind."""
+    names = [name for name in dict.fromkeys((_safe_font_name(hangul), _safe_font_name(latin))) if name]
+    if not names:
+        return None
+    serif = any(hint in names[0].lower() for hint in _SERIF_HINTS)
+    return ", ".join([f"'{name}'" for name in names] + [_SERIF_FALLBACK if serif else _SANS_FALLBACK])
 
 
 def _parse_para_style(node: ET.Element) -> dict[str, Any]:
@@ -457,6 +560,16 @@ def _parse_para_style(node: ET.Element) -> dict[str, Any]:
     }
 
 
+#: The CSS line a border side's ``type`` is drawn as (the nearest CSS has); another kind is drawn solid.
+_BORDER_LINE_STYLES = {
+    "SOLID": "solid", "DOT": "dotted", "CIRCLE": "dotted", "DASH": "dashed", "LONG_DASH": "dashed",
+    "DASH_DOT": "dashed", "DASH_DOT_DOT": "dashed", "DOUBLE_SLIM": "double", "SLIM_THICK": "double",
+    "THICK_SLIM": "double", "SLIM_THICK_SLIM": "double", "DOUBLE_WAVE": "double",
+}
+#: The narrowest a doubled border is drawn (mm): at less a browser draws one line.
+_DOUBLE_MIN_MM = 0.8
+
+
 def _parse_border_fill(node: ET.Element) -> dict[str, Any]:
     sides: dict[str, str] = {}
     for side, tag in {
@@ -469,9 +582,13 @@ def _parse_border_fill(node: ET.Element) -> dict[str, Any]:
         if border is None or (border.get("type") or "NONE").upper() == "NONE":
             sides[side] = "none"
             continue
+        kind = (border.get("type") or "SOLID").upper()
         width = _css_border_width(border.get("width"))
         color = _css_color(border.get("color"))
-        sides[side] = f"{width} solid {color}"
+        style = _BORDER_LINE_STYLES.get(kind, "solid")
+        if style == "double":  # two lines and the room between them: a browser draws them from 3px up
+            width = f"{max(float(width[:-2]), _DOUBLE_MIN_MM):.2f}mm"
+        sides[side] = f"{width} {style} {color}"
 
     fill = "transparent"
     win_brush = node.find(f".//{_HC}winBrush")
@@ -663,11 +780,69 @@ def _render_shape(shape: ET.Element, *, captions: bool = True) -> str:
     return _render_object_marker("도형") + (f'<span class="hwpx-shape-text">{text}</span>' if lines else "")
 
 
+#: The pictures of the document being drawn (``binaryItemIDRef`` -> (MIME type, bytes)), for what is drawn the
+#: approximate way (a header or footer drawn whole, a paragraph without engine lines): a picture there shows
+#: its own image, as Hancom does, instead of a marker.
+_PICTURES: ContextVar[Mapping[str, tuple[str, bytes]] | None] = ContextVar("_PICTURES", default=None)
+#: The engine's body lines (by ``id``) another line of the same paragraph follows: the lines Hancom broke. In a
+#: justified paragraph Hancom spreads such a line across its width; each is its own box here, which a browser
+#: treats as a last line, so it is spread with ``text-align-last``.
+_BROKEN: ContextVar[frozenset[int]] = ContextVar("_BROKEN", default=frozenset())
+_FLOATING_WRAPS = frozenset({"IN_FRONT_OF_TEXT", "BEHIND_TEXT"})
+
+
+def _signed_hwp(value: str | None) -> int:
+    """An HWPUNIT offset as written (an unsigned 32-bit number standing for a negative one past 2**31)."""
+    number = _safe_int(value)
+    return number - 2**32 if number >= 2**31 else number
+
+
+def _picture_size(picture: ET.Element) -> tuple[int, int] | None:
+    """A picture's drawn width and height (HWPUNIT): ``hp:curSz``, else ``hp:sz``."""
+    for name in ("curSz", "sz"):
+        node = picture.find(f"{_HP}{name}")
+        if node is not None:
+            width, height = _safe_int(node.get("width")), _safe_int(node.get("height"))
+            if width > 0 and height > 0:
+                return width, height
+    return None
+
+
+def _inline_picture(picture: ET.Element, label: str) -> str | None:
+    """A picture drawn as its own image at its size, or ``None`` when its bytes or size are not at hand.
+
+    One set as a character stands in the text; one in front of or behind the text stands at its offset
+    from where its holder is drawn (an approximate place), taking no room."""
+    images = _PICTURES.get()
+    image = picture.find(f".//{_HC}img")
+    asset = images.get(image.get("binaryItemIDRef", "")) if images and image is not None else None
+    size = _picture_size(picture)
+    if asset is None or size is None:
+        return None
+    position = picture.find(f"{_HP}pos")
+    floating = (position is not None and position.get("treatAsChar") != "1"
+                and picture.get("textWrap") in _FLOATING_WRAPS)
+    css: dict[str, str | None] = {"width": _fmt_mm(_hwp_to_mm(size[0])), "height": _fmt_mm(_hwp_to_mm(size[1]))}
+    if floating and position is not None:
+        css.update({
+            "position": "absolute",
+            "left": _fmt_mm(_hwp_to_mm(_signed_hwp(position.get("horzOffset")))),
+            "top": _fmt_mm(_hwp_to_mm(_signed_hwp(position.get("vertOffset")))),
+            "z-index": "-1" if picture.get("textWrap") == "BEHIND_TEXT" else None,
+        })
+    else:
+        css["vertical-align"] = "bottom"
+    encoded = base64.b64encode(asset[1]).decode("ascii")
+    return (f'<img class="hwpx-inline-picture" alt="{html.escape(label)}" style="{_style_attr(css)}" '
+            f'src="data:{asset[0]};base64,{encoded}">')
+
+
 def _render_inline_object(child: ET.Element, counter: _ObjectCounter) -> str:
     if child.tag == _EQUATION_TAG:
         return _render_equation_element(child)
     if child.tag == _PICTURE_TAG:
-        return _render_object_marker(f"그림 {counter.next_picture()}")
+        label = f"그림 {counter.next_picture()}"
+        return _inline_picture(child, label) or _render_object_marker(label)
     if child.tag == _OLE_TAG:
         return _render_object_marker("개체")
     if child.tag in _SHAPE_TAGS:
@@ -812,6 +987,91 @@ def _auto_number(node: ET.Element) -> str | None:
     if form is not None:
         text = f"{form.get('prefixChar') or ''}{text}{form.get('suffixChar') or ''}"
     return text
+
+
+#: An insert (see :func:`_styled_segments`) that keeps room in a line's text: its width follows.
+_ROOM = "\x00room:"
+
+
+def _inline_rooms(paragraph: ET.Element, lines: list[Any], placed: Mapping[int, Any]) -> dict[int, tuple]:
+    """The room each of *lines* (by ``id``) keeps for the objects set as characters in it, as inserts.
+
+    The engine's line text leaves an object set as a character out, but the object stands in the line, as wide
+    as it is: the text after it begins after it. Each object the engine places (*placed*, by its index among
+    the paragraph's objects) on a line keeps its width at its offset in the paragraph's text, counted as
+    :func:`_find_text_in_run` reads a run."""
+    order = [node for node in paragraph.iter() if node.tag in _OBJECT_TAGS]
+    offsets = {order.index(node): at for node, at in _paragraph_offsets(paragraph)[0].items() if node in order}
+    rooms: dict[int, list[tuple[int, str, str]]] = {}
+    start = 0
+    for line in lines:
+        text = line.text or ""
+        for index, obj in placed.items():
+            at = offsets.get(index)
+            if (at is None or obj.wrap != "AS_CHARACTER" or obj.width is None or obj.page != line.position.page
+                    or obj.top is None or not line.top <= obj.top < line.top + max(line.height, 1)
+                    or not start <= at <= start + len(text)):
+                continue
+            rooms.setdefault(id(line), []).append((at - start, f"{_ROOM}{_fmt_mm(_hwp_to_mm(obj.width))}", ""))
+        start += len(text)
+    return {key: tuple(sorted(value)) for key, value in rooms.items()}
+
+
+def _paragraph_offsets(paragraph: ET.Element) -> tuple[dict[ET.Element, int], list[tuple[int, int, str]]]:
+    """Where the objects of a paragraph's runs stand in its text, counted as :func:`_find_text_in_run` reads a
+    run, and the stretches its highlighter (``hp:markpenBegin`` .. ``hp:markpenEnd``) marks, with their colour."""
+    objects: dict[ET.Element, int] = {}
+    marks: list[tuple[int, int, str]] = []
+    opened: tuple[int, str] | None = None
+    count = 0
+    for run in paragraph.findall(f"{_HP}run"):
+        for child in run:
+            if child.tag == f"{_HP}t":
+                count += len(child.text or "")
+                for node in child.iter():
+                    if node is child:
+                        continue
+                    local = node.tag.rsplit("}", 1)[-1]
+                    if local == "markpenBegin":
+                        if opened is not None and count > opened[0]:
+                            marks.append((opened[0], count, opened[1]))
+                        opened = (count, _css_color(node.get("color"), default="#ffff00"))
+                    elif local == "markpenEnd" and opened is not None:
+                        if count > opened[0]:
+                            marks.append((opened[0], count, opened[1]))
+                        opened = None
+                    count += len(_INLINE_TEXT.get(node.tag, "")) + len(node.tail or "")
+            elif child.tag == f"{_HP}tab" or (child.tag == f"{_HP}ctrl" and (child.get("id") or "").lower() == "tab"):
+                count += 1
+            elif child.tag == f"{_HP}lineBreak":
+                count += 1
+            else:
+                for node in child.iter():
+                    if node.tag in _OBJECT_TAGS:
+                        objects.setdefault(node, count)
+    if opened is not None and count > opened[0]:  # a highlighter left open runs to the paragraph's end
+        marks.append((opened[0], count, opened[1]))
+    return objects, marks
+
+
+def _line_marks(paragraph: ET.Element, lines: list[Any]) -> dict[int, tuple[tuple[int, int, str], ...]]:
+    """The highlighted stretches of each of *lines* (by ``id``), from their own first character."""
+    marks = _paragraph_offsets(paragraph)[1]
+    if not marks:
+        return {}
+    found: dict[int, tuple[tuple[int, int, str], ...]] = {}
+    start = 0
+    for line in lines:
+        end = start + len(line.text or "")
+        here = tuple((max(a, start) - start, min(b, end) - start, color) for a, b, color in marks if a < end and b > start)
+        if here:
+            found[id(line)] = here
+        start = end
+    return found
+
+
+#: Set while the engine preview is drawn: the highlighted stretches of its lines (see :func:`_line_marks`).
+_MARKS: ContextVar[dict[int, tuple[tuple[int, int, str], ...]] | None] = ContextVar("_MARKS", default=None)
 
 
 def _number_span(number: str, style: str) -> str:
@@ -987,7 +1247,7 @@ def _render_inline_runs(
         if text or numbers:
             char_style = char_styles.get(run.get("charPrIDRef") or "0", {})
             style = _character_css(char_style, extended=extended_styles)
-            spans.append(f'<span style="{style}">{html.escape(text)}</span>' if text else "")
+            spans.append(f'<span style="{style}">{_metric_text(text, char_style)}</span>' if text else "")
             spans.extend(_number_span(number, style) for number in numbers)
         # Inline objects that carry no text are rendered as real content or an
         # honest marker -- never dropped to a blank (Constitution VI).
@@ -999,8 +1259,12 @@ def _render_inline_runs(
 
 
 def _character_css(char: Mapping[str, Any], *, extended: bool) -> str:
+    spacing = max(-50, min(50, int(char.get("letter_spacing") or 0)))
     return _style_attr({
+        "font-family": char.get("font_family"),
         "font-size": _fmt_pt(char.get("font_size_pt", 10.0)),
+        # 자간: a percentage of the character size, added after each character.
+        "letter-spacing": f"{spacing / 100:g}em" if spacing else None,
         "color": char.get("color", "#000000"),
         "font-weight": "bold" if extended and char.get("bold") else None,
         "font-style": "italic" if extended and char.get("italic") else None,
@@ -1571,7 +1835,8 @@ def _placed_cell_lines(
         else:
             room, engine = _cell_line_room(line, following, style, following_style)
             stacked = stacked or (room is not None and engine is None)
-            body.append(_cell_line_markup(line, paragraph, styles, room=room, engine_advance=engine))
+            body.append(_cell_line_markup(line, paragraph, styles, room=room, engine_advance=engine,
+                                          broken=following is not None and following.paragraph == index))
         if following is None or following.paragraph != index:
             if index in whole:
                 if index not in done:  # only lines holding tables: the paragraph's own text follows them
@@ -1594,9 +1859,10 @@ def _placed_cell_lines(
 
 def _cell_line_markup(
     line: Any, paragraph: ET.Element, styles: Mapping[str, Any], *,
-    room: float | None = None, engine_advance: int | None = None,
+    room: float | None = None, engine_advance: int | None = None, broken: bool = False,
 ) -> str:
-    """One text line of a cell: as tall as the line, taking *room* down to the next line's top."""
+    """One text line of a cell: as tall as the line, taking *room* down to the next line's top; *broken*, another
+    line of its paragraph follows it (spread across the line in a justified paragraph, see :data:`_BROKEN`)."""
     run = next((run for run in paragraph.findall(f"{_HP}run") if _find_text_in_run(run)), None)
     char = styles["char"].get(run.get("charPrIDRef", "0") if run is not None else "0", {})
     para_style = styles["para"].get(paragraph.get("paraPrIDRef") or "0", {})
@@ -1615,6 +1881,7 @@ def _cell_line_markup(
         "color": char.get("color", "#000000"),
         "white-space": "pre",
         "text-align": align if align != "left" and not tabbed else None,
+        "text-align-last": "justify" if broken and align == "justify" and not tabbed else None,
         "margin-left": _fmt_mm(left) if left > 0 else None,
         "margin-right": _fmt_mm(right) if right > 0 else None,
     })
@@ -1738,6 +2005,8 @@ def _base_css(mode: str) -> str:
     if mode == "long":
         long_page_css = ".hwpx-preview-page { min-height: auto !important; }\n"
     return (
+        f"{_METRICS_FONT_FACE}\n"
+        ".hwpx-m { font-family: 'HWPX Preview Metrics'; line-height: 0; }\n"
         "html { background: #f2f3f5; }\n"
         "body { margin: 0; padding: 12mm; color: #111827; "
         "font-family: 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif; }\n"
@@ -2067,7 +2336,7 @@ def _styled_segments(
     if not runs:
         if not inserts:
             text = line.text.removesuffix("\n")
-            return [[html.escape(part)] for part in text.split("\t")] if split else [[html.escape(text)]]
+            return [[_metric_text(part)] for part in text.split("\t")] if split else [[_metric_text(text)]]
         runs = [(inserts[0][2], line.text)]
     pieces: list[tuple[str, str, bool]] = []
     offset = 0
@@ -2085,17 +2354,40 @@ def _styled_segments(
         offset += len(text)
     pieces.extend((own, number, True) for _, number, own in pending)
     segments: list[list[str]] = [[]]
+    known = _MARKS.get()
+    marks = known.get(id(line), ()) if known else ()
+    if marks:  # a piece is cut where a highlighter starts or ends, its stretches drawn on its colour
+        marked_pieces: list[tuple[str, str, bool]] = []
+        at = 0
+        for reference, text, inserted in pieces:
+            if inserted:
+                marked_pieces.append((reference, text, inserted))
+                continue
+            edges = sorted({0, len(text), *(min(max(edge - at, 0), len(text)) for a, b, _ in marks for edge in (a, b))})
+            marked_pieces.extend((reference, text[a:b], False) for a, b in zip(edges, edges[1:]) if b > a)
+            at += len(text)
+        pieces = marked_pieces
+    at = 0
     for reference, text, inserted in pieces:
-        css = _character_css(styles["char"].get(reference, {}), extended=True)
+        char = styles["char"].get(reference, {})
+        css = _character_css(char, extended=True)
+        if not inserted:
+            color = next((color for a, b, color in marks if a <= at < b), None)
+            at += len(text)
+            if color is not None:
+                css = f"{css}; background-color: {color}"
         if inserted:
-            if text:
+            if text.startswith(_ROOM):
+                segments[-1].append(f'<span class="hwpx-inline-room" style="display: inline-block; '
+                                    f'width: {text[len(_ROOM):]}"></span>')
+            elif text:
                 segments[-1].append(_number_span(text, css))
             continue
         for index, part in enumerate(text.split("\t") if split else [text]):
             if index:
                 segments.append([])
             if part:
-                segments[-1].append(f'<span style="{css}">{html.escape(part)}</span>')
+                segments[-1].append(f'<span style="{css}">{_metric_text(part, char)}</span>')
     return segments
 
 
@@ -2247,6 +2539,8 @@ def _engine_line(
         "font-size": None if hosted else _fmt_pt(char.get("font_size_pt", 10.0)),
         "color": None if hosted else char.get("color", "#000000"),
         "text-align": None if hosted else "left" if tabbed else align,
+        "text-align-last": "justify" if align == "justify" and not hosted and not tabbed
+        and id(line) in _BROKEN.get() else None,
     })
     css_class = "hwpx-engine-area-line" if area_line else "hwpx-engine-line"
     attrs = f' data-engine-advance="{advance}"' if advance is not None else ""
@@ -2929,10 +3223,39 @@ def _box_text(
             issues[(kind, reason)] += 1
     # Where the engine gives its first line a place, the text begins there.
     first = lines[0] if lines and lines[0].top is not None and lines[0].x is not None else None
+    if first is None and not any(node.tag in _OBJECT_TAGS or node.tag == f"{_HP}tbl" for node in holder.iter()):
+        return _laid_box_text(holder, paragraphs, styles)
     css = "" if first is None else ' style="{}"'.format(_style_attr({
         "position": "absolute", "left": _fmt_mm(_hwp_to_mm(first.x)), "top": _fmt_mm(_hwp_to_mm(first.top)),
     }))
     return f'<div class="hwpx-box-text" aria-label="글상자"{css}>{"<br>".join(html.escape(line) for line in shown)}</div>'
+
+
+#: How a drawing's text list stands in its box (``hp:subList@vertAlign``), as a flex column justifies it.
+_BOX_TEXT_ALIGN = {"TOP": "flex-start", "CENTER": "center", "BOTTOM": "flex-end"}
+
+
+def _laid_box_text(holder: ET.Element, paragraphs: list[ET.Element], styles: Mapping[str, Any]) -> str:
+    """A drawing's text the engine does not lay out, as Hancom sets it: inside the box's text margins
+    (``hp:textMargin``), stood at the top, middle or foot as its list aligns, each paragraph in its own
+    character styles and alignment; the browser breaks its lines."""
+    margin = holder.find(f"{_HP}textMargin")
+    sides = {side: _hwp_to_mm(margin.get(side) if margin is not None else 0) for side in ("left", "right", "top", "bottom")}
+    sub_list = holder.find(f"{_HP}subList")
+    justify = _BOX_TEXT_ALIGN.get((sub_list.get("vertAlign") if sub_list is not None else None) or "TOP", "flex-start")
+    css = _style_attr({
+        "position": "absolute", "left": _fmt_mm(sides["left"]), "right": _fmt_mm(sides["right"]),
+        "top": _fmt_mm(sides["top"]), "bottom": _fmt_mm(sides["bottom"]), "display": "flex",
+        "flex-direction": "column", "justify-content": justify, "line-height": "1.2", "overflow": "visible",
+    })
+    body = "".join(
+        '<div style="{}">{}</div>'.format(
+            _style_attr({"text-align": styles["para"].get(paragraph.get("paraPrIDRef") or "0", {}).get("align", "left")}),
+            _render_inline_runs(paragraph, styles, _ObjectCounter(), include_objects=False, extended_styles=True),
+        )
+        for paragraph in paragraphs
+    )
+    return f'<div class="hwpx-box-text" aria-label="글상자" style="{css}">{body}</div>'
 
 
 def _object_box(
@@ -3681,8 +4004,8 @@ def _page_content(
             hosted = "".join(drawn(anchor) for anchor in item.hosted)
             parts.append(_engine_line(item.line, item.paragraph, styles, page, advance=advances[index], hosted=hosted,
                                       in_column=in_columns)[0])
-        else:  # at coordinates: the line, then what it holds, each at its own place
-            parts.append(_engine_line(item.line, item.paragraph, styles, page)[0]
+        else:  # at coordinates: the line, room kept for the objects it holds, then each at its own place
+            parts.append(_engine_line(item.line, item.paragraph, styles, page, inserts=item.rooms)[0]
                          + "".join(drawn(anchor) for anchor in item.hosted))
     if in_columns:
         assert slots is not None
@@ -3949,11 +4272,134 @@ def _render_engine_preview(
     labels = _Labels.of(document, styles["char"])
     token = _LABELS.set(labels)
     tabs = _TAB_ISSUES.set(Counter())
+    pictures = _PICTURES.set(None)
+    marks = _MARKS.set({})
+    broken = _BROKEN.set(frozenset(
+        id(line) for paragraph in layout.paragraphs
+        for line in [line for line in paragraph.lines if line.text is not None][:-1]
+    ))
     try:
         return _draw_engine_preview(document, layout, mode, title, styles, warnings, parts, labels)
     finally:
+        _BROKEN.reset(broken)
+        _MARKS.reset(marks)
+        _PICTURES.reset(pictures)
         _TAB_ISSUES.reset(tabs)
         _LABELS.reset(token)
+
+
+#: How many places an inline control (a table, a picture, a section or column definition, a field mark) or a tab
+#: takes in Hancom's line text positions (``LinePlacement.text_start``/``text_end``).
+_CONTROL_PLACES = 8
+#: Marks in a run's text that take no text position (a highlight's start and end).
+_NO_PLACE_MARKS = frozenset({"markpenBegin", "markpenEnd"})
+_SEATED_INLINE_TABLE = ("table", "table set as a character stands on its engine line: its place in the line is derived")
+_UNMEASURED_INLINE = frozenset({"inline table origin not measured"})
+
+
+def _local_name(tag: Any) -> str:
+    return tag.rsplit("}", 1)[-1] if isinstance(tag, str) else ""
+
+
+def _text_places(node: ET.Element) -> int:
+    """The text positions an ``hp:t`` takes: a character one (past the Basic Multilingual Plane two), a tab eight."""
+    count = 0
+    for text in (node.text,):
+        count += sum(2 if ord(ch) > 0xFFFF else 1 for ch in text or "")
+    for child in node:
+        name = _local_name(child.tag)
+        if name == "tab":
+            count += _CONTROL_PLACES
+        elif name not in _NO_PLACE_MARKS:
+            count += 1
+        count += sum(2 if ord(ch) > 0xFFFF else 1 for ch in child.tail or "")
+    return count
+
+
+def _inline_places(paragraph: ET.Element) -> dict[Any, int]:
+    """Where each object or table a paragraph's runs hold starts in Hancom's line text positions, by ``id``.
+
+    Text takes a position a character, a tab eight; every control (a section or column definition, a header,
+    a field mark, a table, a picture, a drawing) eight, as Hancom counts them in ``hp:lineseg@textpos``. Keyed
+    by the element itself (an lxml proxy keeps its identity only while it is referenced)."""
+    places: dict[Any, int] = {}
+    place = 0
+    for run in paragraph.findall(f"{_HP}run"):
+        for child in run:
+            name = _local_name(child.tag)
+            if name == "t":
+                place += _text_places(child)
+            elif name == "ctrl":
+                place += _CONTROL_PLACES * max(1, len(child))
+            else:
+                if child.tag in _OBJECT_TAGS or child.tag in (f"{_HP}tbl", f"{_HP}switch"):
+                    places[child] = place
+                for inner in child.iter():
+                    if inner is not child and (inner.tag in _OBJECT_TAGS or inner.tag == f"{_HP}tbl"):
+                        places.setdefault(inner, place)
+                place += _CONTROL_PLACES
+    return places
+
+
+def _unmeasured_edge(reason: str) -> bool:
+    return reason in _UNMEASURED_INLINE or reason.startswith("table left edge not measured")
+
+
+def _seated_inline_table(table: ET.Element, placed: Any, lines: tuple[Any, ...], places: Mapping[Any, int],
+                         styles: Mapping[str, Any], paragraph: ET.Element) -> Any:
+    """An inline table's placement with the row tops and left edges the engine leaves out, taken from its line.
+
+    A table set as a character (``hp:pos@treatAsChar``) alone on a line is that line: the engine gives the
+    line's top and height, and the rows' heights. Where the engine leaves out the rows' tops, the table stands
+    on the line's foot (its bottom outer margin above it). Its left edge is where the paragraph's alignment
+    puts it across the line; a table wider than its line with its outer margins starts at the line's left
+    edge after its left margin whatever the alignment, as Hancom sets it (seen in its PDFs). A line without
+    a left edge of its own starts at the column's. Anything else (text or another object on its line, rows on
+    two pages, rows the engine places) keeps the engine's placement as it is."""
+    if not placed.rows or not any(_unmeasured_edge(reason) for reason in placed.unavailable):
+        return placed
+    if any(row.x is not None for row in placed.rows):
+        return placed
+    given_tops = all(row.top is not None for row in placed.rows)
+    if not given_tops and any(row.top is not None for row in placed.rows):
+        return placed
+    place = places.get(table)
+    if place is None:
+        return placed
+    bounded = [line for line in lines if None not in (line.text_start, line.text_end)]
+    if bounded:
+        line = next((line for line in bounded if line.text_start <= place < line.text_end), None)
+        if line is None or line.text != "" or None in (line.top, line.height):
+            return placed
+        if sum(1 for other in places.values() if line.text_start <= other < line.text_end) != 1:
+            return placed
+    else:  # a paragraph holding only the table (and controls): its line is the one its rows start on
+        if not given_tops or sum(1 for run in paragraph.findall(f"{_HP}run") for child in run
+                                 if child.tag in _OBJECT_TAGS or child.tag in (f"{_HP}tbl", f"{_HP}switch")) != 1:
+            return placed
+        first = min(row.top for row in placed.rows)
+        line = next((line for line in lines if None not in (line.top, line.height)
+                     and line.top <= first < line.top + line.height), None)
+        if line is None:
+            return placed
+    if any(row.page != line.position.page or row.column != line.position.column for row in placed.rows):
+        return placed
+    margin = table.find(f"{_HP}outMargin")
+    margins = {side: _safe_int(margin.get(side) if margin is not None else None) for side in
+               ("left", "right", "top", "bottom")}
+    size = table.find(f"{_HP}sz")
+    height = max(row.table_offset + row.height for row in placed.rows)
+    width = _safe_int(size.get("width") if size is not None else None) or max(
+        (cell.x + cell.width for row in placed.rows for cell in row.cells
+         if cell.x is not None and cell.width is not None), default=0)
+    top = max(line.top, line.top + line.height - margins["bottom"] - height)
+    align = styles["para"].get(paragraph.get("paraPrIDRef") or "0", {}).get("align", "left")
+    room = (line.width - width - margins["left"] - margins["right"]) if line.width is not None else 0
+    shift = room / 2 if align == "center" else room if align == "right" else 0
+    x = int((line.x or 0) + margins["left"] + max(0, shift))
+    rows = tuple(replace(row, top=row.top if given_tops else top + row.table_offset, x=x) for row in placed.rows)
+    unavailable = tuple(reason for reason in placed.unavailable if not _unmeasured_edge(reason))
+    return replace(placed, rows=rows, unavailable=unavailable + (_SEATED_INLINE_TABLE[1],))
 
 
 def _draw_engine_preview(
@@ -3980,8 +4426,8 @@ def _draw_engine_preview(
     areas_by_paragraph: dict[tuple[int, int], dict[int, list[Any]]] = {}
     for area in getattr(layout, "areas", ()):
         areas_by_paragraph.setdefault((area.section, area.paragraph), {}).setdefault(area.area, []).append(area)
-    fill_pictures = any(border["fill_picture"] is not None for border in styles["border"].values())
-    images = _picture_sources(document, parts) if objects_by_paragraph or fill_pictures else {}
+    images = _picture_sources(document, parts)
+    _PICTURES.set(images)
     section_starts: dict[int, int] = {}
     for page in layout.pages:
         section_starts.setdefault(page.section, page.page)
@@ -4009,9 +4455,10 @@ def _draw_engine_preview(
             first_on.setdefault(line.position.page, line)
         home = placed.lines[0].position.page if placed.lines else section_starts[key[0]]
         table_results = tables_by_paragraph.get(key, {})
+        places = _inline_places(paragraph)
         table_placements = {
-            table: table_results[index] for index, table in enumerate(paragraph.iter(f"{_HP}tbl"))
-            if index in table_results
+            table: _seated_inline_table(table, table_results[index], tuple(visible), places, styles, paragraph)
+            for index, table in enumerate(paragraph.iter(f"{_HP}tbl")) if index in table_results
         }
         objects = objects_by_paragraph.get(key, {})
         areas = areas_by_paragraph.get(key, {})
@@ -4030,13 +4477,15 @@ def _draw_engine_preview(
             area_margins[key[0]],
             numbering,
         )
-        without_text_range = [line for line in visible if line.text is None]
+        text = _paragraph_text(paragraph)
+        # A paragraph with no text (its objects and controls only) has nothing to draw on its lines: a line
+        # the engine gives no text range is then only room its objects take.
+        without_text_range = [line for line in visible if line.text is None] if text else []
         missing_pages = {line.position.page for line in without_text_range}
         flow_pages.update(missing_pages)
-        text = _paragraph_text(paragraph)
         uncovered = bool(
             placed.lines and not without_text_range
-            and _characters(text) - _characters("".join(line.text for line in visible))
+            and _characters(text) - _characters("".join(line.text or "" for line in visible))
         )
         fallback = (without_text_range or not placed.lines or uncovered) and text
         shown: list[_PlacedLine] = []
@@ -4059,11 +4508,15 @@ def _draw_engine_preview(
         else:
             if without_text_range:
                 issues[("line", "engine text ranges are unavailable")] += len(without_text_range)
+            texted = [line for line in visible if line.text is not None]
+            rooms = _inline_rooms(paragraph, texted, objects)
+            if (marked := _MARKS.get()) is not None:
+                marked.update(_line_marks(paragraph, texted))
             for line in visible:
                 page = line.position.page
                 paragraphs_by_page[page].add(key)
                 if line.text is not None:
-                    shown.append(_PlacedLine(line, paragraph))
+                    shown.append(_PlacedLine(line, paragraph, rooms=rooms.get(id(line), ())))
                     put(page, shown[-1], line)
                     if _line_frame(line, layout.pages[page])[3]:
                         flow_pages.add(page)

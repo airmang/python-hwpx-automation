@@ -8,11 +8,11 @@
 | 용어 | 의미 | 현재 값 |
 |---|---|---|
 | 완전한 공개 트레인 | 현재 공개 릴리스 — 실제 설치까지 관찰한 조합 | `python-hwpx 7.0.3` · `python-hwpx-automation 8.0.2` · `hwpx-plugin 8.0.2` |
-| 검증 좌표 | 발행 승인된 후보의 로컬 검증 조합 | `python-hwpx 7.1.0` · `python-hwpx-automation 8.1.0` · `hwpx-plugin 8.1.0` |
-| 릴리스 상태 | 발행 승인된 후보 (`release-approved`) | `hwpx-plugin 8.1.0` |
+| 검증 좌표 | 발행 승인된 후보의 로컬 검증 조합 | `python-hwpx 7.3.1` · `python-hwpx-automation 8.3.2` · `hwpx-plugin 8.3.2` |
+| 릴리스 상태 | 발행 승인된 후보 (`release-approved`) | `hwpx-plugin 8.3.2` |
 | 최소 호환 버전 | 도구 계약이 구성요소마다 따로 선언한 하한. 함께 설치되는 조합이 아님 — core 7.x와 함께 설치되는 automation은 8.x이고, 7.2~7.5는 core `<7`을 요구 | core `>=7.0.0` · automation `>=7.2.0` · skill `>=2.0.0` |
-| 검증 좌표 | 이 플러그인 후보가 함께 검증할 정확 조합 (`HWPX_STACK_CHANNEL=verified`) | `python-hwpx 7.1.0` · `python-hwpx-automation 8.1.0` |
-| 플러그인 설치 제약 | 번들 런처가 설치·자동 갱신하는 창 | `python-hwpx[preview]>=7.1.0,<8` · `python-hwpx-automation[mcp,oracle,preview]>=8.1.0,<9` |
+| 검증 좌표 | 이 플러그인 후보가 함께 검증할 정확 조합 (`HWPX_STACK_CHANNEL=verified`) | `python-hwpx 7.3.1` · `python-hwpx-automation 8.3.2` |
+| 플러그인 설치 제약 | 번들 런처가 설치·자동 갱신하는 창 | `python-hwpx[preview]>=7.3.1,<8` · `python-hwpx-automation[mcp,oracle,preview]>=8.3.2,<9` |
 
 - import 이름은 `hwpx`다.
 - 코어의 공개 성숙도는 현재 공개 코어 기준 `Development Status :: 5 - Production/Stable`(이전 공개 트레인의 코어는 `3 - Alpha`)이고 MCP/플러그인의 성숙도는
@@ -100,10 +100,11 @@ python-hwpx 7.0 시그니처:
 
 **표를 채운 뒤 저장 전에 쪽 넘침을 바로잡는다.** 새 표는 글자처럼 취급(`treat_as_char`)이라, 양식의
 "나누지 않음"(`page_split == "NONE"`) 표처럼 한 쪽보다 길어지면 한/글이 다음 쪽으로 넘기지 않고 아래를 자른다.
-`doc.tables.fix_page_overflow()`가 있으면(python-hwpx 7.1부터) 저장 전에 부른다: 잘릴 본문 표만 골라 흐르게
-고치고 고친 표를 돌려준다. 없는 판에서는 잘릴 표마다 `table.set_treat_as_char(False)`, `table.page_split = "CELL"`을
-둘 다 준다(하나만 바꾸면 여전히 잘린다). MCP로 저장하면 자동으로 고쳐지고 결과 `warnings`에
-`table-page-overflow-fixed`가 남는다. 잘린 채 넘기지 않는다.
+원본을 연 객체에서 편집을 마치고 저장하기 전에 `doc.tables.fix_page_overflow(scope="edited")`를 부른다.
+처음부터 넘치던 표는 보존하고 새로 넘친 표만 고친다. 중간 파일을 다시 열면 비교 기준이 달라진다.
+`scope`를 지원하지 않는 버전에서는 배치를 유지하고 마지막 행을 확인한다. 인자 없는 호출은 원본의 넘침까지
+고치므로 사용자가 전체 보정을 요청한 경우에만 쓴다. 기본 `save()`는 경고만 한다. MCP의
+`table-page-overflow-fixed`는 보정한 표를 뜻한다. 남은 경고와 실제 한/글에서 마지막 행도 확인한다.
 
 주의:
 

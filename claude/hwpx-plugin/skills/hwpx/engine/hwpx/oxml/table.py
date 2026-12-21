@@ -11,6 +11,7 @@ import xml.etree.ElementTree as ET
 
 from ._document_primitives import (
     _require_text,
+    _run_text_mark,
     SameElement,
     _DEFAULT_CELL_HEIGHT,
     _DEFAULT_CELL_WIDTH,
@@ -197,7 +198,8 @@ def _is_blank_paragraph(paragraph: ET.Element) -> bool:
 
 def _holds_object(paragraph: ET.Element) -> bool:
     """Whether a paragraph's runs hold anything besides ``hp:t`` (a table, a picture, a control ...)."""
-    return any(_element_local_name(child) != "t" for run in paragraph.findall(f"{_HP}run") for child in run)
+    return any(_element_local_name(child) != "t" and _run_text_mark(child) is None  # a tab or line break is text
+               for run in paragraph.findall(f"{_HP}run") for child in run)
 
 
 def _is_blank_cell(element: ET.Element) -> bool:
@@ -227,7 +229,30 @@ def _cell_numbers(element: ET.Element, *attributes: tuple[str, str], code: str) 
 
 
 class HwpxOxmlTableCell(SameElement, TableCellFormat):
-    """Represents an individual table cell."""
+    """A table cell (``<hp:tc>``). Set it through the names below, not through ``.element``.
+
+    ====================================  =====================================================
+    XML you may be looking for            Public name
+    ====================================  =====================================================
+    ``hp:tc/@hasMargin``, ``hp:cellMargin``  ``cell.set_margins(left=..., right=..., top=..., bottom=...)``
+                                          (sets ``hasMargin`` itself)
+    ``hp:cellSz``                         ``cell.set_size(width=..., height=...)``
+    ``hp:cellSpan``                       ``cell.set_span(row_span, col_span)``;
+                                          ``table.merge_cells(...)`` to merge
+    ``hp:tc/@borderFillIDRef``            ``table.set_cell_borders(row, col, ...)``,
+                                          ``table.set_cell_shading(row, col, color)``
+    ``hp:subList/@vertAlign``             ``cell.vertical_alignment = "CENTER"``
+    ``hp:subList/@textDirection``         ``cell.text_direction = "VERTICAL"``
+    ``hp:tc/@header``                     ``cell.is_header = True``
+    ``hp:tc/@protect``, ``@editable``     ``cell.protected``, ``cell.editable``
+    ``hp:tc/@name``                       ``cell.field_name = "..."``
+    cell text                             ``cell.text = "..."``, ``cell.set_text(...)``,
+                                          ``cell.add_paragraph(...)``
+    ====================================  =====================================================
+
+    A name that is not a public one and is assigned anyway (``cell.hasMargin = "1"``) only makes a
+    Python attribute: the file does not change.
+    """
 
     def __init__(
         self,
@@ -245,13 +270,13 @@ class HwpxOxmlTableCell(SameElement, TableCellFormat):
     def _span_element(self) -> ET.Element:
         span = self.element.find(f"{_HP}cellSpan")
         if span is None:
-            span = ET.SubElement(self.element, f"{_HP}cellSpan", {"colSpan": "1", "rowSpan": "1"})
+            span = _append_child(self.element, f"{_HP}cellSpan", {"colSpan": "1", "rowSpan": "1"})
         return span
 
     def _size_element(self) -> ET.Element:
         size = self.element.find(f"{_HP}cellSz")
         if size is None:
-            size = ET.SubElement(self.element, f"{_HP}cellSz", {"width": "0", "height": "0"})
+            size = _append_child(self.element, f"{_HP}cellSz", {"width": "0", "height": "0"})
         return size
 
     def _ensure_text_element(self) -> ET.Element:
@@ -272,6 +297,8 @@ class HwpxOxmlTableCell(SameElement, TableCellFormat):
 
     @property
     def address(self) -> tuple[int, int]:
+        """``(row, column)`` of the cell as the file stores it (``hp:cellAddr``); ``(0, 0)`` when the cell has none."""
+
         addr = self._addr_element()
         if addr is None:
             return (0, 0)
@@ -279,6 +306,8 @@ class HwpxOxmlTableCell(SameElement, TableCellFormat):
 
     @property
     def span(self) -> tuple[int, int]:
+        """``(row_span, col_span)`` of the cell (``hp:cellSpan``); ``(1, 1)`` when the cell has none."""
+
         # Reading never writes: a cell without ``hp:cellSpan`` spans one row and one column.
         span = self.element.find(f"{_HP}cellSpan")
         if span is None:
@@ -297,6 +326,9 @@ class HwpxOxmlTableCell(SameElement, TableCellFormat):
         self.table.mark_dirty()
 
     def set_span(self, row_span: int, col_span: int) -> None:
+        """Write the cell's ``hp:cellSpan`` (values below 1 become 1). This writes the span alone: to merge cells use
+        ``table.merge_cells(...)``, which also takes care of the cells that are covered."""
+
         # Both values are made before anything is written: a wrong type in col_span left row_span written.
         values = []
         for argument, value in (("row_span", row_span), ("col_span", col_span)):
@@ -314,16 +346,22 @@ class HwpxOxmlTableCell(SameElement, TableCellFormat):
 
     @property
     def width(self) -> int:
+        """Width of the cell in HWPUNIT (``hp:cellSz``); 0 when the cell has none. Set it with :meth:`set_size`."""
+
         # Reading never writes: a cell without ``hp:cellSz`` reads as 0, as an empty one does.
         size = self.element.find(f"{_HP}cellSz")
         return int(size.get("width", "0")) if size is not None else 0
 
     @property
     def height(self) -> int:
+        """Height of the cell in HWPUNIT (``hp:cellSz``); 0 when the cell has none. Set it with :meth:`set_size`."""
+
         size = self.element.find(f"{_HP}cellSz")
         return int(size.get("height", "0")) if size is not None else 0
 
     def set_size(self, width: int | None = None, height: int | None = None) -> None:
+        """Set the cell's width and/or height in HWPUNIT (``hp:cellSz``); an argument left ``None`` is not changed."""
+
         for argument, value in (("width", width), ("height", height)):
             if value is not None and (isinstance(value, bool) or not isinstance(value, int)):
                 from ..errors import argument_type_error
@@ -342,6 +380,9 @@ class HwpxOxmlTableCell(SameElement, TableCellFormat):
 
     @property
     def text(self) -> str:
+        """The text of the cell: its paragraphs joined with ``"\n"``. Assigning replaces it (the same as
+        ``set_text(value)``)."""
+
         paragraphs = self.paragraphs
         if paragraphs:
             return "\n".join(paragraph.text or "" for paragraph in paragraphs)
@@ -440,11 +481,31 @@ class HwpxOxmlTableCell(SameElement, TableCellFormat):
         preserve_format: bool = True,
         split_paragraphs: bool = False,
     ) -> None:
+        """Replace the cell's text. The same text changes nothing. ``split_paragraphs=True`` makes each line (``"\n"``) a
+        paragraph of the cell; ``preserve_format=False`` puts the text in the default character shape. A table or
+        object inside the cell keeps its own text."""
+
         previous_text = self.text
         sanitized_value = sanitize_keeping_tabs(value)
         if sanitized_value == previous_text and preserve_format:
             return  # the same text changes nothing: paragraphs, runs and line caches stay
+        from ._paragraph_breaks import change_cell_breaks
+        from ._reference_text import apply_changes, plan_cell_edit
+
+        if split_paragraphs and preserve_format and change_cell_breaks(self, sanitized_value):
+            self._wrap_new_content(sanitized_value, previous_text)
+            self.element.set("dirty", "1")
+            self.table.mark_dirty()
+            return
+        reference_edit = plan_cell_edit(self._ensure_sublist(), sanitized_value, split=split_paragraphs)
         self._wrap_new_content(sanitized_value, previous_text)
+        if reference_edit is not None:
+            apply_changes(reference_edit, preserve_format=preserve_format)
+            for paragraph in self.paragraphs:
+                _clear_paragraph_layout_cache(paragraph.element)
+            self.element.set("dirty", "1")
+            self.table.mark_dirty()
+            return
         if split_paragraphs:
             self._set_split_paragraph_text(sanitized_value)
             self._clear_own_layout_caches()
@@ -459,6 +520,7 @@ class HwpxOxmlTableCell(SameElement, TableCellFormat):
         set_text_with_tabs(text_element, sanitized_value)
         for node in own[1:]:
             clear_text_element(node)
+        self._drop_run_level_text_marks()
         self._drop_blank_paragraphs(text_element)
         if not preserve_format:
             current: Any | None = text_element
@@ -469,6 +531,13 @@ class HwpxOxmlTableCell(SameElement, TableCellFormat):
         self._clear_own_layout_caches()
         self.element.set("dirty", "1")
         self.table.mark_dirty()
+
+    def _drop_run_level_text_marks(self) -> None:
+        # A tab or a line break written beside hp:t (not Hancom's form) is part of the old text and
+        # goes with it: the value holds its own, so the cell reads back the text it was given (#1000).
+        for run in self._ensure_sublist().findall(f"{_HP}p/{_HP}run"):  # the cell's own paragraphs only
+            for mark in [child for child in run if _run_text_mark(child) is not None]:
+                run.remove(mark)
 
     def _drop_blank_paragraphs(self, text_element: ET.Element) -> None:
         # As Hancom fills a cell, the value becomes the cell's one paragraph: every
@@ -646,14 +715,20 @@ class HwpxTableGridPosition:
 
     @property
     def is_anchor(self) -> bool:
+        """Whether this position is the cell's own top-left one; ``False`` for a position a merged cell covers."""
+
         return (self.row, self.column) == self.anchor
 
     @property
     def row_span(self) -> int:
+        """Number of rows the cell at this position spans."""
+
         return self.span[0]
 
     @property
     def col_span(self) -> int:
+        """Number of columns the cell at this position spans."""
+
         return self.span[1]
 
 
@@ -675,7 +750,39 @@ class HwpxOxmlTableRow(SameElement, TableRowFormat):
 
 
 class HwpxOxmlTable(SameElement, TableStructureEdits, TableFormat):
-    """Representation of an ``<hp:tbl>`` inline object."""
+    """A table (``<hp:tbl>``). Set it through the names below, not through ``.element``.
+
+    Writing the XML by hand (``table.element.set(...)``) skips what these names do besides setting
+    the value: checking it, keeping related values in step (column widths, cell sizes) and dropping
+    the line layout Hancom would otherwise draw from. A name that is not listed here and is assigned
+    anyway (``table.numberingType = "NONE"``) only makes a Python attribute: the file does not change.
+
+    ==============================  ===========================================================
+    XML you may be looking for      Public name
+    ==============================  ===========================================================
+    ``hp:tbl/@numberingType``       ``table.numbering_type = "NONE"`` (leave it out of the table
+                                    numbering; ``"TABLE"`` counts it)
+    ``hp:sz/@width``                ``table.set_width(width)`` (columns follow);
+                                    ``table.set_column_width(col, width)`` for one column
+    column widths                   ``table.set_column_widths(weights)`` -- **weights, not
+                                    widths**: the table keeps its width and shares it out
+    ``hp:sz/@height``               ``table.set_row_heights([...])`` / ``set_row_height(row, h)``
+                                    in HWPUNIT (``table.height`` is their sum, read-only)
+    ``hp:pos/@treatAsChar``         ``table.treat_as_char = False``
+    ``hp:pos/@horzAlign`` etc.      ``table.set_position(horizontal_alignment="CENTER", ...)`` --
+                                    for a table that is *not* treated as a character. A new
+                                    table is: centre that one with ``table.alignment = "CENTER"``
+    ``hp:tbl/@pageBreak``           ``table.page_split = "CELL"``
+    ``hp:tbl/@repeatHeader``        ``table.repeat_header = True`` and ``set_header_rows(n)``
+    ``hp:tbl/@cellSpacing``         ``table.cell_spacing = 0``
+    ``hp:tbl/@borderFillIDRef``     ``table.set_borders(...)``, ``table.set_shading(...)``
+    ``hp:inMargin``                 ``table.set_in_margins(left=..., right=..., top=..., bottom=...)``
+    ``hp:outMargin``                ``table.set_out_margins(...)``
+    ``hp:caption``                  ``table.set_caption(text)``
+    ==============================  ===========================================================
+
+    Cells: ``table.cell(row, col)`` (see :class:`HwpxOxmlTableCell`).
+    """
 
     #: The section of a table placed right in it (``section.blocks``), which has no paragraph.
     _section: "HwpxOxmlSection | None" = None
@@ -934,6 +1041,8 @@ class HwpxOxmlTable(SameElement, TableStructureEdits, TableFormat):
 
     @property
     def row_count(self) -> int:
+        """Number of rows: the table's ``rowCnt``, or the number of ``hp:tr`` when it does not say."""
+
         value = self.element.get("rowCnt")
         if value is not None and value.isdigit():
             return _table_sizes.declared_count(value)
@@ -941,6 +1050,8 @@ class HwpxOxmlTable(SameElement, TableStructureEdits, TableFormat):
 
     @property
     def column_count(self) -> int:
+        """Number of columns: the table's ``colCnt``, or the number of cells in the first row when it does not say."""
+
         value = self.element.get("colCnt")
         if value is not None and value.isdigit():
             return _table_sizes.declared_count(value)
@@ -1251,6 +1362,13 @@ class HwpxOxmlTable(SameElement, TableStructureEdits, TableFormat):
         self.mark_dirty()
 
     def set_column_widths(self, weights: Sequence[int | float]) -> None:
+        """Share the table's width out among its columns by *weights* -- relative weights, **not**
+        widths in HWPUNIT: the table keeps its width. ``set_column_widths([1, 2])`` on a table 12000
+        wide gives columns 4000 and 8000, and so does ``set_column_widths([2000, 4000])``. One weight
+        for each column. For an absolute width use ``set_column_width(col, width)`` (the table's width
+        changes with it) or ``set_width(width)`` for the whole table. (``set_row_heights`` is different:
+        it takes heights in HWPUNIT.)"""
+
         _table_sizes.set_column_widths(self, weights)
 
     def equalize_column_widths(self) -> None:
@@ -1370,6 +1488,7 @@ class HwpxOxmlTable(SameElement, TableStructureEdits, TableFormat):
         size_element = cell._size_element()
         size_element.set("width", str(col_width))
         size_element.set("height", str(row_height))
+        cell._clear_own_layout_caches()
 
     def _find_split_cell_overlap(
         self,
@@ -1404,7 +1523,7 @@ class HwpxOxmlTable(SameElement, TableStructureEdits, TableFormat):
         for key, value in source_attrs.items():
             if key == "id":
                 continue
-            target.setdefault(key, value)
+            target[key] = value
 
     @staticmethod
     def _build_split_cell_element(
@@ -1544,6 +1663,8 @@ class HwpxOxmlTable(SameElement, TableStructureEdits, TableFormat):
         height_segments = self._split_cell_size_segments(cell.height, span_row)
 
         template_attrs = {key: value for key, value in cell.element.attrib.items()}
+        if "name" in template_attrs:
+            template_attrs["name"] = ""
         preserved_children = [
             deepcopy(child)
             for child in cell.element
@@ -1600,7 +1721,16 @@ class HwpxOxmlTable(SameElement, TableStructureEdits, TableFormat):
         target = self.cell(start_row, start_col)
         addr_row, addr_col = target.address
         if addr_row != start_row or addr_col != start_col:
-            raise ValueError("top-left cell must align with merge starting position")
+            from ..errors import HwpxValueError
+
+            raise HwpxValueError(
+                "top-left cell must align with merge starting position",
+                code="table-merge-range-invalid",
+                context={"start": [start_row, start_col], "end": [end_row, end_col],
+                         "merged_cell_at": [addr_row, addr_col]},
+                suggestion=f"시작 칸 ({start_row}, {start_col})은 ({addr_row}, {addr_col})에서 시작하는 병합 칸의 "
+                "일부입니다. 그 병합 칸의 왼쪽 위에서 시작하거나 먼저 split_merged_cell 로 나누세요.",
+            )
         return target
 
     def _build_element_to_row_map(self) -> dict[ET.Element, ET.Element]:
@@ -1638,7 +1768,16 @@ class HwpxOxmlTable(SameElement, TableStructureEdits, TableFormat):
                     or cell_row + span_row - 1 > end_row
                     or cell_col + span_col - 1 > end_col
                 ):
-                    raise ValueError("Cells to merge must be entirely inside the merge region")
+                    from ..errors import HwpxValueError
+
+                    raise HwpxValueError(
+                        "Cells to merge must be entirely inside the merge region",
+                        code="table-merge-range-invalid",
+                        context={"start": [start_row, start_col], "end": [end_row, end_col],
+                                 "merged_cell_at": [cell_row, cell_col], "merged_cell_span": [span_row, span_col]},
+                        suggestion=f"({cell_row}, {cell_col})의 병합 칸({span_row}행 x {span_col}열)이 범위 밖으로 "
+                        "걸칩니다. 그 칸을 다 담도록 범위를 넓히거나 먼저 split_merged_cell 로 나누세요.",
+                    )
                 if row_index == start_row and cell.element not in width_elements:
                     width_elements.add(cell.element)
                     total_width += cell.width
@@ -1716,6 +1855,11 @@ class HwpxOxmlTable(SameElement, TableStructureEdits, TableFormat):
         if not removal_elements and target.span == (new_row_span, new_col_span):
             return target
 
+        from .table_merge import merged_field_name
+
+        name = merged_field_name(region)
+        if name:
+            target.element.set("name", name)
         self._move_covered_contents(target, region)
         self._remove_merged_cell_elements(removal_elements, element_to_row)
 

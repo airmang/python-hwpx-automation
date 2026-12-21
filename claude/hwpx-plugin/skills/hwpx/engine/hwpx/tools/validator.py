@@ -15,7 +15,7 @@ from lxml import etree
 from ..document import HwpxDocument
 from ..opc.package import HwpxPackage
 from ..opc.relationships import is_linked_file, parse_manifest_relationships
-from ..opc.security import guard_xml_bytes
+from ..opc.xml_utils import parse_untrusted_xml
 from ..oxml import load_schema, parse_header_xml, parse_section_xml
 
 _DEFAULT_SCHEMA_DIR = Path(__file__).resolve().parent / "_schemas"
@@ -44,10 +44,15 @@ _SCHEMA_ERROR = re.compile(r"Element '([^']+)'(?:, attribute '([^']+)')?: (.*)")
 #: Schema violations that documents Hancom opens carry -- its own and python-hwpx output it
 #: accepts: Hancom's practice departing from the 2024 schema, not faults, so not reported.
 #: Each is "<part> | <prefix>:<element>[@attribute]: <kind>", values left out.
+#: Added 2026-12-11 from 26 documents agencies and schools posted that Hancom 2024 opens and saves
+#: again: letter spacing and offset of 100 (above the schema's maximum), the tracked-change shape ids,
+#: ``adjustMarginFromAdjustLineheight``, ``hp:hypen``, a column line of colour ``none``, a picture's
+#: ``thumbnailBinIDRef`` and ``xml:space`` on ``hh:paraHead``.
 _KNOWN_OWPML_DEVIATIONS = frozenset(
     {
         "header | core:fillBrush: element not expected",
         "header | core:img: element not expected",
+        "header | head:adjustMarginFromAdjustLineheight: element not expected",
         "header | head:autoSpacing: element not expected",
         "header | head:binDataList: element not expected",
         "header | head:bold: element not expected",
@@ -59,19 +64,33 @@ _KNOWN_OWPML_DEVIATIONS = frozenset(
         "header | head:italic: element not expected",
         "header | head:leftBorder@color: value not allowed",
         "header | head:leftBorder@type: value not allowed",
+        "header | head:offset@japanese: [facet '…'] The value '…' is greater than the maximum value allowed ('…').",
+        "header | head:offset@other: [facet '…'] The value '…' is greater than the maximum value allowed ('…').",
+        "header | head:offset@symbol: [facet '…'] The value '…' is greater than the maximum value allowed ('…').",
+        "header | head:offset@user: [facet '…'] The value '…' is greater than the maximum value allowed ('…').",
         "header | head:paraHead@level: value not allowed",
         "header | head:paraHead@numFormat: value not allowed",
+        "header | head:paraHead@{http://www.w3.org/XML/1998/namespace}space: attribute not allowed",
         "header | head:paraPr@textDir: attribute not allowed",
         "header | head:rightBorder@color: value not allowed",
         "header | head:rightBorder@type: value not allowed",
         "header | head:shadow@color: value not allowed",
+        "header | head:spacing@hangul: [facet '…'] The value '…' is greater than the maximum value allowed ('…').",
+        "header | head:spacing@hanja: [facet '…'] The value '…' is greater than the maximum value allowed ('…').",
+        "header | head:spacing@japanese: [facet '…'] The value '…' is greater than the maximum value allowed ('…').",
+        "header | head:spacing@latin: [facet '…'] The value '…' is greater than the maximum value allowed ('…').",
+        "header | head:spacing@other: [facet '…'] The value '…' is greater than the maximum value allowed ('…').",
+        "header | head:spacing@symbol: [facet '…'] The value '…' is greater than the maximum value allowed ('…').",
+        "header | head:spacing@user: [facet '…'] The value '…' is greater than the maximum value allowed ('…').",
         "header | head:strikeout: required attribute missing: 'shape'",
         "header | head:strikeout@color: value not allowed",
         "header | head:strikeout@shape: value not allowed",
         "header | head:tabItem: element not expected",
         "header | head:topBorder@color: value not allowed",
         "header | head:topBorder@type: value not allowed",
+        "header | head:trackChange@charshapeID: attribute not allowed",
         "header | head:trackChange@date: value not allowed",
+        "header | head:trackChange@parashapeID: attribute not allowed",
         "header | head:typeInfo: required attribute missing: 'familyType'",
         "header | head:typeInfo@armStyle: value not allowed",
         "header | head:typeInfo@letterform: value not allowed",
@@ -100,6 +119,7 @@ _KNOWN_OWPML_DEVIATIONS = frozenset(
         "section | paragraph:chart@textWrap: attribute not allowed",
         "section | paragraph:chart@zOrder: attribute not allowed",
         "section | paragraph:checkBtn@command: attribute not allowed",
+        "section | paragraph:colLine@color: value not allowed",
         "section | paragraph:comboBox@command: attribute not allowed",
         "section | paragraph:ctrl@charStyleIDRef: attribute not allowed",
         "section | paragraph:drawText: element not expected",
@@ -124,6 +144,7 @@ _KNOWN_OWPML_DEVIATIONS = frozenset(
         "section | paragraph:footer: element not expected",
         "section | paragraph:header: element not expected",
         "section | paragraph:headerApply: element not expected",
+        "section | paragraph:hypen: element not expected",
         "section | paragraph:inMargin: element not expected",
         "section | paragraph:indexmark: missing child",
         "section | paragraph:lineShape@color: value not allowed",
@@ -133,12 +154,14 @@ _KNOWN_OWPML_DEVIATIONS = frozenset(
         "section | paragraph:memogroup: element not expected",
         "section | paragraph:newNum: missing child",
         "section | paragraph:noteLine@color: value not allowed",
+        "section | paragraph:numbering@newNum: value not allowed",
         "section | paragraph:p: missing child",
         "section | paragraph:p: required attribute missing: 'id'",
         "section | paragraph:p@id: value not allowed",
         "section | paragraph:parameters: required attribute missing: 'cnt'",
         "section | paragraph:parameters@count: attribute not allowed",
         "section | paragraph:parameterset: element not expected",
+        "section | paragraph:pic@thumbnailBinIDRef: attribute not allowed",
         "section | paragraph:radioBtn@command: attribute not allowed",
         "section | paragraph:secPr@tabStop: attribute not allowed",
         "section | paragraph:shadow@type: value not allowed",
@@ -199,10 +222,14 @@ class ValidationReport:
 
     @property
     def errors(self) -> tuple[ValidationIssue, ...]:
+        """The issues whose severity is ``"error"``."""
+
         return tuple(issue for issue in self.issues if issue.severity == "error")
 
     @property
     def warnings(self) -> tuple[ValidationIssue, ...]:
+        """The issues whose severity is ``"warning"``."""
+
         return tuple(issue for issue in self.issues if issue.severity == "warning")
 
     @property
@@ -285,8 +312,7 @@ def _owpml_violations(payload: bytes, kind: str) -> list[tuple[str, int | None]]
     for old, new in _OWPML_NAMESPACES:
         payload = payload.replace(old, new)
     try:
-        guard_xml_bytes(payload)  # a part with a DTD is not read here either
-        root = etree.fromstring(payload, etree.XMLParser(huge_tree=True, resolve_entities=False, no_network=True))
+        root = parse_untrusted_xml(payload, part_name=f"{kind} part")
     except (etree.XMLSyntaxError, ValueError):
         return []  # the part cannot be read at all -- reported by the parse check
     for sec_pr in root.iter(f"{_OWPML_PARAGRAPH}secPr"):
@@ -389,6 +415,23 @@ def _manifest_drift_issues(package: HwpxPackage) -> list[ValidationIssue]:
     return issues
 
 
+def _picture_rect_issues(document: HwpxDocument) -> list[ValidationIssue]:
+    """A warning for each picture Hancom draws nowhere for its ``hp:imgRect`` (the error ``validate_package``
+    reports; a warning here until 8.0)."""
+
+    from .package_validator import _picture_rect_problem
+
+    issues: list[ValidationIssue] = []
+    for section in document.oxml.sections:
+        for picture in section.element.iter("{http://www.hancom.co.kr/hwpml/2011/paragraph}pic"):
+            problem = _picture_rect_problem(picture)
+            if problem is not None:
+                issues.append(ValidationIssue(
+                    part_name=section.part_name, message=problem, line=picture.sourceline, severity="warning"
+                ))
+    return issues
+
+
 def validate_document(
     source: str | Path | bytes | BinaryIO | HwpxDocument,
     *,
@@ -452,6 +495,7 @@ def validate_document(
             # is a genuine structural problem, not schema lint: keep it a hard error.
             issues.append(ValidationIssue(part_name=part_name, message=str(exc), severity="error"))
     issues.extend(_manifest_drift_issues(document.package))
+    issues.extend(_picture_rect_issues(document))
 
     return ValidationReport(validated_parts=tuple(validated_parts), issues=tuple(issues))
 

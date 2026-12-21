@@ -55,11 +55,11 @@ from .report import (
 )
 from ..errors import HwpxError, SaveTargetError
 from ..opc.package import judge_document_target
-from ..opc.security import guard_zip_file, is_known_well_formed, open_archive, parse_xml_stdlib, read_member
+from ..opc.security import ArchiveReader, is_known_well_formed, parse_xml_stdlib
 
 PublishMode = Literal["on_pass", "always", "never"]
 
-_XML_SUFFIXES = (".xml", ".rels")
+_XML_SUFFIXES = (".xml", ".rels", ".hpf")
 _XML_NAMES = ("[Content_Types].xml",)
 
 #: The warning a save adds to its report when the stream it wrote to could not be read back, so the
@@ -505,17 +505,16 @@ class SavePipeline:
         """Integrity floor: the archive opens and every XML part parses."""
 
         try:
-            with open_archive(data) as archive:
-                guard_zip_file(archive)
-                names = [info.filename for info in archive.infolist() if not info.is_dir()]
-                for name in names:
+            with ArchiveReader(data) as reader:
+                archive = reader.zipfile
+                for name in reader.names():
                     base = os.path.basename(name)
                     if name.endswith(_XML_SUFFIXES) or base in _XML_NAMES:
                         if is_known_well_formed(archive, name):
                             continue  # the save's package check parsed these same bytes
                         try:
-                            parse_xml_stdlib(read_member(archive, name), part_name=name)
-                        except ET.ParseError as exc:
+                            parse_xml_stdlib(reader.read(name), part_name=name)
+                        except (ET.ParseError, ValueError) as exc:
                             errors.append(
                                 QualityError(
                                     REFERENCE_INTEGRITY_FAILED,
@@ -574,11 +573,12 @@ class SavePipeline:
             finally:
                 if close_after:
                     document.close()
-            if not id_report.ok:
+            # This gate judges what we are about to write: picture data no picture uses is
+            # our own leftover and still fails it, although ``id_report.ok`` (the verdict on
+            # any document) no longer counts it.
+            problems = [*id_report.dangling, *id_report.orphan_bin_data]
+            if problems:
                 ok = False
-                # An orphan BinData asset alone also fails the report; name it
-                # too, or the message ends in nothing.
-                problems = [*id_report.dangling, *id_report.orphan_bin_data]
                 errors.append(
                     QualityError(
                         REFERENCE_INTEGRITY_FAILED,

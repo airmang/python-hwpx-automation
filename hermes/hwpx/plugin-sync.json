@@ -5,30 +5,30 @@
   "files": [
     {
       "source": "SKILL.md",
-      "sourceSha256": "0f225d78a3bc57d9ed94e337f884ba631e0b02d6e19cacb181a46ef83800fa1a",
+      "sourceSha256": "21eb43eb29eb2618661ca04cbbce9a3d3664f1659abb01320e5bf6e9fc60fc31",
       "dest": "plugins/hermes/hwpx/SKILL.md",
-      "destSha256": "dc70dd205d7b9f3a2098ad4bd451197506aa8f0cc7dc90a4e74daf65cb860d58",
+      "destSha256": "6f3b9ff39fa71ba2d9e3f4615368519acc76656671544254b69d44759172bb59",
       "transformed": true
     },
     {
       "source": "README.md",
-      "sourceSha256": "520162e3131b87886654c0430a0a5c05f42928a3f264cf73e9a8c4a7b4bd8469",
+      "sourceSha256": "e66a77bad6b322c4f489e4bbac5ecfc5234107d1ad6fd5bd327db5bfa1334873",
       "dest": "plugins/hermes/hwpx/README.md",
-      "destSha256": "520162e3131b87886654c0430a0a5c05f42928a3f264cf73e9a8c4a7b4bd8469",
+      "destSha256": "e66a77bad6b322c4f489e4bbac5ecfc5234107d1ad6fd5bd327db5bfa1334873",
       "transformed": false
     },
     {
       "source": "CHANGELOG.md",
-      "sourceSha256": "a14cbad633a7c87fbbf0c46d9899f30dd6e06a5e78dc94eb93b67867630b843c",
+      "sourceSha256": "921264b27bd73bf49cb2074eea68c650a0d5616b59c0c17e25b24ad9a2140433",
       "dest": "plugins/hermes/hwpx/CHANGELOG.md",
-      "destSha256": "a14cbad633a7c87fbbf0c46d9899f30dd6e06a5e78dc94eb93b67867630b843c",
+      "destSha256": "921264b27bd73bf49cb2074eea68c650a0d5616b59c0c17e25b24ad9a2140433",
       "transformed": false
     },
     {
       "source": "packaging/product-identity.json",
-      "sourceSha256": "b4a1c599c8f92f9ef481a5e49c9a7d14e361768e8083b115cf10ea5dfb9d5f53",
+      "sourceSha256": "007673e11b3766f8ea05d8bd2cbd2edd452d8361698999fe49e756b9c3e0cb08",
       "dest": "plugins/hermes/hwpx/packaging/product-identity.json",
-      "destSha256": "b4a1c599c8f92f9ef481a5e49c9a7d14e361768e8083b115cf10ea5dfb9d5f53",
+      "destSha256": "007673e11b3766f8ea05d8bd2cbd2edd452d8361698999fe49e756b9c3e0cb08",
       "transformed": false
     },
     {
@@ -40,9 +40,9 @@
     },
     {
       "source": "references/api.md",
-      "sourceSha256": "784c8d0f5ae138795e9d15b6691710d1e90065f8af1335c8ea71f12787ff8abb",
+      "sourceSha256": "ef8895ffb9f98a681a850737107301aee404aa5074b7eadf0dc5bc5062e51b38",
       "dest": "plugins/hermes/hwpx/references/api.md",
-      "destSha256": "784c8d0f5ae138795e9d15b6691710d1e90065f8af1335c8ea71f12787ff8abb",
+      "destSha256": "ef8895ffb9f98a681a850737107301aee404aa5074b7eadf0dc5bc5062e51b38",
       "transformed": false
     },
     {
@@ -159,9 +159,9 @@
     },
     {
       "source": "references/workflows-pii.md",
-      "sourceSha256": "f5bb97f9abaff335119ba77a007529fee5fc14a7e51160dd688297714a1114f7",
+      "sourceSha256": "a47be8b6f0558cc03de0bbfa60e107184dc252a4354c1ad699537f3ef4d9552b",
       "dest": "plugins/hermes/hwpx/references/workflows-pii.md",
-      "destSha256": "f5bb97f9abaff335119ba77a007529fee5fc14a7e51160dd688297714a1114f7",
+      "destSha256": "a47be8b6f0558cc03de0bbfa60e107184dc252a4354c1ad699537f3ef4d9552b",
       "transformed": false
     },
     {
@@ -180,9 +180,9 @@
     },
     {
       "source": "references/workflows-forms.md",
-      "sourceSha256": "ec4f1325917b866ff83c360774c6b6d3d12058006e870d04835adf5acebff4ef",
+      "sourceSha256": "c97fc375382d0cfd99f79649e689f7e16b5918c2b009d58cf8437eaac5c2c52d",
       "dest": "plugins/hermes/hwpx/references/workflows-forms.md",
-      "destSha256": "ec4f1325917b866ff83c360774c6b6d3d12058006e870d04835adf5acebff4ef",
+      "destSha256": "c97fc375382d0cfd99f79649e689f7e16b5918c2b009d58cf8437eaac5c2c52d",
       "transformed": false
     },
     {
@@ -453,9 +453,9 @@
     },
     {
       "source": "packaging/templates/hermes.mcp-install.md",
-      "sourceSha256": "aa7d2a31581797f44564efdf8d9db6e9ab1d6eb39029ea947798d4c3bbcc9850",
+      "sourceSha256": "3cbceb2ae36b4dcae863f82affeb51ff71cf20f8253f321d30e9a064efd9dbdd",
       "dest": "plugins/hermes/hwpx/INSTALL-mcp.md",
-      "destSha256": "ee5458b9656693ffba37a710e7c4fd1cd4189f16208d4c316768f4b78afd753b",
+      "destSha256": "e724b27eb8173c266dd009c903bfe997b88da5e5019f88ef42d1c38f35466965",
       "transformed": true
     }
   ]

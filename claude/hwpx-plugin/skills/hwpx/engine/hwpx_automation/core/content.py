@@ -9,6 +9,7 @@ from typing import Any
 
 from .. import forms
 from ..compat import patch_python_hwpx
+from ..masking import masked_cut
 from ..storage import (
     open_local_document,
     refuse_existing_hwp_overwrite,
@@ -398,7 +399,7 @@ def get_table_map_in_doc(
 def _preview(text: str, limit: int) -> tuple[str, bool]:
     if len(text) <= limit:
         return text, False
-    return text[:limit], True
+    return masked_cut(text, limit), True
 
 
 def _compact_cells(table: Any, limit: int) -> list[dict[str, Any]]:
@@ -459,7 +460,12 @@ def _compact_table_map(
             "cols": entry["cols"],
             "is_empty": entry.get("is_empty", False),
         }
-        for key in ("caption_text", "preceding_paragraph_text", "header_text"):
+        if entry.get("parent") is not None:
+            # The cell a nested table sits in (python-hwpx#896); a body table has none.
+            head["parent"] = dict(entry["parent"])
+        for key in ("caption", "caption_text", "preceding_paragraph_text", "header_text"):
+            # caption is the table's own caption (hp:caption); caption_text is the text before the
+            # table in the same paragraph.
             value, _cut = _preview(str(entry.get(key) or ""), text_preview_chars)
             if value:
                 head[key] = value
@@ -520,6 +526,11 @@ def _compact_table_map(
 def find_cell_by_label_in_doc(doc: HwpxDocument, label_text: str, direction: str = "right") -> dict:
     """라벨 셀 기준으로 대상 셀을 찾는다."""
     return forms.find_cell_by_label(doc, label_text, direction=direction)
+
+
+def find_cell_by_label_occurrence_in_doc(doc: HwpxDocument, selector: str, direction: str = "right") -> dict | None:
+    """``라벨[n]`` 순번 선택자의 대상 셀을 fill_by_path와 같은 순번으로 찾는다."""
+    return forms.find_cell_by_label_occurrence(doc, selector, direction=direction)
 
 
 def fill_by_path_in_doc(doc: HwpxDocument, mappings: dict[str, str]) -> dict:

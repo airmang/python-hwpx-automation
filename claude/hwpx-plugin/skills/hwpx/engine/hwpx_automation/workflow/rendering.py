@@ -160,7 +160,7 @@ class QueueRenderClientV2:
         receipt = self.queue.get(job_id)
         if content_hash not in {item.content_hash for item in receipt.artifacts}:
             raise KeyError(content_hash)
-        return self.queue.content.path_for(content_hash).read_bytes()
+        return self.queue.content.read(content_hash)
 
 
 class NullRenderBackend:

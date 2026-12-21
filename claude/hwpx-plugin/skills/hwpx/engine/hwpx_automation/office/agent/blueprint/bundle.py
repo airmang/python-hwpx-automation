@@ -15,6 +15,8 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import Any
 
+from hwpx.opc.security import ArchiveReader, HwpxSecurityError, ZipGuardLimits
+
 from ..model import AgentContractError
 from .model import (
     ASSET_PATH_PATTERN,
@@ -29,6 +31,16 @@ from .model import (
 
 MANIFEST_PATH = "blueprint.json"
 MAX_BUNDLE_BYTES = MAX_MANIFEST_BYTES + MAX_TOTAL_ASSET_BYTES + 2 * 1024 * 1024
+
+
+def _bundle_limits() -> ZipGuardLimits:
+    """The bundle's limits as the module says now, for core's ArchiveReader."""
+
+    return ZipGuardLimits(
+        max_entries=MAX_ASSETS + 1,
+        max_member_bytes=max(MAX_MANIFEST_BYTES, MAX_ASSET_BYTES),
+        max_total_uncompressed_bytes=MAX_MANIFEST_BYTES + MAX_TOTAL_ASSET_BYTES,
+    )
 MAX_COMPRESSION_RATIO = 100
 
 ALLOWED_MEDIA_TYPES: dict[str, tuple[str, ...]] = {
@@ -194,10 +206,21 @@ def write_blueprint_bundle(
     overwrite: bool = False,
 ) -> BlueprintBundle:
     """Atomically write one deterministic bundle and return its validated view."""
+    from ....workspace import current_workspace_resolver
 
     path = Path(destination)
     if path.suffix.casefold() != ".hwpxbp":
         raise _error("invalid_syntax", "blueprint output must use .hwpxbp", target="output")
+    resolver = current_workspace_resolver()
+    if resolver is not None:
+        guard = resolver.capture_output(path, create_parents=True)
+        if guard.target_existed and not overwrite:
+            raise _error("identity_collision", "blueprint output already exists", target=str(guard.path))
+        data = build_blueprint_bundle(manifest, assets)
+        resolver.atomic_publish_bytes(guard, data)
+        return read_blueprint_bundle(data)
+    if os.path.islink(path):
+        raise _error("invalid_syntax", "blueprint output must not be a symlink", target=str(path))
     if path.exists() and not overwrite:
         raise _error("identity_collision", "blueprint output already exists", target=str(path))
     data = build_blueprint_bundle(manifest, assets)
@@ -208,6 +231,8 @@ def write_blueprint_bundle(
             handle.write(data)
             handle.flush()
             os.fsync(handle.fileno())
+        if os.path.islink(path):
+            raise _error("invalid_syntax", "blueprint output must not be a symlink", target=str(path))
         if path.exists() and not overwrite:
             raise _error("identity_collision", "blueprint output already exists", target=str(path))
         os.replace(temp_name, path)
@@ -220,10 +245,47 @@ def write_blueprint_bundle(
     return read_blueprint_bundle(data)
 
 
+def _read_zip_member_bounded(
+    archive: ArchiveReader,
+    info: zipfile.ZipInfo,
+    limit: int,
+    *,
+    target: str,
+) -> bytes:
+    try:
+        return archive.read(info, limit=limit)
+    except HwpxSecurityError as exc:
+        raise _error("resource_limit", "bundle entry exceeds its byte limit", target=target) from exc
+
+
+def _bundle_bytes(source: str | os.PathLike[str] | bytes) -> bytes:
+    """The bundle's bytes; a file larger than the bundle limit is refused before it is read."""
+
+    if isinstance(source, bytes):
+        return bytes(source)
+    source_path = Path(source)
+    if source_path.stat().st_size > MAX_BUNDLE_BYTES:
+        raise _error("resource_limit", "blueprint bundle exceeds total byte limit")
+    return source_path.read_bytes()
+
+
+def _read_assets_bounded(archive: ArchiveReader, infos: list[zipfile.ZipInfo]) -> dict[str, bytes]:
+    """Read the asset members in order, each within its own limit and all within the total."""
+
+    assets: dict[str, bytes] = {}
+    total = 0
+    for info in infos:
+        limit = min(MAX_ASSET_BYTES, max(0, MAX_TOTAL_ASSET_BYTES - total))
+        payload = _read_zip_member_bounded(archive, info, limit, target=info.filename)
+        total += len(payload)
+        assets[info.filename] = payload
+    return assets
+
+
 def read_blueprint_bundle(source: str | os.PathLike[str] | bytes) -> BlueprintBundle:
     """Validate a complete bundle in memory before returning any materialized data."""
 
-    data = bytes(source) if isinstance(source, bytes) else Path(source).read_bytes()
+    data = _bundle_bytes(source)
     if len(data) > MAX_BUNDLE_BYTES:
         raise _error("resource_limit", "blueprint bundle exceeds total byte limit")
     try:
@@ -236,14 +298,23 @@ def read_blueprint_bundle(source: str | os.PathLike[str] | bytes) -> BlueprintBu
                 raise _error("invariant_violation", "bundle must contain exactly one blueprint.json")
             if len(infos) > MAX_ASSETS + 1:
                 raise _error("resource_limit", "bundle entry count exceeds limit")
+            info_by_name: dict[str, zipfile.ZipInfo] = {}
             for info in infos:
                 _validate_zip_info(info)
+                info_by_name[info.filename] = info
             if sum(info.file_size for info in infos if info.filename != MANIFEST_PATH) > MAX_TOTAL_ASSET_BYTES:
                 raise _error("resource_limit", "bundle assets exceed total byte limit", target="resources")
-            manifest_data = archive.read(MANIFEST_PATH)
+            # The central directory passed the bundle's own checks; every member is now read through
+            # core's ArchiveReader, under the bundle's limits and one running total.
+            try:
+                reader = ArchiveReader(archive, limits=_bundle_limits())
+            except HwpxSecurityError as exc:
+                raise _error("resource_limit", "bundle archive is refused by the ZIP guard") from exc
+            manifest_data = _read_zip_member_bounded(
+                reader, info_by_name[MANIFEST_PATH], MAX_MANIFEST_BYTES, target=MANIFEST_PATH
+            )
             manifest = validate_blueprint_manifest(_json_without_duplicate_keys(manifest_data))
-            asset_names = sorted(name for name in names if name != MANIFEST_PATH)
-            assets = {name: archive.read(name) for name in asset_names}
+            assets = _read_assets_bounded(reader, [info_by_name[name] for name in sorted(names) if name != MANIFEST_PATH])
     except AgentContractError:
         raise
     except (OSError, zipfile.BadZipFile, zipfile.LargeZipFile, RuntimeError) as exc:

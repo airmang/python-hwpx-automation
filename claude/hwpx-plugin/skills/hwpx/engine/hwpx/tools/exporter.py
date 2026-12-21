@@ -12,14 +12,11 @@ from __future__ import annotations
 
 from collections.abc import Callable
 
-import io
 import re
-import zlib
 from typing import TYPE_CHECKING
 from xml.etree import ElementTree as ET
-from zipfile import BadZipFile, ZipFile
 
-from ..opc.security import guard_zip_file, parse_xml_stdlib, read_member
+from ..opc.security import ArchiveReader, parse_xml_stdlib
 from ..oxml._document_primitives import _text_element_content
 from ..oxml.note_authoring import note_numbers
 from ..oxml.paragraph_heading import paragraph_heading
@@ -50,7 +47,7 @@ _NOT_BODY_TAGS = frozenset(
     for name in ("header", "footer", "footNote", "endNote", "fieldBegin", "hiddenComment")
 )
 
-_SECTION_RE = re.compile(r"^Contents/section\d+\.xml$")
+_SECTION_RE = re.compile(r"^Contents/section(\d+)\.xml$")
 
 #: Placed blocks whose own paragraphs are exported in place: text boxes and captions.
 _PARAGRAPH_BLOCKS = frozenset((f"{_HP}drawText", f"{_HP}caption"))
@@ -59,10 +56,9 @@ _PARAGRAPH_BLOCKS = frozenset((f"{_HP}drawText", f"{_HP}caption"))
 def _header_xml(source: HwpxDocument | bytes) -> ET.Element | None:
     """The document's ``header.xml`` root (styles, numberings, bullets), if it has one."""
     if isinstance(source, bytes):
-        with ZipFile(io.BytesIO(source)) as zf:
-            guard_zip_file(zf)
+        with ArchiveReader(source) as zf:
             name = "Contents/header.xml"
-            return parse_xml_stdlib(read_member(zf, name), part_name=name) if name in zf.namelist() else None
+            return parse_xml_stdlib(zf.read(name), part_name=name) if name in zf else None
     headers = source._root.headers
     return headers[0].element if headers else None
 
@@ -74,6 +70,8 @@ _ROMAN = ((1000, "M"), (900, "CM"), (500, "D"), (400, "CD"), (100, "C"), (90, "X
 
 
 def _roman(value: int) -> str:
+    if value <= 0 or value > 3999:
+        return str(value)
     out = ""
     for amount, symbol in _ROMAN:
         count, value = divmod(value, amount)
@@ -131,7 +129,8 @@ class _ListLabels:
     """Hancom's labels of numbered, outline and bullet paragraphs, counted in reading order.
 
     Each numbering keeps one counter per level. A paragraph at level L counts level L up
-    (from the level's ``start``) and resets the deeper levels; levels skipped on the way
+    (from the level's ``start``; a start of 0 or none is 1, and level 1 then takes the
+    numbering's own ``start`` when that is not 0) and resets the deeper levels; levels skipped on the way
     down count at their start value. The label is the level's ``hh:paraHead`` text with
     ``^k`` replaced by level k's counter in level k's number format, and ``^N`` by the
     counters of levels 1 to L in digits, each followed by a dot (``1.2.``). A numbering
@@ -153,7 +152,10 @@ class _ListLabels:
             heads = self._numberings.setdefault(numbering.get("id") or "", {})
             for head in numbering.iter(f"{_HH}paraHead"):
                 level = _int_attribute(head, "level") or 1
-                heads[level] = (head.text or "", head.get("numFormat") or "DIGIT", _int_attribute(head, "start") or 1)
+                # Hancom never draws a list from 0: a level whose start is 0 or missing starts at 1,
+                # and level 1 at the numbering's own start when that is not 0.
+                start = _int_attribute(head, "start") or (_int_attribute(numbering, "start") if level == 1 else 0) or 1
+                heads[level] = (head.text or "", head.get("numFormat") or "DIGIT", start)
         for bullet in header.iter(f"{_HH}bullet"):
             self._bullets[bullet.get("id") or ""] = bullet.get("char") or ""
         for para_pr in header.iter(f"{_HH}paraPr"):
@@ -179,6 +181,10 @@ class _ListLabels:
         return heading[0] if heading is not None else None
 
     def _number_label(self, numbering: str, level: int) -> str:
+        if level < 1:
+            level = 1
+        elif level > 10:
+            level = 10
         heads = self._numberings.get(numbering)
         if heads is None and numbering:
             heads = {k: ("^N", "DIGIT", 1) for k in range(1, max(level, 10) + 1)}
@@ -240,7 +246,8 @@ def _note_label(value: int, number_format: ET.Element | None) -> str:
         return f"{value})"
     kind = number_format.get("type", "DIGIT")
     if kind == "USER_CHAR":
-        text = (number_format.get("userChar") or "") * max(value, 0)
+        user_char = (number_format.get("userChar") or "")[:16]
+        text = user_char * min(max(value, 0), 64)
     else:
         text = _number_text(value, kind) if kind in _NUMBER_FORMATS else str(value)
     return f"{number_format.get('prefixChar', '')}{text}{number_format.get('suffixChar', '')}"
@@ -322,23 +329,15 @@ def _labelled(text: str, label: str) -> str:
 def _section_xmls(source: HwpxDocument | bytes) -> list[ET.Element]:
     """Return a list of section root elements from *source*."""
     if isinstance(source, bytes):
-        from .text_extractor import give_archive_code
-
-        try:
-            archive = ZipFile(io.BytesIO(source))
-        except BadZipFile as error:  # a .hwp, a cut file: the same error, with a code (#811)
-            give_archive_code(error, source)
-            raise
-        with archive as zf:
-            guard_zip_file(zf)
-            names = sorted(n for n in zf.namelist() if _SECTION_RE.match(n))
+        with ArchiveReader(source) as zf:
+            # By section number: section10 comes after section9, not after section1.
+            names = sorted(
+                (n for n in zf.names() if _SECTION_RE.match(n)),
+                key=lambda n: int(_SECTION_RE.match(n).group(1)),
+            )
             sections = []
             for name in names:
-                try:
-                    data = read_member(zf, name)
-                except (BadZipFile, zlib.error, EOFError) as error:
-                    give_archive_code(error)
-                    raise
+                data = zf.read(name)
                 sections.append(parse_xml_stdlib(data, part_name=name))
             return sections
     return [sec.element for sec in source._root.sections]
@@ -583,6 +582,8 @@ def _table_grid_text(
     the previous cell of its row), and the grid is as wide as the widest row,
     so no cell is dropped. The positions a merged cell covers stay empty.
     """
+    from ..oxml.table_sizes import MAX_CELL_SPAN, _grid_too_large, check_grid
+
     placed: dict[tuple[int, int], str] = {}
     width = 0
     for row_index, tr in enumerate(tbl.findall(f"{_HP}tr")):
@@ -593,17 +594,30 @@ def _table_grid_text(
             col_addr = _int_attribute(address, "colAddr")
             if row_addr is None or col_addr is None or row_addr < 0 or col_addr < 0:
                 row_addr, col_addr = row_index, column
+            if row_addr >= MAX_CELL_SPAN or col_addr >= MAX_CELL_SPAN:
+                raise _grid_too_large(row_addr + 1, col_addr + 1)
             while (row_addr, col_addr) in placed:
                 col_addr += 1
+                if col_addr >= MAX_CELL_SPAN:
+                    raise _grid_too_large(row_addr + 1, col_addr + 1)
             placed[(row_addr, col_addr)] = _cell_text(
                 tc, tab_token=tab_token, masking_policy=masking_policy, labels=labels, notes=notes
             )
-            span = _int_attribute(tc.find(f"{_HP}cellSpan"), "colSpan")
-            column = col_addr + max(span or 1, 1)
+            cell_span = tc.find(f"{_HP}cellSpan")
+            row_span = _int_attribute(cell_span, "rowSpan")
+            col_span = _int_attribute(cell_span, "colSpan")
+            if (row_span is not None and row_span > MAX_CELL_SPAN) or (
+                col_span is not None and col_span > MAX_CELL_SPAN
+            ):
+                raise _grid_too_large(row_span or 1, col_span or 1)
+            column = col_addr + max(col_span or 1, 1)
+            if column > MAX_CELL_SPAN:
+                raise _grid_too_large(row_addr + 1, column)
             width = max(width, column)
     if not placed:
         return []
     height = max(row for row, _ in placed) + 1
+    check_grid(height, width)
     return [[placed.get((row, col), "") for col in range(width)] for row in range(height)]
 
 
@@ -852,36 +866,54 @@ _INLINE_ATOMS = frozenset({"tab", "lineBreak", "nbSpace", "fwSpace", "hyphen"})
 
 
 def _without_tracked_deletions(section: ET.Element) -> ET.Element:
-    """A copy of *section* without the text deleted with change tracking: what lies between a
-    ``hp:deleteBegin`` and its ``hp:deleteEnd`` (in one run, across runs or across paragraphs). Tables and
-    other objects in a deleted stretch stay, their text goes with it; the section itself is not touched."""
+    """A copy of *section* as it reads once its tracked deletions are accepted; the section itself is
+    not touched. The rule is that of ``doc.tracking.accept()``, which is how Hangul 2024 reads the marks
+    (measured, #1021): a ``hp:deleteBegin`` pairs with the first ``hp:deleteEnd`` after it in the same
+    paragraph with the same ``Id``, what lies between them goes, and an end with ``paraend="1"`` takes
+    the paragraph break too, so the next paragraph joins in. A mark that pairs with nothing deletes
+    nothing."""
 
     import copy
 
+    from .._document.tracked import _cut_between, _end_of, _merge_with_next, _own_marks
+
     root = copy.deepcopy(section)
-    open_changes: set[str] = set()
+    delete_begin = f"{_HP}deleteBegin"
 
-    def walk(element: ET.Element) -> None:
-        if open_changes:
-            element.text = None
-        for child in list(element):
-            name = child.tag.rsplit("}", 1)[-1] if isinstance(child.tag, str) else ""
-            key = child.get("TcId") or child.get("Id") or ""
-            if name == "deleteBegin":
-                open_changes.add(key)
-            elif name == "deleteEnd":
-                open_changes.discard(key)
-                if not key:
-                    open_changes.clear()
-            elif open_changes and name in _INLINE_ATOMS:
-                element.remove(child)  # a deleted tab or line break; its tail is deleted text too
-                continue
+    def drop_mark(parent: ET.Element, mark: ET.Element) -> None:
+        children = list(parent)
+        index = next(i for i, child in enumerate(children) if child is mark)
+        if mark.tail:
+            if index:
+                children[index - 1].tail = (children[index - 1].tail or "") + mark.tail
             else:
-                walk(child)
-            if open_changes:
-                child.tail = None
+                parent.text = (parent.text or "") + mark.tail
+        parent.remove(mark)
 
-    walk(root)
+    def resolve(paragraph: ET.Element, parent: ET.Element) -> bool:
+        """Cut the paired deletions of *paragraph*; whether it is still in *parent* afterwards."""
+
+        while True:
+            pair = next(
+                ((holder, mark, end) for holder, mark in _own_marks(paragraph)
+                 if mark.tag == delete_begin and (end := _end_of(paragraph, mark)) is not None),
+                None,
+            )
+            if pair is None:
+                return True
+            holder, begin, end = pair
+            joins = end.get("paraend") == "1"
+            _cut_between(paragraph, begin, end)
+            for owner, mark in _own_marks(paragraph):
+                if mark is begin or mark is end:
+                    drop_mark(owner, mark)
+            if joins and _merge_with_next(paragraph, parent) and not any(child is paragraph for child in parent):
+                return False
+
+    for parent in list(root.iter()):
+        for paragraph in [child for child in parent if child.tag == f"{_HP}p"]:
+            if any(child is paragraph for child in parent):  # not joined into the one before it
+                resolve(paragraph, parent)
     return root
 
 

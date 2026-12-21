@@ -13,6 +13,7 @@ import stat
 import sys
 import tempfile
 from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass, replace
 from functools import lru_cache
 from pathlib import Path, PurePath, PureWindowsPath
@@ -490,8 +491,17 @@ class WorkspaceResolver:
         must_exist: bool = True,
     ) -> Path:
         candidate = self._candidate(value)
+        # Inside a root or not is judged before whether the file exists: a path outside the roots is
+        # refused the same way whether or not something is there, so no caller learns which.
+        self._inside_roots(self._resolved(candidate, strict=False))
+        if not must_exist:
+            return self._resolved(candidate, strict=False)
+        return self._inside_roots(self._resolved(candidate, strict=True))
+
+    @staticmethod
+    def _resolved(candidate: Path, *, strict: bool) -> Path:
         try:
-            resolved = candidate.resolve(strict=must_exist)
+            return candidate.resolve(strict=strict)
         except FileNotFoundError:
             raise
         except OSError as exc:
@@ -501,6 +511,7 @@ class WorkspaceResolver:
                 reason="resolution_failed",
             ) from exc
 
+    def _inside_roots(self, resolved: Path) -> Path:
         if self._authorized_root(resolved) is None:
             raise WorkspacePathError(
                 "path is outside the authorized HWPX workspace roots",
@@ -2035,6 +2046,48 @@ class PublishReceipt:
     publication: WorkspaceOutputGuard | None = None
 
 
+_ACTIVE_WORKSPACE_RESOLVER: ContextVar[WorkspaceResolver | None] = ContextVar(
+    "hwpx_active_workspace_resolver", default=None
+)
+
+
+def current_workspace_resolver() -> WorkspaceResolver | None:
+    """Return the active request-scoped workspace resolver, if any."""
+
+    return _ACTIVE_WORKSPACE_RESOLVER.get()
+
+
+@contextmanager
+def active_workspace_resolver(resolver: WorkspaceResolver) -> Iterator[None]:
+    """Bind *resolver* for downstream helpers that preserve a frozen signature."""
+
+    token = _ACTIVE_WORKSPACE_RESOLVER.set(resolver)
+    try:
+        yield
+    finally:
+        _ACTIVE_WORKSPACE_RESOLVER.reset(token)
+
+
+def guard_workspace_output(storage: Any, target: Path) -> Path:
+    """Bind *target* to an authorized symlink-free parent when local storage supports guards."""
+
+    if hasattr(storage, "capture_output_guard"):
+        return storage.capture_output_guard(target, create_parents=True).path
+    return target
+
+
+def publish_workspace_artifact(storage: Any, target: Path, data: bytes) -> Path:
+    """Publish non-document artifact bytes atomically through the storage output guard."""
+
+    if hasattr(storage, "capture_output_guard") and hasattr(storage, "atomic_publish_bytes"):
+        guard = storage.capture_output_guard(target, create_parents=True)
+        storage.atomic_publish_bytes(guard, data)
+        return guard.path
+    target.parent.mkdir(parents=True, exist_ok=True)
+    replace_file_bytes(target, data)
+    return target
+
+
 def publish_document_bytes(
     target: str | os.PathLike[str],
     data: bytes,
@@ -2068,6 +2121,8 @@ def publish_document_bytes(
     refuse_existing_hwp_overwrite(path)
     if if_exists not in {"backup", "refuse", "replace"}:
         raise ValueError(f"unknown if_exists policy: {if_exists!r}")
+    if guard is None and resolver is None:
+        resolver = current_workspace_resolver()
     if guard is None and resolver is not None:
         guard = resolver.capture_output(path, create_parents=create_parents)
         path = guard.path

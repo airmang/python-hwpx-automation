@@ -52,7 +52,7 @@ primitive 도구는 workflow가 지원하지 않는 전문 작업 또는 진단�
 ## 시작 체크
 
 HWPX MCP 도구가 보이지 않거나 서버 연결이 실패했으면(예: `CONNECTION_CLOSED`) 먼저 원인을 확인한다.
-Claude Code 번들은 `uv run --frozen`으로 서버를 띄우므로 `uv`가 없으면 서버가 시작되지 않는다.
+Claude Code 번들은 `uv`로 서버를 띄우므로 `uv`가 없으면 서버가 시작되지 않는다.
 `uv --version`으로 확인하고, 없으면 사용자에게 패키지 관리자로 설치하도록 안내한 뒤(macOS: `brew install uv`,
 Windows: `winget install --id=astral-sh.uv -e`, 그 밖에는 https://docs.astral.sh/uv/getting-started/installation/)
 호스트 앱을 다시 시작하라고 한다. 내려받은 스크립트를 셸로 바로 실행하는 설치 명령은 안내하지 않는다. 사용자 동의 없이 설치 명령을 실행하지 않는다. `uv`가 있는데도 실패하면
@@ -67,11 +67,13 @@ MCP 서버가 연결되어 있으면 작업 전에 `mcp_server_health()`를 호�
 Codex: `codex plugin marketplace upgrade && codex plugin add hwpx-plugin@hwpx`. 그래도 같으면 stale
 모든 HWPX MCP 서버를 종료한 뒤 관리 런타임을 점검한다. 실행 중 환경을 삭제하지 않는다.
 응답에 `stackUpdate`가 있으면 세션당 한 번만 본다.
-`stackUpdate.pluginBundle.latestKnown`이 `installed`보다 높으면 위 호스트별 갱신 명령을 사용자에게
+`stackUpdate.pluginBundle.latestKnown`이 `installed`보다 높거나 `stackUpdate.bundleBehind`가 있으면
+(번들의 작업 안내가 실행 중인 엔진보다 오래됨) 위 호스트별 갱신 명령을 사용자에게
 **한 번** 안내하고 작업을 계속한다. `stackUpdate.lastError`는 런타임 자동 갱신이 마지막에 실패했다는
 기록이지 작업 차단 사유가 아니다 — 보고만 한다. 런타임(`python-hwpx`·`python-hwpx-automation`)은
-Codex 관리 런처가 시작 시 점검 간격(기본 24시간)이 지났으면 갱신을 시도한다. Claude Code 번들은
-`server/uv.lock`에 고정한 조합만 쓰며, 새 엔진은 플러그인 업데이트로 들어온다.
+Codex 관리 런처와 Claude Code 번들 런처(`scripts/hwpx_launch.py`)가 시작 시 점검 간격(기본 24시간)이
+지났으면 같은 메이저 안의 새 조합을 뒤에서 받아 두고, 다음 시작부터 쓴다. Claude Code 번들을
+`HWPX_STACK_CHANNEL=verified`로 띄우면 `server/uv.lock`에 고정한 조합만 쓴다.
 `runtime.restartRequired`가 참이면 새 환경은 준비됐지만 현재 서버에는 아직 적용되지 않았으므로
 새 호스트 세션에서 사용된다고 안내한다. `verified` 채널은 고정이며 OpenClaw·Hermes 직접 설치(`uv tool`)는 `uv tool upgrade`로 수동 갱신한다.
 단위는 인간 단위다: 글자 크기 pt, 줄간격 %, 들여쓰기 mm, 문단 간격 pt, 용지/여백 mm.

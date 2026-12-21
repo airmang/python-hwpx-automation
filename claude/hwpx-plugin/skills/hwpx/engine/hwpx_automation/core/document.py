@@ -4,14 +4,14 @@ from io import BytesIO
 from pathlib import Path
 from typing import Any
 
-from ..configuration import env_value
+from ..configuration import auto_backup_enabled
 from ..storage import LocalDocumentStorage, open_local_document
 from ..upstream import HwpxDocument, blank_document_template_bytes, date_new_document, open_document
 
 
 def _local_storage() -> LocalDocumentStorage:
     return LocalDocumentStorage(
-        auto_backup=env_value("AUTOBACKUP", "1") == "1",
+        auto_backup=auto_backup_enabled(),
     )
 
 

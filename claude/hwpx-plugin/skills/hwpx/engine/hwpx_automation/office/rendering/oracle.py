@@ -47,6 +47,7 @@ import tempfile
 import threading
 import time
 import zipfile
+import zlib
 from collections.abc import Callable, Iterator
 from contextlib import ExitStack, contextmanager
 from importlib import resources
@@ -54,6 +55,7 @@ from pathlib import Path
 
 import hwpx_automation.office.rendering.detectors as detectors
 import hwpx_automation.office.rendering.diff as diff
+from hwpx.opc.security import ArchiveReader, HwpxSecurityError
 from hwpx.quality.rendering import EditMask, VisualReport
 from hwpx_automation.configuration import windows_powershell
 from hwpx_automation.workspace import keeping_replaced_output
@@ -105,8 +107,65 @@ _MAC_PROBE_CACHE: dict[str, bool] = {}
 _BUDGET_ENV = "HWPX_ORACLE_BUDGET_SECONDS"
 # How the Windows backend writes its Hancom's start time (UTC, round-trip "o").
 _ISO_INSTANT = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,7})?(Z|[+-]\d{2}:\d{2})?")
+# The name the Windows backend makes for one run and starts its Hancom under.
+_RUN_TOKEN = re.compile(r"hwpx-[0-9a-f]{32}")
 # Upper bound for ending a timed-out render's own Hancom.
 _END_HANCOM_TIMEOUT = 30.0
+
+
+def _end_own_hancom(pid_path: str | Path, *, powershell: str) -> None:
+    """End the Hancom a timed-out or aborted backend run started, if it still runs.
+
+    The backend records its own automation process (PID and UTC start time)
+    as soon as it has started it. The process is ended only while both still
+    match, so a reused PID or a Hancom the user opened is never touched.
+
+    Just before starting it the backend records a name made for that one run,
+    which it also puts at the end of the command line it starts Hancom with. A
+    run cut off between the two leaves only that name: then the Hancom whose
+    command line ends with it is ended. No other process carries it, so a
+    Hancom that another run, another program or the user started is never a candidate,
+    whether or not this run got as far as starting its own. Without a record
+    nothing is ended.
+    """
+
+    try:
+        with open(pid_path, encoding="utf-8-sig") as handle:
+            record = json.load(handle)
+    except (OSError, ValueError):
+        return
+    if not isinstance(record, dict):
+        return
+    if "pid" in record:
+        try:
+            pid = int(record["pid"])
+            started = str(record["started"])
+        except (ValueError, KeyError, TypeError):
+            return
+        if pid <= 0 or not _ISO_INSTANT.fullmatch(started):
+            return
+        script = (
+            f"$p = Get-Process -Id {pid} -ErrorAction SilentlyContinue; "
+            f"if ($p -and $p.ProcessName -eq 'Hwp' -and "
+            f"$p.StartTime.ToUniversalTime().ToString('o') -eq '{started}') "
+            f"{{ Stop-Process -Id {pid} -Force }}"
+        )
+    else:
+        token = record.get("token")
+        if not isinstance(token, str) or not _RUN_TOKEN.fullmatch(token):
+            return
+        script = (
+            "$mine = @(Get-CimInstance Win32_Process | Where-Object { "
+            f"$_.Name -eq 'Hwp.exe' -and ([string]$_.CommandLine).EndsWith(' -hwpxrun:{token}') }}); "
+            "foreach ($one in $mine) { Stop-Process -Id $one.ProcessId -Force }"
+        )
+    try:
+        subprocess.run(
+            [powershell, "-NoProfile", "-NonInteractive", "-Command", script],
+            capture_output=True, timeout=_END_HANCOM_TIMEOUT, check=False,
+        )
+    except (subprocess.TimeoutExpired, OSError):
+        pass
 
 
 def structural_only() -> bool:
@@ -166,11 +225,34 @@ def _complete_package(path: str) -> bool:
     """True when ``path`` is a readable package whose first entry is ``mimetype``."""
 
     try:
-        with zipfile.ZipFile(path) as package:
-            names = package.namelist()
-            return bool(names) and names[0] == "mimetype" and package.testzip() is None
-    except (OSError, zipfile.BadZipFile):
+        # every member inflated to its end (CRC checked) under core's one ZIP budget
+        with ArchiveReader(path) as package:
+            names = package.zipfile.namelist()
+            if not names or names[0] != "mimetype":
+                return False
+            for info in package.infos():
+                package.verify(info)
+            return True
+    except (OSError, zipfile.BadZipFile, zlib.error, EOFError, HwpxSecurityError):
         return False
+
+
+def _complete_pdf(path: str) -> bool:
+    """True when ``path`` starts with the PDF header and ends with ``%%EOF``.
+
+    A PDF the printer stopped writing midway has no end marker; it must not
+    replace an existing output.
+    """
+
+    try:
+        with open(path, "rb") as handle:
+            head = handle.read(5)
+            size = handle.seek(0, os.SEEK_END)
+            handle.seek(max(0, size - 1024))
+            tail = handle.read()
+    except OSError:
+        return False
+    return head == b"%PDF-" and tail.rstrip().endswith(b"%%EOF")
 
 
 def _unchanged(path: str, before: os.stat_result) -> bool:
@@ -338,7 +420,10 @@ def _windows_user() -> str:
 def _gui_lock_path() -> Path:
     """The per-user lock serializing the shared Hancom desktop across processes.
 
-    macOS: ``$TMPDIR/hwpx-hancom-gui-<uid>.lock``. Windows:
+    macOS: ``hwpx-hancom-gui-<uid>.lock`` in the user's own temporary folder as the
+    system names it (``confstr(_CS_DARWIN_USER_TEMP_DIR)``), never as ``$TMPDIR``
+    says: a process started with another ``TMPDIR`` (a sandboxed host, a launch
+    agent, a test) must still meet the others on the same file. Windows:
     ``%LOCALAPPDATA%\\hwpx-automation\\hwpx-hancom-gui-<user>.lock`` (the user
     temporary folder when ``LOCALAPPDATA`` is not an existing folder), so a
     process with its own ``TEMP`` still meets the others on the same file.
@@ -351,7 +436,42 @@ def _gui_lock_path() -> Path:
         else:
             folder = Path(tempfile.gettempdir())
         return folder / f"hwpx-hancom-gui-{_windows_user()}.lock"
-    return Path(tempfile.gettempdir()) / f"hwpx-hancom-gui-{os.getuid()}.lock"
+    return _user_temp_folder() / f"hwpx-hancom-gui-{os.getuid()}.lock"
+
+
+#: ``_CS_DARWIN_USER_TEMP_DIR`` from <unistd.h>; Python does not name it.
+_CS_DARWIN_USER_TEMP_DIR = 65537
+
+
+def _user_temp_folder() -> Path:
+    """This user's temporary folder as the system names it, whatever ``TMPDIR`` says."""
+
+    if sys.platform == "darwin":
+        try:
+            folder = os.confstr(_CS_DARWIN_USER_TEMP_DIR)
+        except (OSError, ValueError):
+            folder = None
+        if folder and os.path.isdir(folder):
+            return Path(folder)
+    return Path(tempfile.gettempdir())
+
+
+def _run_com_script(cmd: list[str], *, pid_path: str, timeout: float, powershell: str) -> bool:
+    """Run one Hancom COM PowerShell script that records its own Hancom at *pid_path*.
+
+    Every Windows COM run goes through here. True when the script finished. On a timeout the
+    script is gone but its Hancom (a COM server, not a child of the script) still runs, often with
+    a dialog open: that one process, and only it, is ended. False when it timed out or could not
+    start."""
+
+    try:
+        subprocess.run([*cmd, "-PidPath", pid_path], capture_output=True, timeout=timeout, check=False)
+    except subprocess.TimeoutExpired:
+        _end_own_hancom(pid_path, powershell=powershell)
+        return False
+    except OSError:
+        return False
+    return True
 
 
 class HancomBusy(TimeoutError):
@@ -362,6 +482,7 @@ class HancomBusy(TimeoutError):
     """
 
     worker_reason = "MAC_GUI_BUSY"
+    worker_retryable = True
 
 
 def _busy(wait: float) -> HancomBusy:
@@ -575,6 +696,12 @@ class WindowsComOracle(RenderBackend):
     :meth:`available` returns ``False`` and the engine degrades to structural
     checks instead of crashing. A fake oracle with ``available() -> False`` is
     the supported way to exercise the degrade path in tests.
+
+    ``markpen`` decides whether highlighter (``hp:markpen``) is drawn. ``None``
+    keeps ``SaveAs(..., "PDF")``, which draws it only when the user's Hancom print
+    setting has the highlighter option on, so the PDF depends on that PC.
+    ``True``/``False`` print to the "Hancom PDF" printer with that option set,
+    the same on every PC (observed on Hangul 2024 13.0.0.653).
     """
 
     def __init__(
@@ -584,10 +711,12 @@ class WindowsComOracle(RenderBackend):
         timeout: float = 300.0,
         dpi: int = 150,
         budget_seconds: float | None = None,
+        markpen: bool | None = None,
     ) -> None:
         self._powershell = windows_powershell(powershell)
         self.timeout = timeout
         self.dpi = dpi
+        self.markpen = markpen
         # Single externally-propagated deadline: every subprocess timeout in
         # one public call is clamped so the whole call fits this budget.
         self.budget_seconds = budget_seconds
@@ -628,8 +757,9 @@ class WindowsComOracle(RenderBackend):
         Hancom asks the user to approve each automated open or save of a file
         outside the user's temporary folder, and nobody answers that prompt
         here. So every source is copied into a private temporary folder, its
-        PDF is written next to the copy, and only a finished PDF is moved to
-        ``out_pdf``. A failed render leaves an existing ``out_pdf`` as it was.
+        PDF is written next to the copy, and only a finished PDF (PDF header,
+        ``%%EOF`` at the end) is moved to ``out_pdf``. A failed or unfinished
+        render leaves an existing ``out_pdf`` as it was.
         """
 
         result: dict[str, str | None] = {src: None for src, _ in pairs}
@@ -645,12 +775,17 @@ class WindowsComOracle(RenderBackend):
             staged = self._stage_jobs(pairs, tmp)
             if not staged:
                 return result
-            jobs = [{"src": job_src, "pdf": job_pdf} for _src, job_src, job_pdf, _out in staged]
+            jobs: list[dict[str, object]] = [
+                {"src": job_src, "pdf": job_pdf} for _src, job_src, job_pdf, _out in staged
+            ]
+            if self.markpen is not None:
+                for job in jobs:
+                    job["markpen"] = int(self.markpen)
             entries = self._run_jobs(jobs, tmp, run_timeout)
             if entries is None:
                 return result
             for (src, _job_src, job_pdf, out_pdf), entry in zip(staged, entries):
-                if not (isinstance(entry, dict) and entry.get("saved") and os.path.exists(job_pdf)):
+                if not (isinstance(entry, dict) and entry.get("saved") and _complete_pdf(job_pdf)):
                     continue
                 try:
                     _promote_file(job_pdf, out_pdf)
@@ -662,7 +797,7 @@ class WindowsComOracle(RenderBackend):
             shutil.rmtree(tmp, ignore_errors=True)
 
     def _run_jobs(
-        self, jobs: list[dict[str, str]], tmp: str, run_timeout: float
+        self, jobs: list[dict[str, object]], tmp: str, run_timeout: float
     ) -> list[object] | None:
         """Run the COM backend over ``jobs`` in one Hancom session.
 
@@ -687,19 +822,9 @@ class WindowsComOracle(RenderBackend):
             cmd = [
                 self._powershell, "-NoProfile", "-NonInteractive",
                 "-ExecutionPolicy", "Bypass", "-File", str(ps1),
-                "-Jobs", jobs_path, "-ResultPath", res_path, "-PidPath", pid_path,
+                "-Jobs", jobs_path, "-ResultPath", res_path,
             ]
-            try:
-                subprocess.run(
-                    cmd, capture_output=True, timeout=left,
-                    check=False,
-                )
-            except subprocess.TimeoutExpired:
-                # Hancom is a COM server, not a child of the script: ending
-                # the script leaves it running, often with a dialog open.
-                self._end_own_hancom(pid_path)
-                return None
-            except OSError:
+            if not _run_com_script(cmd, pid_path=pid_path, timeout=left, powershell=self._powershell):
                 return None
 
         if not os.path.exists(res_path):
@@ -717,38 +842,6 @@ class WindowsComOracle(RenderBackend):
         if not isinstance(entries, list):
             return None
         return list(entries)
-
-    def _end_own_hancom(self, pid_path: str) -> None:
-        """End the Hancom a timed-out backend run started, if it still runs.
-
-        The backend records its own automation process (PID and UTC start
-        time) right after creating the COM object. The process is ended only
-        while both still match, so a reused PID or a Hancom the user opened is
-        never touched; without a record nothing is ended.
-        """
-
-        try:
-            with open(pid_path, encoding="utf-8-sig") as handle:
-                record = json.load(handle)
-            pid = int(record["pid"])
-            started = str(record["started"])
-        except (OSError, ValueError, KeyError, TypeError):
-            return
-        if pid <= 0 or not _ISO_INSTANT.fullmatch(started):
-            return
-        script = (
-            f"$p = Get-Process -Id {pid} -ErrorAction SilentlyContinue; "
-            f"if ($p -and $p.ProcessName -eq 'Hwp' -and "
-            f"$p.StartTime.ToUniversalTime().ToString('o') -eq '{started}') "
-            f"{{ Stop-Process -Id {pid} -Force }}"
-        )
-        try:
-            subprocess.run(
-                [self._powershell, "-NoProfile", "-NonInteractive", "-Command", script],
-                capture_output=True, timeout=_END_HANCOM_TIMEOUT, check=False,
-            )
-        except (subprocess.TimeoutExpired, OSError):
-            pass
 
     @staticmethod
     def _stage_jobs(
@@ -778,10 +871,20 @@ class WindowsComOracle(RenderBackend):
     def render_pdf(self, hwpx_path: str, out_pdf: str | None = None) -> str | None:
         """Render a single ``.hwpx`` to PDF; returns the PDF path or ``None``."""
 
+        owned_pdf = out_pdf is None
         if out_pdf is None:
             handle, out_pdf = tempfile.mkstemp(suffix=".pdf")
             os.close(handle)
-        return self.render_many([(hwpx_path, out_pdf)]).get(hwpx_path)
+        rendered: str | None = None
+        try:
+            rendered = self.render_many([(hwpx_path, out_pdf)]).get(hwpx_path)
+            return rendered
+        finally:
+            if owned_pdf and not rendered:
+                try:
+                    os.unlink(out_pdf)
+                except OSError:
+                    pass
 
     def refresh_document(self, hwpx_path: str) -> bool:
         """Open ``hwpx_path`` in Hancom, lay it out, and save it in place as HWPX.
@@ -816,7 +919,7 @@ class WindowsComOracle(RenderBackend):
                 shutil.copyfile(src, job_src)
             except OSError:
                 return False
-            job = {"src": job_src, "out": job_out, "format": "HWPX"}
+            job: dict[str, object] = {"src": job_src, "out": job_out, "format": "HWPX"}
             entries = self._run_jobs([job], tmp, run_timeout)
             entry = entries[0] if entries else None
             if not (isinstance(entry, dict) and entry.get("saved") and _complete_package(job_out)):
@@ -880,6 +983,16 @@ class WindowsComOracle(RenderBackend):
         try:
             jsonl_path = os.path.join(tmp, "checkpoint.jsonl")
             res_path = os.path.join(tmp, "result.json")
+            # The paths go in a file: "powershell -File" binds only the first
+            # value after -Path, and the next one to -MaxPages (#336).
+            # Only files that exist: the script stops at a path it cannot
+            # resolve, and every file after it would come back unverified.
+            list_path = os.path.join(tmp, "paths.json")
+            listed = [path for path in abs_paths if os.path.isfile(path)]
+            if not listed:
+                return [self._unverified_entry(p) for p in paths]
+            with open(list_path, "w", encoding="utf-8") as handle:
+                json.dump(listed, handle)
             with _desktop_turn(run_timeout) as left, resources.as_file(
                 resources.files("hwpx_automation.office.rendering").joinpath(
                     _OPEN_RATE_SCRIPT
@@ -896,14 +1009,12 @@ class WindowsComOracle(RenderBackend):
                     self._powershell, "-NoProfile", "-NonInteractive",
                     "-ExecutionPolicy", "Bypass", "-File", str(ps1),
                     "-OutJsonl", jsonl_path, "-OutJson", res_path,
-                    "-Path", *abs_paths,
+                    "-PathList", list_path,
                 ]
-                try:
-                    subprocess.run(
-                        cmd, capture_output=True,
-                        timeout=left, check=False,
-                    )
-                except (subprocess.TimeoutExpired, OSError):
+                finished = _run_com_script(
+                    cmd, pid_path=os.path.join(tmp, "hancom.json"), timeout=left, powershell=self._powershell
+                )
+                if not finished:
                     # Subprocess never finished: prefer the crash-safe checkpoint
                     # (records written per-file) before degrading the rest.
                     return self._merge_checkpoint(abs_paths, requested, jsonl_path)
@@ -1149,6 +1260,7 @@ class MacHancomOracle(RenderBackend):
         self.last_hang = None
         if not self.available():
             return None
+        owned_pdf = out_pdf is None
         if out_pdf is None:
             handle, out_pdf = tempfile.mkstemp(suffix=".pdf")
             os.close(handle)
@@ -1156,51 +1268,63 @@ class MacHancomOracle(RenderBackend):
         src = os.path.abspath(hwpx_path)
         out_pdf = os.path.abspath(out_pdf)
         out_dir = os.path.dirname(out_pdf)
-        os.makedirs(out_dir, exist_ok=True)
+        keep_out_pdf = not owned_pdf
+        try:
+            os.makedirs(out_dir, exist_ok=True)
 
-        deadline = _deadline_from(self.budget_seconds)
-        run_timeout = _clamped_timeout(self.timeout + 60.0, deadline)
-        if run_timeout is None:
-            return None
-        run_timeout = _leave_room_for_hang_probe(run_timeout, deadline)
-        script_timeout = max(1, int(min(self.timeout, run_timeout)))
-        # Unique owned document name: a prior render or user document can never
-        # be mistaken for this job. Never pre-delete or stage over caller files.
-        with tempfile.TemporaryDirectory(prefix="hwpx-render-", dir=out_dir) as folder:
-            name = Path(folder).name
-            staged = Path(folder) / (name + ".hwpx")
-            staged_pdf = staged.with_suffix(".pdf")
-            shutil.copyfile(src, staged)
-            with _mac_script_file(_MAC_BACKEND_SCRIPT) as script:
-                cmd = [self._osascript, str(script), str(staged), str(staged_pdf), str(script_timeout)]
-                try:
-                    proc = self._run_render_script(cmd, run_timeout)
-                except (subprocess.TimeoutExpired, OSError):
-                    # Best-effort cleanup is restricted to our uniquely named
-                    # document. The worker adapter also handles cancellation.
-                    self._close_owned_document(script, staged.name)
-                    self.last_hang = self._hancom_hung(deadline)
-                    return None
-                except BaseException:
-                    # Interrupted (a signal turned into an exception): run() has
-                    # killed osascript; close the document it may have opened.
-                    self._close_owned_document(script, staged.name)
-                    raise
-            answer = (proc.stdout or "").strip()
-            if answer.startswith(_MAC_REFUSED_PREFIX):
-                self.last_refusal = answer[len(_MAC_REFUSED_PREFIX):].strip()
+            deadline = _deadline_from(self.budget_seconds)
+            run_timeout = _clamped_timeout(self.timeout + 60.0, deadline)
+            if run_timeout is None:
                 return None
-            written = (
-                proc.returncode == 0
-                and answer == "OK"
-                and staged_pdf.is_file()
-                and staged_pdf.read_bytes().rstrip().endswith(b"%%EOF")
-            )
-            if written:
-                os.replace(staged_pdf, out_pdf)
-                return out_pdf
-            self.last_hang = self._hancom_hung(deadline)
-            return None
+            run_timeout = _leave_room_for_hang_probe(run_timeout, deadline)
+            # Unique owned document name: a prior render or user document can never
+            # be mistaken for this job. Never pre-delete or stage over caller files.
+            with tempfile.TemporaryDirectory(prefix="hwpx-render-", dir=out_dir) as folder:
+                name = Path(folder).name
+                staged = Path(folder) / (name + ".hwpx")
+                staged_pdf = staged.with_suffix(".pdf")
+                shutil.copyfile(src, staged)
+                with _desktop_turn(run_timeout) as left:
+                    if left is None:
+                        return None
+                    script_timeout = max(1, int(min(self.timeout, left)))
+                    with _mac_script_file(_MAC_BACKEND_SCRIPT) as script:
+                        cmd = [self._osascript, str(script), str(staged), str(staged_pdf), str(script_timeout)]
+                        try:
+                            proc = self._run_render_script(cmd, left)
+                        except (subprocess.TimeoutExpired, OSError):
+                            # Best-effort cleanup is restricted to our uniquely named
+                            # document. The worker adapter also handles cancellation.
+                            self._close_owned_document(script, staged.name)
+                            self.last_hang = self._hancom_hung(deadline)
+                            return None
+                        except BaseException:
+                            # Interrupted (a signal turned into an exception): run() has
+                            # killed osascript; close the document it may have opened.
+                            self._close_owned_document(script, staged.name)
+                            raise
+                answer = (proc.stdout or "").strip()
+                if answer.startswith(_MAC_REFUSED_PREFIX):
+                    self.last_refusal = answer[len(_MAC_REFUSED_PREFIX):].strip()
+                    return None
+                written = (
+                    proc.returncode == 0
+                    and answer == "OK"
+                    and staged_pdf.is_file()
+                    and staged_pdf.read_bytes().rstrip().endswith(b"%%EOF")
+                )
+                if written:
+                    os.replace(staged_pdf, out_pdf)
+                    keep_out_pdf = True
+                    return out_pdf
+                self.last_hang = self._hancom_hung(deadline)
+                return None
+        finally:
+            if not keep_out_pdf:
+                try:
+                    os.unlink(out_pdf)
+                except OSError:
+                    pass
 
     def _hancom_hung(self, deadline: float | None) -> str | None:
         """Why Hancom looks hung after a render with no PDF, or ``None``."""
@@ -1240,7 +1364,6 @@ class MacHancomOracle(RenderBackend):
         run_timeout = _clamped_timeout(self.timeout + 60.0, deadline)
         if run_timeout is None:
             return False
-        script_timeout = max(1, int(min(self.timeout, run_timeout)))
         src = os.path.abspath(hwpx_path)
         try:
             before = os.stat(src).st_mtime_ns
@@ -1248,15 +1371,19 @@ class MacHancomOracle(RenderBackend):
             return False
         # Hancom saves this file in place itself; the publish module keeps what it replaced
         # as .bak (no copy of a document Hancom did not change).
-        with _mac_script_file(_MAC_REFRESH_SCRIPT) as script, keeping_replaced_output(src):
-            cmd = [self._osascript, str(script), src, str(script_timeout)]
-            try:
-                proc = subprocess.run(
-                    cmd, capture_output=True, text=True,
-                    timeout=run_timeout, check=False,
-                )
-            except (subprocess.TimeoutExpired, OSError):
+        with _desktop_turn(run_timeout) as left:
+            if left is None:
                 return False
+            script_timeout = max(1, int(min(self.timeout, left)))
+            with _mac_script_file(_MAC_REFRESH_SCRIPT) as script, keeping_replaced_output(src):
+                cmd = [self._osascript, str(script), src, str(script_timeout)]
+                try:
+                    proc = subprocess.run(
+                        cmd, capture_output=True, text=True,
+                        timeout=left, check=False,
+                    )
+                except (subprocess.TimeoutExpired, OSError):
+                    return False
         answer = (proc.stdout or "").strip()
         if answer.startswith(_MAC_REFUSED_PREFIX):
             self.last_refusal = answer[len(_MAC_REFUSED_PREFIX):].strip()
@@ -1290,6 +1417,7 @@ def resolve_oracle(
     dpi: int = 150,
     osascript: str = "osascript",
     budget_seconds: float | None = None,
+    markpen: bool | None = None,
 ) -> RenderBackend:
     """Return the best reachable render backend (Windows COM → Mac GUI → Null).
 
@@ -1297,7 +1425,8 @@ def resolve_oracle(
     :class:`NullOracle` is the degrade sentinel when no Hancom is reachable.
     ``HWPX_ORACLE_STRUCTURAL_ONLY`` short-circuits to :class:`NullOracle`, and
     ``budget_seconds`` propagates one external deadline into every backend
-    subprocess timeout.
+    subprocess timeout. ``markpen`` reaches only the Windows backend (see
+    :class:`WindowsComOracle`); Hancom on macOS draws no highlighter in its PDF.
     """
 
     if structural_only():
@@ -1306,6 +1435,7 @@ def resolve_oracle(
         budget_seconds = env_budget_seconds()
     windows = WindowsComOracle(
         powershell=powershell, timeout=timeout, dpi=dpi, budget_seconds=budget_seconds,
+        markpen=markpen,
     )
     if windows.available():
         return windows

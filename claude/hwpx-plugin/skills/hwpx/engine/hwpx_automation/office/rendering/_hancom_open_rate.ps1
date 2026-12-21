@@ -66,7 +66,13 @@
     real run happens on the .161 box.
 
 .PARAMETER Path
-    One or more .hwpx file paths to open-check.
+    One or more .hwpx file paths to open-check. Only one path reaches this
+    parameter through "powershell -File" (a second one would bind to -MaxPages),
+    so a caller with several paths passes -PathList.
+
+.PARAMETER PathList
+    A UTF-8 JSON file holding an array of .hwpx file paths to open-check, checked
+    after any -Path.
 
 .PARAMETER MaxPages
     Max pages to scan with GetPageText for the free "parsed" (textLength>0) signal.
@@ -86,10 +92,16 @@
 .PARAMETER ProbeRepairMode
     When set (and starting fresh), records the queried SetMessageBoxMode value in a
     leading {"_meta":...} JSONL record for the receipt.
+
+.PARAMETER PidPath
+    Optional path to write the Hancom process this run created to, as JSON
+    {"pid": N, "started": "<UTC start time>"}, each time it creates one. The
+    caller ends that process, and only it, when the run outlives its timeout.
 #>
 param(
-    [Parameter(Mandatory = $true)]
-    [string[]] $Path,
+    [string[]] $Path = @(),
+
+    [string] $PathList = "",
 
     [int] $MaxPages = 20,
 
@@ -99,7 +111,9 @@ param(
 
     [int] $OpenTimeoutSec = 120,
 
-    [switch] $ProbeRepairMode
+    [switch] $ProbeRepairMode,
+
+    [string] $PidPath = ""
 )
 
 $ErrorActionPreference = "Stop"
@@ -122,6 +136,246 @@ function Copy-ToTrustedTemp {
     $target = Join-Path $dir $name
     Copy-Item -LiteralPath $InputPath -Destination $target -Force
     return @{ Directory = $dir; Path = $target }
+}
+
+function Write-OwnHancom {
+    # Record the one automation Hwp.exe that appeared while the COM object was
+    # created. Nothing is recorded when that is ambiguous.
+    param([int[]] $Before, [string] $Path)
+    $new = @(Get-Process -Name Hwp -ErrorAction SilentlyContinue | Where-Object { $Before -notcontains $_.Id })
+    $mine = @()
+    foreach ($process in $new) {
+        try {
+            $info = Get-CimInstance Win32_Process -Filter ("ProcessId=" + $process.Id) -ErrorAction Stop
+            if ([string]$info.CommandLine -match "-Automation") { $mine += $process }
+        } catch {}
+    }
+    if ($mine.Count -ne 1) { return }
+    $record = [ordered]@{
+        pid     = $mine[0].Id
+        started = $mine[0].StartTime.ToUniversalTime().ToString("o")
+    }
+    Set-Content -LiteralPath $Path -Value ($record | ConvertTo-Json -Compress) -Encoding UTF8
+}
+
+function Get-HancomProcessId {
+    # The process the COM object lives in, from the window it owns; 0 when unknown.
+    param($Hwp)
+    try {
+        if (-not ("HwpxHancomNative" -as [type])) {
+            Add-Type -TypeDefinition @"
+using System;
+using System.Collections.Generic;
+using System.Runtime.InteropServices;
+using System.Runtime.InteropServices.ComTypes;
+public static class HwpxHancomNative {
+    [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr window, out uint processId);
+    [DllImport("ole32.dll")] private static extern int GetRunningObjectTable(int reserved, out IRunningObjectTable table);
+    [DllImport("ole32.dll")] private static extern int CreateBindCtx(int reserved, out IBindCtx context);
+    public static int WindowProcess(long window) {
+        uint processId = 0;
+        GetWindowThreadProcessId(new IntPtr(window), out processId);
+        return (int)processId;
+    }
+    public static object[] RunningHancoms() {
+        List<object> found = new List<object>();
+        IRunningObjectTable table; IBindCtx context; IEnumMoniker monikers;
+        if (GetRunningObjectTable(0, out table) != 0 || CreateBindCtx(0, out context) != 0) return found.ToArray();
+        table.EnumRunning(out monikers);
+        IMoniker[] one = new IMoniker[1];
+        while (monikers.Next(1, one, IntPtr.Zero) == 0) {
+            try {
+                string name; one[0].GetDisplayName(context, null, out name);
+                if (name == null || name.IndexOf("HwpObject", StringComparison.OrdinalIgnoreCase) < 0) continue;
+                object item;
+                if (table.GetObject(one[0], out item) == 0 && item != null) found.Add(item);
+            } catch (Exception) { }
+        }
+        return found.ToArray();
+    }
+}
+"@
+        }
+        $window = [int64]$Hwp.XHwpWindows.Active_XHwpWindow.WindowHandle
+        if ($window -eq 0) { return 0 }
+        return [HwpxHancomNative]::WindowProcess($window)
+    } catch {
+        return 0
+    }
+}
+
+function Get-HancomExe {
+    # The Hwp.exe that COM starts for "HWPFrame.HwpObject", read from its
+    # registration; $null when it cannot be told.
+    try {
+        $clsid = [string](Get-Item -LiteralPath "Registry::HKEY_CLASSES_ROOT\HWPFrame.HwpObject\CLSID" -ErrorAction Stop).GetValue("")
+        if (-not $clsid) { return $null }
+        foreach ($root in @("Registry::HKEY_CLASSES_ROOT\CLSID", "Registry::HKEY_CLASSES_ROOT\WOW6432Node\CLSID")) {
+            try {
+                $command = [string](Get-Item -LiteralPath ($root + "\" + $clsid + "\LocalServer32") -ErrorAction Stop).GetValue("")
+            } catch { continue }
+            $command = [System.Environment]::ExpandEnvironmentVariables($command)
+            if ($command -match '^\s*"?([^"]+?\.exe)') {
+                $exe = $Matches[1]
+                if (Test-Path -LiteralPath $exe -PathType Leaf) { return $exe }
+            }
+        }
+    } catch {}
+    return $null
+}
+
+function New-OwnHancom {
+    # A Hancom COM object in a process this script started, so that opening,
+    # clearing and Quit() act on nothing else. The script starts that process
+    # itself and records it at once (Start-PrivateHancom): asking COM for the
+    # object instead starts Hancom somewhere inside a call that takes seconds,
+    # and a run cut off during it left a hidden Hancom nobody had recorded.
+    # COM is asked only when Hancom's program cannot be found or started that
+    # way. When another program already runs an automation Hancom, COM returns
+    # an object inside that process: its current document is that program's,
+    # and Open, Clear(1) and Quit() would replace, empty and close it unsaved.
+    # Such an object is let go untouched and a private Hancom is started
+    # instead; when that cannot be done this throws and nothing is rendered.
+    param([string] $PidPath)
+    $before = @(Get-Process -Name Hwp -ErrorAction SilentlyContinue | ForEach-Object { $_.Id })
+    $own = Get-HancomExe
+    if ($own) {
+        $null = Get-HancomProcessId $null   # loads HwpxHancomNative
+        if ("HwpxHancomNative" -as [type]) {
+            try { return (Start-PrivateHancom -Exe $own -PidPath $PidPath) } catch {}
+        }
+    }
+    $hwp = New-Object -ComObject "HWPFrame.HwpObject"
+    $owner = Get-HancomProcessId $hwp
+    if ($owner -gt 0) {
+        $shared = $before -contains $owner
+    } else {
+        # The owner is unknown: ours only if an automation Hancom appeared.
+        $shared = $true
+        foreach ($process in @(Get-Process -Name Hwp -ErrorAction SilentlyContinue | Where-Object { $before -notcontains $_.Id })) {
+            try {
+                $info = Get-CimInstance Win32_Process -Filter ("ProcessId=" + $process.Id) -ErrorAction Stop
+                if ([string]$info.CommandLine -match "-Automation") { $shared = $false }
+            } catch {}
+        }
+    }
+    if ($shared) {
+        $exe = $null
+        if ($owner -gt 0) {
+            try { $exe = [string](Get-CimInstance Win32_Process -Filter ("ProcessId=" + $owner) -ErrorAction Stop).ExecutablePath } catch {}
+        }
+        # Letting go without Quit() leaves the other program's Hancom as it was.
+        try { [System.Runtime.InteropServices.Marshal]::FinalReleaseComObject($hwp) | Out-Null } catch {}
+        $hwp = $null
+        if (-not $exe -or -not ("HwpxHancomNative" -as [type])) {
+            throw "another program's automation Hancom is running and a separate Hancom could not be started"
+        }
+        return (Start-PrivateHancom -Exe $exe -PidPath $PidPath)
+    }
+    if ($PidPath) {
+        try { Write-OwnHancom -Before $before -Path $PidPath } catch {}
+    }
+    return $hwp
+}
+
+function Get-PrivateHancomCommand {
+    # The command line a Hancom of our own is started with: COM's own, then the
+    # run's name as one more switch. Hancom ignores a switch it does not know
+    # (Hangul 2024 13.0.0.653) and the process's command line keeps it. The
+    # name used to be spelled into the program's path instead; that made the
+    # path 41 characters longer, and Windows refuses to start a program whose
+    # path is 260 characters or more.
+    param([string] $Exe, [string] $Token)
+    return ('"' + $Exe + '" -Automation -Embedding -hwpxrun:' + $Token)
+}
+
+function Start-PrivateHancom {
+    # Start a Hancom of our own and return its COM object. Asking COM for
+    # "HWPFrame.HwpObject" cannot do this while another program's automation
+    # Hancom runs: COM hands out that one (Hangul 2024 13.0.0.653), even after a
+    # second Hwp.exe -Automation has started. Each automation Hancom lists its
+    # object in the running object table; ours is the one whose window belongs to
+    # the process started here. Throws, with that process ended, when none shows.
+    param([string] $Exe, [string] $PidPath, [int] $Seconds = 30)
+    # Started through WMI with COM's own command line, not as a child of this
+    # script: a Hancom started with Start-Process inherits this script's
+    # environment, and its print to "Hancom PDF" then stops at a "save PDF as"
+    # dialog instead of writing the named file (Hangul 2024 13.0.0.653).
+    # A name only this run knows goes on the command line too, by which the
+    # caller can tell this run's Hancom from any other.
+    $token = "hwpx-" + [System.Guid]::NewGuid().ToString("N")
+    if ($PidPath) {
+        # Said before the process exists, for a run cut off between its start
+        # and the record below.
+        try {
+            $starting = [ordered]@{ token = $token }
+            Set-Content -LiteralPath $PidPath -Value ($starting | ConvertTo-Json -Compress) -Encoding UTF8
+        } catch {}
+    }
+    $created = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{
+        CommandLine = (Get-PrivateHancomCommand -Exe $Exe -Token $token)
+    } -ErrorAction Stop
+    if ($created.ReturnValue -ne 0 -or -not $created.ProcessId) {
+        throw "another program's automation Hancom is running and a separate Hancom could not be started"
+    }
+    $process = Get-Process -Id ([int]$created.ProcessId) -ErrorAction Stop
+    # Holding its handle keeps $process this very process, whatever its id later names.
+    $null = $process.Handle
+    try {
+        if ($PidPath) {
+            # Recorded before anything else is done with it, from the process
+            # itself: a run cut off from here on leaves a Hancom the caller can end.
+            try {
+                $record = [ordered]@{
+                    pid     = $process.Id
+                    started = $process.StartTime.ToUniversalTime().ToString("o")
+                }
+                # Written beside the file and swapped in: a run cut off while the
+                # file is rewritten would leave it empty, and nothing would be ended.
+                $next = $PidPath + ".next"
+                Set-Content -LiteralPath $next -Value ($record | ConvertTo-Json -Compress) -Encoding UTF8
+                if (Test-Path -LiteralPath $PidPath) {
+                    # [NullString]: PowerShell 5.1 passes $null as "", which Replace refuses.
+                    [System.IO.File]::Replace($next, $PidPath, [NullString]::Value)
+                } else {
+                    Move-Item -LiteralPath $next -Destination $PidPath
+                }
+            } catch {}
+        }
+        $deadline = (Get-Date).AddSeconds($Seconds)
+        while ((Get-Date) -lt $deadline) {
+            Start-Sleep -Milliseconds 100
+            if ($process.HasExited) { break }
+            $mine = $null
+            foreach ($candidate in [HwpxHancomNative]::RunningHancoms()) {
+                if ($null -eq $mine -and (Get-HancomProcessId $candidate) -eq $process.Id) {
+                    $mine = $candidate
+                } else {
+                    try { [System.Runtime.InteropServices.Marshal]::ReleaseComObject($candidate) | Out-Null } catch {}
+                }
+            }
+            if ($null -ne $mine) {
+                $script:PrivateHancom = $process
+                return $mine
+            }
+        }
+    } catch {}
+    try { if (-not $process.HasExited) { Stop-Process -Id $process.Id -Force } } catch {}
+    throw "another program's automation Hancom is running and a separate Hancom could not be started"
+}
+
+function Stop-PrivateHancom {
+    # End the Hancom Start-PrivateHancom started, after Quit(). Quit() closes its
+    # documents but that process usually keeps running, hidden (Hangul 2024
+    # 13.0.0.653), and COM could hand it to the next program that asks.
+    $process = $script:PrivateHancom
+    $script:PrivateHancom = $null
+    if ($null -eq $process) { return }
+    try {
+        # Its documents are closed and its output is written: a short wait is
+        # enough, and a longer one added two seconds to most renders.
+        if (-not $process.WaitForExit(300)) { $process.Kill() }
+    } catch {}
 }
 
 function Register-FilePathCheck {
@@ -148,7 +402,9 @@ function Register-FilePathCheck {
 }
 
 function New-HwpObject {
-    $hwp = New-Object -ComObject "HWPFrame.HwpObject"
+    # Each Hancom this run creates is recorded at -PidPath (the latest replaces the one before,
+    # which Close-HwpObject quit): the caller ends that process, and only it, on a timeout.
+    $hwp = New-OwnHancom -PidPath $PidPath
     # Inputs are opened from a copy in %TEMP% (Copy-ToTrustedTemp), which Hancom
     # opens without its access-approval prompt. A registered file-path check
     # module is used as well when there is one.
@@ -167,6 +423,7 @@ function Close-HwpObject {
         try { $Hwp.Quit() | Out-Null } catch {}
         try { [System.Runtime.InteropServices.Marshal]::FinalReleaseComObject($Hwp) | Out-Null } catch {}
     }
+    Stop-PrivateHancom
 }
 
 function Read-HwpText {
@@ -304,6 +561,16 @@ function Invoke-OpenCheck {
     }
 }
 
+if ($PathList) {
+    $listed = (Get-Content -LiteralPath $PathList -Raw -Encoding UTF8) | ConvertFrom-Json
+    $all = New-Object System.Collections.Generic.List[string]
+    foreach ($one in @($Path)) { if ($one) { $all.Add([string]$one) } }
+    # foreach walks a JSON array of any length, and a lone string once.
+    foreach ($one in $listed) { if ($one) { $all.Add([string]$one) } }
+    $Path = $all.ToArray()
+}
+if (@($Path).Count -eq 0) { throw "no input: pass -Path or -PathList" }
+
 # RESUME: load prior verdicts + the already-judged basename set. Do NOT truncate.
 $judged = Get-JudgedBasenames $OutJsonl
 $records = New-Object System.Collections.Generic.List[object]
@@ -319,7 +586,7 @@ if ($ProbeRepairMode -and -not $resuming) {
     $modeValue = $null
     $modeError = $null
     try {
-        $probeHwp = New-Object -ComObject "HWPFrame.HwpObject"
+        $probeHwp = New-OwnHancom -PidPath $PidPath
         try { $modeValue = $probeHwp.SetMessageBoxMode($MESSAGE_BOX_MODE) } catch { $modeError = $_.Exception.Message }
     } catch {
         $modeError = $_.Exception.Message

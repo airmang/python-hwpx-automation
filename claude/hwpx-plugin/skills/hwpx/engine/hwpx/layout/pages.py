@@ -229,6 +229,7 @@ from ..oxml.table_sizes import _grid_extents_of, cell_margins_of, grid_widths_of
 # The lower half of the model (see its description). Every name it defines is imported here, used below or
 # not: hwpx.layout.pages stays the one namespace the estimate is reached through.
 from ._page_measure import (  # noqa: F401
+    _content_key, _measured_inline_table_height,
     _OBJECTS, _FLOATING, _MARKS, _SPARE_CUT, _SPARE_CUT_FIXED, _SPARE_DROPPED, _MIN_LINE_WIDTH, _MERGED_ROW_LEAST,
     _NO_WRAP, _MIN_SIDE, _Unsupported, _local, _child, _char_unit_height, _Shape, _para_shape, _pitch, _object_pitch,
     _on, _t_text, _indented, _line_widths, _drawn_labels, _run_text, _cache_lines, _cached_metrics, _Lookups,
@@ -239,7 +240,8 @@ from ._page_measure import (  # noqa: F401
     _Reflow, _caption, _inline_table_height, _rows_height, _rows_least, _rows_pass, _objects_reach, _floating_reach,
     _wraps_in_cell, _cell_extent, _control_place, _cell_band, _BothSides, _beside_one_side, _clear_of, _placed_top_and_bottom,
     _placed_from, _object_before_text, _beside_floating, _table_on_its_own, _table_before_text, _placed_objects,
-    _marks, _check_ruby_spacing, _mark_extent, _on_paper, _floating, _text_size, _end_size, _end_ref, _head_size,
+    _marks, _check_ruby_spacing, _mark_extent, _on_paper, _floating, _framing_table, _text_size, _end_size, _end_ref,
+    _head_size,
     _held_sizes, _char_styles, _line_sizes, _metric_starts, _line_metrics, _drawn_height, _SHADOW_DISTANCE,
     _shadow_drop, _SHADOW_BLUR_STEP, _effect_room, _object_extent, _caption_beside, _inline_content, _shown_control,
     _anchor_line, _extent, _wraps_top_and_bottom, _wrapped_widths, _at_one_height, _lines_of, _repeated_header,
@@ -1575,8 +1577,9 @@ def _paragraph(measure: _Measure, page: _Page, paragraph: Any, wrap: _Wrap | Non
         if controls is not None:  # the controls after it on an empty line of their own, as tall as the largest
             before, after = controls[1], controls[2]  # characters of the runs holding them; those before it too
             if not any(child.find(f"{HP}autoNum") is not None for run in before for child in run  # when they draw
-                       if _local(child) == "ctrl"):  # a number, else they stand on the table's line
-                before = []
+                       if _local(child) == "ctrl") \
+                    and paragraph.find(f"{HP}run/{HP}secPr") is None:  # a number or follow the section's definition,
+                before = []  # else they stand on the table's line
             heights = [max(measure.char_height(run.get("charPrIDRef")) for run in side) if side else None
                        for side in (before, after)]
             empty = [None if height is None else (height, _pitch(shape.kind, shape.value, height))

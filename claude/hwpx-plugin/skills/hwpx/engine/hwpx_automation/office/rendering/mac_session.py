@@ -26,6 +26,7 @@ class HancomRefusedError(RuntimeError):
     """
 
     worker_reason = "HANCOM_REFUSED"
+    worker_retryable = False
 
 
 class HancomHungError(RuntimeError):
@@ -37,6 +38,7 @@ class HancomHungError(RuntimeError):
     """
 
     worker_reason = "HANCOM_HUNG"
+    worker_retryable = False
 
 
 class _OwnedMacOracle(MacHancomOracle):
@@ -55,9 +57,13 @@ class _OwnedMacOracle(MacHancomOracle):
         try:
             try:
                 stdout, stderr = process.communicate(timeout=timeout)
-            except subprocess.TimeoutExpired:
-                process.kill()
-                process.communicate()
+            except BaseException:
+                if process.poll() is None:
+                    process.kill()
+                try:
+                    process.communicate()
+                except BaseException:
+                    process.wait()
                 raise
             if self.cancelled.is_set():
                 raise OSError("render cancelled")

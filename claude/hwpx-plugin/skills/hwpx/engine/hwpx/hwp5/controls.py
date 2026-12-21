@@ -15,7 +15,9 @@ from dataclasses import dataclass, field
 from . import bodytext as bt
 from . import docinfo as di
 from .binary import Builder, Cursor
-from .errors import Hwp5Error, damaged
+from .errors import Hwp5Error, damaged, limit_exceeded
+
+MAX_PARAM_DEPTH = 64
 
 
 def _padded(payload: bytes, size: int) -> bytes:
@@ -616,13 +618,15 @@ class ParameterSet:
     reserved: int = 0
 
     @classmethod
-    def read(cls, c: Cursor) -> "ParameterSet":
+    def read(cls, c: Cursor, _depth: int = 0) -> "ParameterSet":
+        if _depth > MAX_PARAM_DEPTH:
+            raise limit_exceeded("CTRL_DATA parameter set nesting exceeds depth limit", depth=_depth)
         value = cls(c.u16())
         count = c.i16()
         value.reserved = c.u16()
         for _ in range(max(count, 0)):
             item_id, kind = c.u16(), c.u16()
-            value.items.append(ParameterItem(item_id, kind, _read_value(c, kind)))
+            value.items.append(ParameterItem(item_id, kind, _read_value(c, kind, _depth=_depth + 1)))
         return value
 
     @classmethod
@@ -667,7 +671,11 @@ class ParameterSet:
         return current
 
 
-def _read_value(c: Cursor, kind: int) -> "str | int | bytes | ParameterSet | ParameterArray":
+def _read_value(
+    c: Cursor, kind: int, _depth: int = 0
+) -> "str | int | bytes | ParameterSet | ParameterArray":
+    if _depth > MAX_PARAM_DEPTH:
+        raise limit_exceeded("CTRL_DATA parameter nesting exceeds depth limit", depth=_depth)
     if kind == PIT_BSTR:
         return c.wstr()
     if kind in PIT_SIGNED:
@@ -675,13 +683,13 @@ def _read_value(c: Cursor, kind: int) -> "str | int | bytes | ParameterSet | Par
     if kind in PIT_UNSIGNED:
         return c.u32()
     if kind == PIT_SET:
-        return ParameterSet.read(c)
+        return ParameterSet.read(c, _depth=_depth + 1)
     if kind == PIT_ARRAY:
         count, reserved = c.u16(), c.u16()
         values: list[tuple[int, str | int | bytes | ParameterSet | ParameterArray]] = []
         for _ in range(count):
             value_kind = c.u16()
-            values.append((value_kind, _read_value(c, value_kind)))
+            values.append((value_kind, _read_value(c, value_kind, _depth=_depth + 1)))
         return ParameterArray(values, reserved)
     if kind == PIT_BINARY:
         return c.raw(c.u16())
@@ -1096,16 +1104,31 @@ class FormObject:
         c.u32()
         text = c.wstr()
         position = 0
-        while position < len(text):
+        text_len = len(text)
+        while position < text_len:
             if text[position] == " ":
                 position += 1
                 continue
-            name, kind, length, _ = text[position:].split(":", 3)
-            if kind != "set" or not length.isdigit():
+            c1 = text.find(":", position)
+            if c1 == -1:
+                raise damaged("A form's property text is malformed.")
+            c2 = text.find(":", c1 + 1)
+            if c2 == -1:
+                raise damaged("A form's property text is malformed.")
+            c3 = text.find(":", c2 + 1)
+            if c3 == -1:
+                raise damaged("A form's property text is malformed.")
+            name = text[position:c1]
+            kind = text[c1 + 1 : c2]
+            length = text[c2 + 1 : c3]
+            if kind != "set" or not _is_ascii_digits(length):
                 raise damaged("A form's property text is not a list of sets.", kind=kind)
-            start = position + len(name) + len(kind) + len(length) + 3
-            value.sets.append((name, _form_items(text[start : start + int(length)])))
-            position = start + int(length)
+            length_int = int(length)
+            start = c3 + 1
+            if start + length_int > text_len:
+                raise damaged("A form's property set length exceeds text bounds.", length=length_int)
+            value.sets.append((name, _form_items(text[start : start + length_int])))
+            position = start + length_int
         return value
 
     def items(self) -> dict[str, dict[str, str]]:
@@ -1123,17 +1146,49 @@ class FormObject:
         return Builder().u32(word).u32(word).u32(len(text)).wstr(text).bytes()
 
 
+def _is_ascii_digits(text: str) -> bool:
+    return bool(text) and text.isascii() and text.isdigit()
+
+
 def _form_items(body: str) -> list[FormItem]:
     items: list[FormItem] = []
-    while body:
-        key, kind, rest = body.split(":", 2)
+    pos = 0
+    end = len(body)
+    while pos < end:
+        if body[pos] == " ":
+            while pos < end and body[pos] == " ":
+                pos += 1
+            continue
+        c1 = body.find(":", pos)
+        if c1 == -1:
+            raise damaged("A form's property item is malformed.")
+        c2 = body.find(":", c1 + 1)
+        if c2 == -1:
+            raise damaged("A form's property item is malformed.")
+        key = body[pos:c1]
+        kind = body[c1 + 1 : c2]
+        val_start = c2 + 1
         if kind == "wstring":
-            length, _, rest = rest.partition(":")
-            items.append((key, kind, rest[: int(length)]))
-            body = rest[int(length) + 1 :]
+            c3 = body.find(":", val_start)
+            if c3 == -1:
+                raise damaged("A form's wstring item has an invalid length.")
+            length = body[val_start:c3]
+            if not _is_ascii_digits(length):
+                raise damaged("A form's wstring item has an invalid length.")
+            length_int = int(length)
+            str_start = c3 + 1
+            if str_start + length_int > end:
+                raise damaged("A form's wstring item length exceeds text bounds.", length=length_int)
+            items.append((key, kind, body[str_start : str_start + length_int]))
+            pos = str_start + length_int + 1
         else:
-            item, _, body = rest.partition(" ")
-            items.append((key, kind, item))
+            sp = body.find(" ", val_start)
+            if sp == -1:
+                items.append((key, kind, body[val_start:end]))
+                pos = end
+            else:
+                items.append((key, kind, body[val_start:sp]))
+                pos = sp + 1
     return items
 
 

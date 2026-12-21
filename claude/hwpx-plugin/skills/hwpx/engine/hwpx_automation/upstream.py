@@ -9,6 +9,8 @@ of the codebase has fewer direct dependencies on internal upstream details.
 from __future__ import annotations
 
 import hashlib
+import inspect
+from io import BytesIO
 from contextlib import contextmanager
 from contextvars import ContextVar
 import json
@@ -197,12 +199,22 @@ def open_package(path: str | PathLike[str]) -> HwpxPackage:
     return HwpxPackage.open(path)
 
 
-def create_text_extractor(path: str | PathLike[str] | ZipFile) -> TextExtractor:
-    return TextExtractor(path)
+def create_text_extractor(path: str | PathLike[str] | ZipFile | BytesIO) -> TextExtractor:
+    return TextExtractor(path)  # type: ignore[arg-type]  # core reads a stream through ArchiveReader
 
 
-def create_object_finder(path: str | PathLike[str] | ZipFile) -> ObjectFinder:
-    return ObjectFinder(path)
+def create_object_finder(path: str | PathLike[str] | ZipFile | BytesIO) -> ObjectFinder:
+    """A finder over *path*; a masked call (:mod:`hwpx_automation.masking`) finds in a copy whose paragraphs
+    are masked as one string each, so a number written over several runs never comes back in pieces."""
+
+    from .masking import masked_package_bytes, masking_requested
+
+    if masking_requested():
+        source = path.fp.getvalue() if isinstance(path, ZipFile) and isinstance(path.fp, BytesIO) else path
+        if isinstance(source, BytesIO):
+            source = source.getvalue()
+        path = BytesIO(masked_package_bytes(source))  # the finder opens and closes it (ArchiveReader)
+    return ObjectFinder(path)  # type: ignore[arg-type]  # core reads a stream through ArchiveReader
 
 
 def validate_document_path(path: str | PathLike[str]) -> ValidationReport:
@@ -270,10 +282,10 @@ def section_index_of(document: HwpxDocument, item: Any) -> int | None:
 def sections_with_settings_not_first(document: Any) -> list[int]:
     """Indexes of the sections whose ``hp:secPr`` sits in a later paragraph than the first.
 
-    Hancom reads a section's settings only from its first paragraph. python-hwpx
-    reports this shape (``section-properties-not-first``; 6.x's
-    ``section.insert_paragraphs(0, ...)`` left files that way) and, from 7.0.2, moves
-    the settings to the first paragraph when the document is saved.
+    Hancom starts a new section at the paragraph that holds them. python-hwpx reports
+    this shape (``section-properties-not-first``; 6.x's ``section.insert_paragraphs(0,
+    ...)`` left files that way); 7.0.2 through 7.1.x move the settings to the first
+    paragraph when saving, and after python-hwpx#912 the save keeps them.
     """
 
     settings = f"{HP_NS}run/{HP_NS}secPr"
@@ -783,6 +795,75 @@ _HP_NS = "{http://www.hancom.co.kr/hwpml/2011/paragraph}"
 _LIST_HEADS = {"OUTLINE": "outline", "NUMBER": "number", "BULLET": "bullet"}
 
 
+def _cell_direct_paragraphs(cell: Any) -> list[Any]:
+    """Return direct paragraph elements inside *cell*, excluding nested tables and drawings."""
+
+    p_tag = f"{_HP_NS}p"
+    sublist_tag = f"{_HP_NS}subList"
+    paragraphs: list[Any] = []
+    for child in cell:
+        if child.tag == sublist_tag:
+            for item in child:
+                if item.tag == p_tag:
+                    paragraphs.append(item)
+        elif child.tag == p_tag:
+            paragraphs.append(child)
+    return paragraphs
+
+
+def _paragraph_direct_text(paragraph: Any) -> str:
+    """Return text from direct ``hp:run``/``hp:t`` children of *paragraph*."""
+
+    run_tag = f"{_HP_NS}run"
+    t_tag = f"{_HP_NS}t"
+    parts: list[str] = []
+    for child in paragraph:
+        if child.tag == run_tag:
+            for node in child:
+                if node.tag == t_tag:
+                    parts.append("".join(node.itertext()))
+        elif child.tag == t_tag:
+            parts.append("".join(child.itertext()))
+    return "".join(parts).strip()
+
+
+def _numbered_fill_target_pairs(document: Any) -> list[tuple[Any, dict[str, Any]]]:
+    """Internal implementation returning ``(paragraph_element, summary_dict)`` pairs."""
+
+    found: list[tuple[Any, dict[str, Any]]] = []
+    styles = getattr(document, "styles", None)
+    shapes: dict[str, Any] = {}
+    for index, section in enumerate(getattr(document, "sections", ())):
+        root = section.element
+        if next(root.iter(f"{_HP_NS}linesegarray"), None) is None:
+            continue  # never laid out by Hancom: nothing tells a filled paragraph from the rest
+        for cell in root.iter(f"{_HP_NS}tc"):
+            for paragraph in _cell_direct_paragraphs(cell):
+                if paragraph.find(f"{_HP_NS}linesegarray") is not None:
+                    continue
+                text = _paragraph_direct_text(paragraph)
+                ref = paragraph.get("paraPrIDRef")
+                if not text or ref is None or styles is None:
+                    continue
+                if ref not in shapes:
+                    shapes[ref] = getattr(styles.paragraph_property(ref), "heading", None)
+                heading = shapes[ref]
+                head = _LIST_HEADS.get(str(getattr(heading, "type", "") or "").upper())
+                if head is None:
+                    continue
+                found.append((
+                    paragraph,
+                    {
+                        "paragraphId": paragraph.get("id"),
+                        "section": index,
+                        "text": text[:40],
+                        "head": head,
+                        "level": int(getattr(heading, "level", 0) or 0) + 1,
+                    },
+                ))
+    return found
+
+
 def numbered_fill_targets(document: Any) -> list[dict[str, Any]]:
     """Table cell paragraphs this write filled whose paragraph shape has a number, bullet or outline head:
     Hancom draws a number such as ``가)`` or ``1)`` before the value, which no text extraction shows (a filled
@@ -793,35 +874,7 @@ def numbered_fill_targets(document: Any) -> list[dict[str, Any]]:
     paragraph whose text it changes. Each entry: ``paragraphId``, ``section`` (from 0), ``text`` (the first
     40 characters), ``head`` (outline, number or bullet) and ``level``."""
 
-    found: list[dict[str, Any]] = []
-    styles = getattr(document, "styles", None)
-    shapes: dict[str, Any] = {}
-    for index, section in enumerate(getattr(document, "sections", ())):
-        root = section.element
-        if next(root.iter(f"{_HP_NS}linesegarray"), None) is None:
-            continue  # never laid out by Hancom: nothing tells a filled paragraph from the rest
-        for cell in root.iter(f"{_HP_NS}tc"):
-            for paragraph in cell.iter(f"{_HP_NS}p"):
-                if paragraph.find(f"{_HP_NS}linesegarray") is not None:
-                    continue
-                text = "".join(t.text or "" for t in paragraph.iter(f"{_HP_NS}t")).strip()
-                ref = paragraph.get("paraPrIDRef")
-                if not text or ref is None or styles is None:
-                    continue
-                if ref not in shapes:
-                    shapes[ref] = getattr(styles.paragraph_property(ref), "heading", None)
-                heading = shapes[ref]
-                head = _LIST_HEADS.get(str(getattr(heading, "type", "") or "").upper())
-                if head is None:
-                    continue
-                found.append({
-                    "paragraphId": paragraph.get("id"),
-                    "section": index,
-                    "text": text[:40],
-                    "head": head,
-                    "level": int(getattr(heading, "level", 0) or 0) + 1,
-                })
-    return found
+    return [entry for _, entry in _numbered_fill_target_pairs(document)]
 
 
 def numbered_fill_warning(entry: dict[str, Any]) -> str:
@@ -835,19 +888,66 @@ def numbered_fill_warning(entry: dict[str, Any]) -> str:
     )
 
 
-def flow_tables_cut_at_page_end(document: Any) -> list[dict[str, Any]] | None:
-    """Let each body table Hancom would cut at a page end run across pages, through python-hwpx's
-    ``doc.tables.fix_page_overflow()``; return what each fixed table was (``tableId``, ``treatAsChar``,
-    ``pageSplit`` before the fix), or ``None`` when the installed python-hwpx has no such fix."""
+def _edited_table_fix(document: Any) -> Any:
+    fix = getattr(getattr(document, "tables", None), "fix_page_overflow", None)
+    # Calling the older zero-argument API changes tables that were already cut.
+    return fix if fix is not None and "scope" in inspect.signature(fix).parameters else None
 
-    tables = getattr(document, "tables", None)
-    fix = getattr(tables, "fix_page_overflow", None)
+
+@contextmanager
+def reversible_table_flow(document: Any) -> Iterator[list[dict[str, Any]] | None]:
+    """Keep the caller's live nodes intact if saving fails after the flow edit.
+
+    Batch commands already operate on a disposable document. The ordinary
+    pipeline borrows its caller's document, and core's save checkpoint starts
+    only after we change the table and invalidate its paragraph's line cache.
+    """
+    if _edited_table_fix(document) is None:
+        yield None
+        return
+
+    clean = [section for section in document.sections if not section.dirty]
+    attributes = []
+    caches = {}
+    for table in document.tables.all:
+        node = table.element
+        attributes.append((node, "pageBreak", node.get("pageBreak")))
+        pos = node.find(f"{HP_NS}pos")
+        if pos is not None:
+            attributes.append((pos, "treatAsChar", pos.get("treatAsChar")))
+        paragraph = table.paragraph.element
+        if paragraph not in caches:
+            caches[paragraph] = [
+                (i, child) for i, child in enumerate(paragraph)
+                if str(child.tag).lower().endswith("}linesegarray")
+            ]
+    try:
+        yield flow_tables_cut_at_page_end(document)
+    except BaseException:
+        for element, key, old in attributes:
+            if old is None:
+                element.attrib.pop(key, None)
+            elif element.get(key) != old:
+                element.set(key, old)
+        for paragraph, original in caches.items():
+            for index, cache in original:
+                if cache not in paragraph:
+                    paragraph.insert(index, cache)
+        for section in clean:
+            section.reset_dirty()
+        raise
+
+
+def flow_tables_cut_at_page_end(document: Any) -> list[dict[str, Any]] | None:
+    """Fix only new overflow. None means this engine cannot limit the edit."""
+    fix = _edited_table_fix(document)
     if fix is None:
         return None
+    tables = document.tables
     # The elements are held while matching: an lxml proxy's identity lasts only as long as it does.
     before = [(table.element, table.treat_as_char, table.page_split) for table in tables.all]
     fixed: list[dict[str, Any]] = []
-    for table in fix():
+    for table in fix(scope="edited"):
         was = next((entry for entry in before if entry[0] is table.element), None)
         fixed.append(
             {

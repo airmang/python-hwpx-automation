@@ -32,7 +32,7 @@ from lxml import etree  # type: ignore[reportAttributeAccessIssue]
 
 from ..errors import HwpxError
 from ..oxml.namespaces import serialize_compat_root
-from ..oxml.utils import hancom_text_length
+from ..oxml.utils import hancom_text_length, holds_tracked_deletion_mark
 
 if TYPE_CHECKING:
     from .zip_records import ZipRecords, ZipRecordsUnsupported
@@ -48,11 +48,11 @@ from .relationships import (
     parse_manifest_relationships,
 )
 from .security import (
+    ArchiveReader,
+    _declares_distribution,
     _duplicate_entry_notice,
-    guard_zip_file,
+    _encrypted_part_notice,
     open_archive,
-    read_member,
-    read_zip_members,
     register_written_archive,
     sharing_archive_reads,
 )
@@ -383,6 +383,13 @@ def refuse_duplicate_entry_names(names: Iterable[str]) -> None:
     )
 
 
+#: The warning a save gives for a document that was opened with a password.
+PASSWORD_DROPPED_NOTICE = (
+    "This document was opened with a password; the file being saved is NOT encrypted. Set a "
+    "password in Hancom Office if the saved copy needs one (save-without-password)."
+)
+
+
 def judge_document_target(
     path: "str | os.PathLike[str] | None",
     *,
@@ -390,6 +397,7 @@ def judge_document_target(
     opened_from: "str | os.PathLike[str] | None" = None,
     conversion_report: object | None = None,
     stated: bool = False,
+    password_source: "str | os.PathLike[str] | None" = None,
 ) -> tuple[str, ...]:
     """The one judgement of a write's target: raise before anything is written when the target may
     not be written, and return the warnings to give when the name does not say what the file holds.
@@ -401,7 +409,9 @@ def judge_document_target(
     is not a document (text, JSON, a journal) asks it with ``writes="other"``.
 
     *writes* is what the bytes are: ``"hwpx"``, ``"hwp"`` (HWP 5.0) or ``"other"``. The cases, in the
-    order they are judged:
+    order they are judged (before them: *password_source*, the password-protected file a document
+    was decrypted from, is not written over, since what is saved is not encrypted --
+    :class:`~hwpx.errors.SaveError` ``save-over-password-source``):
 
     1. *opened_from*: the ``.hwp`` file the document was opened from is the only original, so no
        write of any format goes to it (:class:`~hwpx.errors.Hwp5Error` ``hwp5-overwrite-source``).
@@ -426,6 +436,19 @@ def judge_document_target(
 
     if path is not None:
         target = os.path.abspath(os.fsdecode(os.fspath(path)))
+        if password_source is not None and names_same_file(target, password_source):
+            from ..errors import SaveError
+
+            raise SaveError(
+                "Refusing to write over the password-protected file this document was opened from: "
+                "the save would replace it with a file that is not encrypted. It was not changed.",
+                code="save-over-password-source",
+                context={"path": target},
+                suggestion=(
+                    "Save under another file name. The saved file has no password; set one in "
+                    "Hancom Office if it needs one."
+                ),
+            )
         if opened_from is not None and names_same_file(target, opened_from):
             copy = os.path.splitext(os.path.basename(target))[0] + ".hwpx"
             raise Hwp5Error(
@@ -680,7 +703,7 @@ def _splice_metadata(data: bytes, metadata_el: etree._Element) -> bytes | None:
         rb"<" + prefix + rb":(\w+)((?:\s+[\w:.-]+\s*=\s*(?:\"[^\"]*\"|'[^']*'))*)\s*(?:/>|>([^<]*)</"
         + prefix + rb":\1>)"
     )
-    found: dict[str, tuple[int, int, bytes, bytes]] = {}
+    found: dict[str, tuple[int, int, bytes, bytes, bytes]] = {}
     position = block.start(1)
     end = block.end(1)
     while position < end:
@@ -690,7 +713,8 @@ def _splice_metadata(data: bytes, metadata_el: etree._Element) -> bytes | None:
                 position += 1
                 continue
             return None
-        local, attributes, text = match.group(1).decode(), match.group(2), match.group(3)
+        local_bytes = match.group(1)
+        local, attributes, text = local_bytes.decode(), match.group(2), match.group(3)
         key = local
         if local == "meta":
             name = re.search(rb'\bname\s*=\s*["\']([^"\']*)["\']', attributes)
@@ -699,7 +723,7 @@ def _splice_metadata(data: bytes, metadata_el: etree._Element) -> bytes | None:
             key = name.group(1).decode("utf-8")
         if key in found:
             return None
-        found[key] = (match.start(), match.end(), attributes, text if text is not None else b"")
+        found[key] = (match.start(), match.end(), local_bytes, attributes, text if text is not None else b"")
         position = match.end()
 
     wanted: dict[str, str] = {}
@@ -730,15 +754,16 @@ def _splice_metadata(data: bytes, metadata_el: etree._Element) -> bytes | None:
 
     for key, text in sorted(wanted.items(), key=lambda item: hangul_place(item[0])):
         if key in found:
-            start, stop, attributes, raw = found[key]
+            start, stop, orig_local, attributes, raw = found[key]
             old = etree.fromstring(b"<x>" + raw + b"</x>").text or "" if raw else ""
             if old != text:
-                local = b"meta" if key not in ("title", "language") else key.encode()
-                edits.append((start, stop, render(local, attributes, text)))
+                edits.append((start, stop, render(orig_local, attributes, text)))
             continue
         if not text:
             continue
         local = key.encode() if key in ("title", "language") else b"meta"
+        if local == b"meta" and any(ch in key for ch in ('&', '<', '>', '"', "'")):
+            return None
         attributes = b"" if local != b"meta" else b' name="' + key.encode("utf-8") + b'" content="text"'
         order = _METADATA_ORDER.index(key) if key in _METADATA_ORDER else len(_METADATA_ORDER)
         later = [found[k][0] for k in found if k in _METADATA_ORDER and _METADATA_ORDER.index(k) > order]
@@ -814,6 +839,8 @@ def _paragraph_plain_text_length(paragraph: etree._Element) -> int | None:
         for run_child in child:
             run_child_name = _local_name(run_child).lower()
             if run_child_name == "t":
+                if holds_tracked_deletion_mark(run_child):
+                    return None
                 total += hancom_text_length(run_child)
             elif run_child_name in {"tab", "linebreak", "hyphen", "nbspace"}:
                 total += 1
@@ -1007,6 +1034,9 @@ class HwpxPackage:
         # mode="patch" grade unnoticed. Values are immutable bytes, so this
         # holds references, not copies.
         self._opened_members: dict[str, bytes] = dict(files)
+        # The bytes as received: unlike the baseline above, a save does not move it. What the document
+        # held when it came in is what tables.fix_page_overflow(scope="edited") leaves as it was.
+        self._received_members: dict[str, bytes] = dict(files)
         self._rootfiles = list(rootfiles)
         self._version = version_info
         self._mimetype = mimetype
@@ -1014,6 +1044,15 @@ class HwpxPackage:
         self._opened_zip_infos: dict[str, ZipInfo] = dict(zip_infos or {})
         self._zip_order = list(zip_order or files.keys())
         self._encrypted_parts = _declared_encrypted_parts(files.get(self.ODF_MANIFEST_PATH))
+        #: Set when the package was decrypted at open (``open(password=)``): its saves are not
+        #: encrypted, and none goes to the protected file it came from.
+        self._opened_with_password = False
+        self._password_source_path: str | None = None
+        # A distribution (배포용) document encrypts the same way but is marked on the package
+        # document's root, which stays plain; it is not a password the reader can be asked for.
+        self._distribution = bool(self._encrypted_parts) and any(
+            _declares_distribution(files.get(rootfile.full_path)) for rootfile in self._rootfiles
+        )
         self._manifest_tree: etree._Element | None = None
         self._spine_cache: list[str] | None = None
         self._section_paths_cache: list[str] | None = None
@@ -1043,7 +1082,7 @@ class HwpxPackage:
         # (doc.package.save warns about them).
         self._unsaved_document_parts: Callable[[], list[str]] | None = None
         # SHA-256 of the last archive bytes this package's save verified as
-        # editor-open safe (see _save_to_zip); None until such a save.
+        # editor-open safe (see _build_checked_archive); None until such a save.
         self._verified_archive_digest: bytes | None = None
         # The report of that validation, for a caller that needs its evidence for the same bytes.
         self._verified_archive_report: "EditorOpenSafetyReport | None" = None
@@ -1162,7 +1201,25 @@ class HwpxPackage:
         )
 
     @classmethod
-    def open(cls, pkg_file: str | Path | bytes | bytearray | BinaryIO) -> HwpxPackage:
+    def open(
+        cls,
+        pkg_file: str | Path | bytes | bytearray | BinaryIO,
+        *,
+        password: str | None = None,
+    ) -> HwpxPackage:
+        """Open an HWPX package.
+
+        *password* opens a password-protected HWPX (needs the optional ``cryptography`` package:
+        ``pip install "python-hwpx[crypto]"``). Its parts are decrypted in memory and the package
+        then reads and edits like any other; what it saves is **not** encrypted, and it refuses to
+        write over the protected file it was opened from (``save-over-password-source``). A wrong
+        password is :class:`~hwpx.opc._decrypt.HwpxEncryptionError` ``open-password-wrong``. A
+        document that is not encrypted ignores *password*; a distribution (배포용) document cannot
+        be opened with one and stays ``open-encrypted``.
+        """
+
+        if password is not None:
+            return cls._open_protected(pkg_file, password)
         cls._check_open_source(pkg_file)
         if isinstance(pkg_file, (bytes, bytearray)):
             stream: str | Path | BinaryIO = io.BytesIO(pkg_file)
@@ -1175,10 +1232,10 @@ class HwpxPackage:
             # In-memory input goes through ``open_archive`` so the reopen a save
             # does of its own output shares that save's member reads.
             with open_archive(source_bytes) as zf:
-                guard_zip_file(zf)
+                reader = ArchiveReader(zf)
                 infos = [info for info in zf.infolist() if not info.is_dir()]
-                duplicates = duplicate_entry_names(infos)
-                files = read_zip_members(zf)
+                duplicates = list(reader.duplicates)
+                files = reader.read_all()
                 zip_infos = {info.filename: info for info in infos}
                 # Directory entries hold no part; they are kept (in the central directory's order, with
                 # the files) so a save writes them back where they were.
@@ -1239,6 +1296,43 @@ class HwpxPackage:
             name: info for name, info in directories.items() if name not in files
         }
         return package
+
+    @classmethod
+    def _open_protected(
+        cls, pkg_file: str | Path | bytes | bytearray | BinaryIO, password: str
+    ) -> HwpxPackage:
+        """:meth:`open` for a caller that gave a password."""
+
+        if not isinstance(password, str):
+            from ..errors import HwpxTypeError
+
+            # The value is not shown: a caller may have passed the password as bytes.
+            raise HwpxTypeError(
+                f"password 는 str 이어야 합니다 — {type(password).__name__}.",
+                code="open-password-invalid",
+                context={"type": type(password).__name__},
+                suggestion='HwpxDocument.open(path, password="...") 처럼 문자열을 주세요.',
+            )
+        package = cls.open(pkg_file)
+        if not package._encrypted_parts or package._distribution:
+            # Nothing a password opens: a plain document reads as it is, and a distribution
+            # document's parts raise ``open-encrypted`` (protection "distribution") when read.
+            return package
+        from ..hwp5.package import to_hwpx_bytes
+        from ._decrypt import decrypt_parts
+
+        # Rebuilt as an ordinary archive (``mimetype`` first and stored, the rest in the order
+        # they had): an encrypted part was stored because ciphertext does not deflate, and none
+        # of the source's ZIP records can be carried into a save of the plain parts.
+        plain_files = decrypt_parts(package._files, password)
+        order = [name for name in package._zip_order if name in plain_files]
+        order += [name for name in plain_files if name not in order]
+        rebuilt = to_hwpx_bytes({name: plain_files[name] for name in order})
+        decrypted = cls.open(rebuilt)
+        decrypted._opened_with_password = True
+        if isinstance(pkg_file, (str, os.PathLike)):
+            decrypted._password_source_path = os.path.abspath(os.fspath(pkg_file))
+        return decrypted
 
     @staticmethod
     def _parse_container(data: bytes | None) -> list[RootFile]:
@@ -1314,6 +1408,64 @@ class HwpxPackage:
             logger.debug("파트 누락: path=%s", norm_path)
             raise HwpxPackageError(f"File '{norm_path}' is not present in the package.") from exc
 
+    def _snapshot_mutation_state(self, norm_path: str) -> tuple[Any, ...]:
+        return (
+            norm_path in self._files,
+            self._files.get(norm_path),
+            norm_path in self._zip_infos,
+            self._zip_infos.get(norm_path),
+            list(self._zip_order),
+            self._mimetype,
+            list(self._rootfiles),
+            self._version,
+            self._manifest_tree,
+            self._spine_cache,
+            self._section_paths_cache,
+            self._header_paths_cache,
+            self._master_page_paths_cache,
+            self._history_paths_cache,
+            self._version_path_cache,
+            self._version_path_cache_resolved,
+            self._settings_path_cache,
+            self._settings_path_cache_resolved,
+        )
+
+    def _restore_mutation_state(self, norm_path: str, snapshot: tuple[Any, ...]) -> None:
+        (
+            had_file,
+            prev_file,
+            had_zip_info,
+            prev_zip_info,
+            prev_zip_order,
+            prev_mimetype,
+            prev_rootfiles,
+            prev_version,
+            self._manifest_tree,
+            self._spine_cache,
+            self._section_paths_cache,
+            self._header_paths_cache,
+            self._master_page_paths_cache,
+            self._history_paths_cache,
+            self._version_path_cache,
+            self._version_path_cache_resolved,
+            self._settings_path_cache,
+            self._settings_path_cache_resolved,
+        ) = snapshot
+        if had_file:
+            assert prev_file is not None
+            self._files[norm_path] = prev_file
+        else:
+            self._files.pop(norm_path, None)
+        if had_zip_info:
+            assert prev_zip_info is not None
+            self._zip_infos[norm_path] = prev_zip_info
+        else:
+            self._zip_infos.pop(norm_path, None)
+        self._zip_order = prev_zip_order
+        self._mimetype = prev_mimetype
+        self._rootfiles = prev_rootfiles
+        self._version = prev_version
+
     def write(self, path: str, data: bytes | str) -> None:
         norm_path = self._normalize_path(path)
         if isinstance(data, str):
@@ -1332,19 +1484,24 @@ class HwpxPackage:
             pending_rootfiles = self._parse_container(data)
         elif norm_path == self.VERSION_PATH:
             pending_version = self._parse_version(data)
-        self._files[norm_path] = data
-        if norm_path not in self._zip_order:
-            self._zip_order.append(norm_path)
-        if norm_path == self.MIMETYPE_PATH:
-            self._mimetype = mimetype
-        elif norm_path == self.CONTAINER_PATH:
-            assert pending_rootfiles is not None
-            self._rootfiles = pending_rootfiles
-        elif norm_path == self.VERSION_PATH:
-            assert pending_version is not None
-            self._version = pending_version
-        self._invalidate_caches(norm_path)
-        self._validate_structure()
+        snapshot = self._snapshot_mutation_state(norm_path)
+        try:
+            self._files[norm_path] = data
+            if norm_path not in self._zip_order:
+                self._zip_order.append(norm_path)
+            if norm_path == self.MIMETYPE_PATH:
+                self._mimetype = mimetype
+            elif norm_path == self.CONTAINER_PATH:
+                assert pending_rootfiles is not None
+                self._rootfiles = pending_rootfiles
+            elif norm_path == self.VERSION_PATH:
+                assert pending_version is not None
+                self._version = pending_version
+            self._invalidate_caches(norm_path)
+            self._validate_structure()
+        except Exception:
+            self._restore_mutation_state(norm_path, snapshot)
+            raise
 
     def delete(self, path: str) -> None:
         norm_path = self._normalize_path(path)
@@ -1354,11 +1511,16 @@ class HwpxPackage:
             raise HwpxStructureError(
                 "Cannot remove mandatory files ('mimetype', 'container.xml', 'version.xml')."
             )
-        del self._files[norm_path]
-        self._zip_infos.pop(norm_path, None)
-        self._zip_order = [name for name in self._zip_order if name != norm_path]
-        self._invalidate_caches(norm_path)
-        self._validate_structure()
+        snapshot = self._snapshot_mutation_state(norm_path)
+        try:
+            del self._files[norm_path]
+            self._zip_infos.pop(norm_path, None)
+            self._zip_order = [name for name in self._zip_order if name != norm_path]
+            self._invalidate_caches(norm_path)
+            self._validate_structure()
+        except Exception:
+            self._restore_mutation_state(norm_path, snapshot)
+            raise
 
     @staticmethod
     def _normalize_path(path: str) -> str:
@@ -1408,23 +1570,17 @@ class HwpxPackage:
             normalized = self._normalize_path(part_name)
             if normalized not in self._encrypted_parts:
                 raise HwpxXmlSyntaxError.wrap(exc, part_name=normalized) from exc
-            encrypted = HwpxXmlSyntaxError.wrap(
-                exc,
-                part_name=normalized,
-                message=(
-                    "암호가 걸린 HWPX 문서는 지원하지 않습니다"
-                    f"('{normalized}' 파트가 암호화돼 있습니다). "
-                    "한컴오피스에서 문서 암호를 해제한 뒤 다시 저장해 사용하세요."
-                ),
-            )
+            kind = "distribution" if self._distribution else "password"
+            message, suggestion = _encrypted_part_notice(kind, normalized)
+            encrypted = HwpxXmlSyntaxError.wrap(exc, part_name=normalized, message=message)
             # The reason is known, so ``code`` is the stable string, not lxml's number for
             # "start tag expected"; that number stays in ``lxml_code``.
             encrypted.lxml_code = exc.code  # type: ignore[attr-defined]
             raise _with_reason(
                 encrypted,
                 "open-encrypted",
-                "한컴오피스에서 문서 암호를 해제하고 다시 저장한 뒤 여세요.",
-                {"part": normalized},
+                suggestion,
+                {"part": normalized, "protection": kind},
             ) from exc
 
     def set_xml(self, part_name: str, element: etree._Element) -> None:
@@ -1469,11 +1625,13 @@ class HwpxPackage:
 
     def section_paths(self) -> list[str]:
         if self._section_paths_cache is None:
-            paths = [
-                path
-                for path in self._resolve_spine_paths()
-                if path and is_section_part_name(path)
-            ]
+            paths = list(
+                dict.fromkeys(
+                    path
+                    for path in self._resolve_spine_paths()
+                    if path and is_section_part_name(path)
+                )
+            )
             if not paths:
                 logger.warning("manifest spine에서 section 경로를 찾지 못해 파일명 기반 fallback을 사용합니다.")
                 paths = [
@@ -1486,11 +1644,13 @@ class HwpxPackage:
 
     def header_paths(self) -> list[str]:
         if self._header_paths_cache is None:
-            paths = [
-                path
-                for path in self._resolve_spine_paths()
-                if path and is_header_part_name(path)
-            ]
+            paths = list(
+                dict.fromkeys(
+                    path
+                    for path in self._resolve_spine_paths()
+                    if path and is_header_part_name(path)
+                )
+            )
             if not paths and self.has_part(self.HEADER_PATH):
                 logger.warning(
                     "manifest spine에서 header 경로를 찾지 못해 기본 header 경로 fallback을 사용합니다: %s",
@@ -1661,6 +1821,7 @@ class HwpxPackage:
         preserve-what-you-give-it convention for every other field.
         """
 
+        edited = self._manifest_tree_edited()  # before this call changes the tree
         metadata_el = self._metadata_element(create=True)
         # create=True always returns an element -- an internal invariant, not
         # a user-facing error condition, so this narrows the type for mypy
@@ -1703,12 +1864,13 @@ class HwpxPackage:
             for meta_el in metas:
                 meta_el.text = value or None
 
-        self._persist_metadata(metadata_el)
+        self._persist_metadata(metadata_el, edited=edited)
 
     def _clear_named_meta(self, names: Iterable[str]) -> list[str]:
         """Empty every ``opf:meta`` whose ``name`` is one of *names* -- each copy of a key -- and return the
         name of each one that held a value, in document order. Missing fields are not created."""
 
+        edited = self._manifest_tree_edited()  # before this call changes the tree
         metadata_el = self._metadata_element(create=False)
         if metadata_el is None:
             return []
@@ -1724,7 +1886,7 @@ class HwpxPackage:
                 child.remove(grandchild)
             child.text = None
         if cleared:
-            self._persist_metadata(metadata_el)
+            self._persist_metadata(metadata_el, edited=edited)
         return cleared
 
     def clear_document_metadata(
@@ -1749,6 +1911,7 @@ class HwpxPackage:
         no metadata block.
         """
 
+        edited = self._manifest_tree_edited()  # before this call changes the tree
         metadata_el = self._metadata_element(create=False)
         if metadata_el is None:
             return []
@@ -1769,7 +1932,7 @@ class HwpxPackage:
             cleared.append(key)
 
         if cleared:
-            self._persist_metadata(metadata_el)
+            self._persist_metadata(metadata_el, edited=edited)
         return cleared
 
     def add_manifest_item(
@@ -1828,10 +1991,15 @@ class HwpxPackage:
         self._persist_manifest()
         return True
 
-    def _persist_metadata(self, metadata_el: etree._Element) -> None:
+    def _persist_metadata(self, metadata_el: etree._Element, *, edited: bool = False) -> None:
         """Write a change of ``opf:metadata`` alone: only the text of the fields that changed moves
-        (:func:`_splice_metadata`); a part that cannot be edited so is written from the tree."""
+        (:func:`_splice_metadata`); a part that cannot be edited so is written from the tree. When the
+        tree was *edited* before the call (straight on its elements), the whole tree is written, with
+        the change spliced in after (:meth:`_persist_manifest_tree`), so neither is lost."""
 
+        if edited:
+            self._persist_manifest_tree()
+            return
         path = self.main_content.full_path
         current = self._files.get(self._normalize_path(path))
         spliced = None if current is None else _splice_metadata(current, metadata_el)
@@ -1844,12 +2012,116 @@ class HwpxPackage:
             tree = self._manifest_tree
             self.write(path, spliced)
             self._manifest_tree = tree
+        # the tree as the package wrote it: what a save compares it with to find an edit made on it
+        self._manifest_tree_written = None if self._manifest_tree is None else _digest_of(self._manifest_tree)
+
+    def _manifest_tree_edited(self) -> bool:
+        """Whether the manifest tree differs from what this package last wrote of it (or, never written,
+        read): an edit made straight on its elements, not written yet."""
+
+        tree = self._manifest_tree
+        if tree is None:
+            return False
+        written = getattr(self, "_manifest_tree_written", None)
+        if written is None:
+            data = (getattr(self, "_opened_members", None) or {}).get(self._normalize_path(self.main_content.full_path))
+            if not isinstance(data, bytes):
+                return False
+            try:
+                written = _digest_of(parse_xml(data))
+            except (etree.XMLSyntaxError, ValueError):
+                return False
+        return written != _digest_of(tree)
+
+    def _persist_manifest_tree(self) -> None:
+        """Write the whole manifest tree, then splice its metadata into what was written (a field the
+        file keeps as its own element is spliced, as :meth:`_persist_metadata` does), keeping the tree."""
+
+        tree = self._manifest_tree
+        if tree is None:
+            return
+        path = self.main_content.full_path
+        self.set_part(path, tree)
+        current = self._files.get(self._normalize_path(path))
+        metadata_el = tree.find("opf:metadata", OPF_NS)
+        spliced = None if current is None or metadata_el is None else _splice_metadata(current, metadata_el)
+        if spliced is not None and spliced != current:
+            self.write(path, spliced)
+        self._manifest_tree = tree
+        self._manifest_tree_written = _digest_of(tree)
 
     def _persist_manifest(self) -> None:
         """Write the in-memory manifest tree back to the package."""
         tree = self._manifest_tree
         if tree is not None:
             self.set_part(self.main_content.full_path, tree)
+
+    def _snapshot_state(self) -> tuple[Any, ...]:
+        """What a save or a validation may change in this package, for :meth:`_restore_state`.
+
+        The part payloads are bytes, so a copy of the mapping keeps them as they are now. The manifest
+        tree and ``version.xml`` are trees a change may edit in place: their elements are marked
+        (:class:`~hwpx._checkpoint.TreeMark`), and put back on the same elements (#926)."""
+
+        from .._checkpoint import StateMark, SubtreeMark, TreeMark
+
+        trees = tuple(
+            SubtreeMark(tree) if hasattr(tree, "getparent") else TreeMark(tree)
+            for tree in (self._manifest_tree, getattr(self._version, "_element", None))
+            if tree is not None
+        )
+        return (
+            dict(self._files),
+            list(self._zip_order),
+            dict(self._zip_infos),
+            self._manifest_tree,
+            self._mimetype,
+            self._rootfiles,
+            self._version,
+            self._verified_archive_digest,
+            self._verified_archive_report,
+            self._last_built_archive,
+            getattr(self, "_zip_records_outcome", None),
+            trees,
+            StateMark(self._version) if self._version is not None else None,
+        )
+
+    def _restore_state(self, state: tuple[Any, ...]) -> None:
+        """Put back what :meth:`_snapshot_state` took: a validation, or a save that was refused, leaves
+        the package holding the parts it held before the call (#902)."""
+
+        (
+            files,
+            zip_order,
+            zip_infos,
+            manifest_tree,
+            self._mimetype,
+            self._rootfiles,
+            self._version,
+            self._verified_archive_digest,
+            self._verified_archive_report,
+            self._last_built_archive,
+            self._zip_records_outcome,
+            trees,
+            version_state,
+        ) = state
+        for tree in trees:
+            tree.restore()
+        if version_state is not None:
+            version_state.restore()
+        changed = (
+            self._files != files
+            or self._zip_order != zip_order
+            or self._zip_infos != zip_infos
+        )
+        self._files.clear()
+        self._files.update(files)
+        self._zip_order[:] = zip_order
+        self._zip_infos.clear()
+        self._zip_infos.update(zip_infos)
+        if changed:
+            self._invalidate_caches(self.CONTAINER_PATH)
+        self._manifest_tree = manifest_tree
 
     def _invalidate_caches(self, changed_path: str) -> None:
         if changed_path in {self.CONTAINER_PATH, self.main_content.full_path}:
@@ -1949,8 +2221,12 @@ class HwpxPackage:
     ) -> str | Path | BinaryIO | bytes | None:
         if isinstance(pkg_file, (str, os.PathLike)):
             # Before the updates go in: a refused save leaves the package as it was.
-            for message in judge_document_target(pkg_file, writes="hwpx"):
+            for message in judge_document_target(
+                pkg_file, writes="hwpx", password_source=self._password_source_path
+            ):
                 warnings.warn(message, UserWarning, stacklevel=2)
+        if pkg_file is not None and self._opened_with_password:
+            warnings.warn(PASSWORD_DROPPED_NOTICE, UserWarning, stacklevel=2)
         unsaved: Callable[[], list[str]] | None = getattr(self, "_unsaved_document_parts", None)
         missing: list[str] = unsaved() if pkg_file is not None and unsaved is not None else []
         if missing:
@@ -2000,16 +2276,20 @@ class HwpxPackage:
     ) -> bytes:
         if not verify_open_safety:
             _require_unchecked_save_token(_unchecked_token)
-        buffer: io.BytesIO = (
-            _UncheckedSaveBuffer() if not verify_open_safety else io.BytesIO()
-        )
-        self._save_to_zip(
-            buffer,
-            verify_open_safety=verify_open_safety,
-            mark_clean=mark_clean,
-            _unchecked_token=_unchecked_token,
-        )
-        return buffer.getvalue()
+            buffer = _UncheckedSaveBuffer()
+            self._save_to_zip(
+                buffer,
+                verify_open_safety=False,
+                mark_clean=mark_clean,
+                _unchecked_token=_unchecked_token,
+            )
+            return buffer.getvalue()
+        # The checked archive is handed back as it is: copying it through a BytesIO would hold a second
+        # copy of the whole package for the rest of the save (#898).
+        payload, version_was_dirty = self._build_checked_archive(verify_open_safety=True)
+        if mark_clean and version_was_dirty:
+            self._version.mark_clean()
+        return payload
 
     def _save_to_zip(
         self,
@@ -2022,6 +2302,25 @@ class HwpxPackage:
         if not verify_open_safety:
             _require_unchecked_save_token(_unchecked_token)
             _require_unchecked_save_buffer(pkg_file)
+        payload, version_was_dirty = self._build_checked_archive(verify_open_safety=verify_open_safety)
+
+        if isinstance(pkg_file, (str, os.PathLike)):
+            # The engine's one atomic writer (it asks judge_document_target again before writing).
+            from ..quality.save_pipeline import write_bytes_atomically
+
+            write_bytes_atomically(pkg_file, payload)
+        else:
+            _write_stream_or_rollback(pkg_file, payload)
+        if mark_clean and version_was_dirty:
+            self._version.mark_clean()
+
+    def _build_checked_archive(self, *, verify_open_safety: bool) -> tuple[bytes, bool]:
+        """Assemble the archive this save writes and run the save's checks on it.
+
+        Returns the archive and whether ``version.xml`` was dirty before it (the caller marks it clean once
+        the archive is written or handed back). Nothing is written here.
+        """
+
         self._refuse_duplicate_entry_names()
         self._files[self.MIMETYPE_PATH] = self._mimetype.encode("utf-8")
         version_was_dirty = self._version.dirty
@@ -2036,12 +2335,17 @@ class HwpxPackage:
         with sharing_archive_reads():
             register_written_archive(payload)
             with open_archive(payload) as zf_check:
-                bad = zf_check.testzip()
-                if bad is not None:
-                    raise HwpxPackageError(
-                        f"ZIP integrity check failed for entry '{bad}'"
-                    )
-                self._check_written_entries(zf_check)
+                check = ArchiveReader(zf_check)
+                for info in zf_check.infolist():
+                    if info.is_dir():
+                        continue
+                    try:
+                        check.verify(info)
+                    except BadZipFile:
+                        raise HwpxPackageError(
+                            f"ZIP integrity check failed for entry '{info.filename}'"
+                        ) from None
+                self._check_written_entries(check)
             if verify_open_safety:
                 report = self._verify_editor_open_safe_archive(payload)
                 # Remember which exact bytes passed, so the document-level
@@ -2049,16 +2353,7 @@ class HwpxPackage:
                 verified = report is not None and report.ok
                 self._verified_archive_digest = hashlib.sha256(payload).digest() if verified else None
                 self._verified_archive_report = report if verified else None
-
-        if isinstance(pkg_file, (str, os.PathLike)):
-            # The engine's one atomic writer (it asks judge_document_target again before writing).
-            from ..quality.save_pipeline import write_bytes_atomically
-
-            write_bytes_atomically(pkg_file, payload)
-        else:
-            _write_stream_or_rollback(pkg_file, payload)
-        if mark_clean and version_was_dirty:
-            self._version.mark_clean()
+        return payload, version_was_dirty
 
     def _refuse_duplicate_entry_names(self) -> None:
         """A package opened from an archive holding one name twice is refused at save, before anything is
@@ -2200,10 +2495,11 @@ class HwpxPackage:
             for field_name in _RECORD_FIELDS
         )
 
-    def _check_written_entries(self, archive: ZipFile) -> None:
+    def _check_written_entries(self, reader: ArchiveReader) -> None:
         """Refuse the save unless the written archive holds exactly the entries meant, in order, each with
         the content meant -- a copied source record must never stand for content it does not hold."""
 
+        archive = reader.zipfile
         names = [info.filename for info in archive.infolist()]
         expected = self._write_order()
         kept_order = getattr(self, "_expected_entry_order", None)
@@ -2214,7 +2510,7 @@ class HwpxPackage:
             mismatched = [
                 info.filename
                 for info in archive.infolist()
-                if read_member(archive, info) != self._files.get(info.filename, b"")
+                if reader.read(info) != self._files.get(info.filename, b"")
             ]
         if mismatched:
             raise HwpxPackageError(
@@ -2232,10 +2528,10 @@ class HwpxPackage:
     def _verify_editor_open_safe_archive(
         cls, source: str | Path | bytes
     ) -> "EditorOpenSafetyReport":
-        from ..tools.package_validator import validate_editor_open_safety
+        from ..tools.package_validator import _refuses_save, validate_editor_open_safety
 
         report = validate_editor_open_safety(source)
-        if not report.ok:
+        if _refuses_save(report):
             raise HwpxPackageError(
                 "Generated HWPX package failed open-safety validation: "
                 + report.summary,
@@ -2361,3 +2657,9 @@ class HwpxPackage:
             self._files[self.MIMETYPE_PATH],
             ZIP_STORED,
         )
+
+
+def _digest_of(tree: Any) -> bytes:
+    """A digest of *tree* as it serialises (the manifest, to tell an edit made on it since)."""
+
+    return hashlib.blake2b(etree.tostring(tree), digest_size=16).digest()

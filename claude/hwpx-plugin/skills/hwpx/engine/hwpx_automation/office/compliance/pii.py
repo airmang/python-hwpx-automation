@@ -189,9 +189,9 @@ def detect_pii(text: str, policy: PIIPolicy = DEFAULT_POLICY) -> list[PIISpan]:
     if not text:
         return spans
 
+    ascii_text = _detection_text(text)
     if policy.machine_enabled:
         # Matched on the ASCII form; the value reported is the original text at that span.
-        ascii_text = _detection_text(text)
         for match in _RRN_RE.finditer(ascii_text):
             spans.append(_span("rrn", match.start(), match.end(), text[match.start() : match.end()], "high"))
         for match in _PHONE_RE.finditer(ascii_text):
@@ -204,11 +204,12 @@ def detect_pii(text: str, policy: PIIPolicy = DEFAULT_POLICY) -> list[PIISpan]:
                 spans.append(_span("card", match.start(), match.end(), value, "high"))
 
     if policy.contextual_enabled:
-        for match in _ACCOUNT_RE.finditer(text):
-            value = match.group("value")
-            digits = _digits(value)
+        for match in _ACCOUNT_RE.finditer(ascii_text):
+            start, end = match.start("value"), match.end("value")
+            value = text[start:end]
+            digits = _digits(match.group("value"))
             if 10 <= len(digits) <= 14:
-                spans.append(_span("account", match.start("value"), match.end("value"), value, "low"))
+                spans.append(_span("account", start, end, value, "low"))
         for match in _ADDRESS_RE.finditer(text):
             value = match.group("value").rstrip()
             start = match.start("value")

@@ -100,15 +100,18 @@ def _source_path(file_stream: BinaryIO, source_info: DocumentSourceInfo) -> Iter
     suffix = source_info.extension or ""
     # delete=False: on Windows a NamedTemporaryFile cannot be opened again by
     # name while it is open, so it is closed first and removed here.
-    with tempfile.NamedTemporaryFile(suffix=suffix, delete=False) as tmp:
-        start_pos = file_stream.tell()
-        tmp.write(file_stream.read())
-        file_stream.seek(start_pos)
+    tmp_name: str | None = None
     try:
-        yield Path(tmp.name)
+        with tempfile.NamedTemporaryFile(suffix=suffix, delete=False) as tmp:
+            tmp_name = tmp.name
+            start_pos = file_stream.tell()
+            tmp.write(file_stream.read())
+            file_stream.seek(start_pos)
+        yield Path(tmp_name)
     finally:
-        with contextlib.suppress(OSError):
-            os.unlink(tmp.name)
+        if tmp_name is not None:
+            with contextlib.suppress(OSError):
+                os.unlink(tmp_name)
 
 
 def _extract_markdown(result: Any) -> str:

@@ -30,7 +30,7 @@ from pathlib import Path
 from typing import Any, Iterator, Mapping
 
 from .configuration import canonical_env_name, env_value
-from .errors import scrub_paths
+from .errors import public_text
 try:
     import tomllib
 except ModuleNotFoundError:  # Python 3.10 runtime compatibility
@@ -45,19 +45,41 @@ from .tool_contract import (
 )
 
 # FastMCP's call_tool catches a tool's exception and returns an isError result in
-# a copied context, so the structured gate/skew error can't be caught at the
-# dispatch boundary nor handed back via a ContextVar. A plain module global is
-# shared across that boundary (and across threads): the exceptions stash
-# themselves here on construction; the dispatch handler reads it back to rebuild
-# the structured payload (codes + suggestedRetry). Dispatch is serial per request
-# (clear-then-read brackets each call), so this is not a concurrency hazard.
+# a copied context, so a bare immutable ContextVar set inside the tool would not
+# survive back to the caller while a module global would race under concurrency.
+# Binding a per-call mutable one-element slot inside a ContextVar preserves
+# reference visibility across copy_context() / executor boundaries while
+# isolating concurrent tool invocations from each other.
+_GATE_ERROR_SLOT: ContextVar[list[Any] | None] = ContextVar(
+    "hwpx_gate_error_slot", default=None
+)
+#: Outside a scope (a tool called directly, not through the MCP dispatch) the
+#: error goes where it always went: one module global, read back across the
+#: copied context FastMCP runs the tool in.
 _LAST_GATE_ERROR: Any = None
+
+
+@contextmanager
+def gate_error_scope() -> Iterator[None]:
+    """Bind a fresh per-call error slot across copied async/worker contexts."""
+
+    slot: list[Any] = [None]
+    token = _GATE_ERROR_SLOT.set(slot)
+    try:
+        yield
+    finally:
+        _GATE_ERROR_SLOT.reset(token)
 
 
 def take_last_gate_error() -> Any:
     """Pop the most recent gate/skew error recorded since the last clear."""
 
     global _LAST_GATE_ERROR
+    slot = _GATE_ERROR_SLOT.get()
+    if slot is not None:
+        err = slot[0]
+        slot[0] = None
+        return err
     err = _LAST_GATE_ERROR
     _LAST_GATE_ERROR = None
     return err
@@ -65,12 +87,20 @@ def take_last_gate_error() -> Any:
 
 def clear_last_gate_error() -> None:
     global _LAST_GATE_ERROR
-    _LAST_GATE_ERROR = None
+    slot = _GATE_ERROR_SLOT.get()
+    if slot is not None:
+        slot[0] = None
+    else:
+        _LAST_GATE_ERROR = None
 
 
 def _record_gate_error(err: Any) -> None:
     global _LAST_GATE_ERROR
-    _LAST_GATE_ERROR = err
+    slot = _GATE_ERROR_SLOT.get()
+    if slot is not None:
+        slot[0] = err
+    else:
+        _LAST_GATE_ERROR = err
 
 _QUALITY_ENV = canonical_env_name("QUALITY")
 _REQUIRE_CAPABILITY_ENV = canonical_env_name("REQUIRE_CAPABILITY")
@@ -249,37 +279,42 @@ def save_through_pipeline(
         policy = quality
     from .office.rendering import hancom_save_pipeline, save_gate_report
     from .upstream import (
-        flow_tables_cut_at_page_end,
+        reversible_table_flow,
         numbered_fill_targets,
         numbered_fill_warning,
         sections_with_settings_not_first,
     )
 
     settings_not_first = sections_with_settings_not_first(document)
-    # A table Hancom would cut at a page end is made to run across pages before every write.
-    flowed = flow_tables_cut_at_page_end(document) or []
     numbered = numbered_fill_targets(document)
-    report = save_gate_report(
-        document, output_path, quality=policy, pipeline=hancom_save_pipeline()
-    )
-    if not report.ok:
-        raise QualityGateError(report)
+    with reversible_table_flow(document) as flowed:
+        report = save_gate_report(
+            document, output_path, quality=policy, pipeline=hancom_save_pipeline()
+        )
+        if not report.ok:
+            raise QualityGateError(report)
+    if flowed is None and getattr(getattr(document, "tables", None), "all", ()):
+        report.warnings.append("Scoped table correction unavailable, tables preserved (table-page-overflow-unchecked)")
     if settings_not_first:
-        # python-hwpx 7.0.2 moves them while saving and says so in a UserWarning only;
-        # the result of the save says it too (reliability audit M13).
+        # python-hwpx 7.0.2 through 7.1.x move them while saving and say so in a UserWarning
+        # only; after python-hwpx#912 the save keeps them. The result of the save says which
+        # (reliability audit M13).
         still_there = sections_with_settings_not_first(document)
         report.warnings.extend(
-            f"section {index}: its settings (hp:secPr) were in a later paragraph, where Hancom "
-            "does not read them; this save moved them to the section's first paragraph and "
-            "dropped the section's line layout caches (section-properties-not-first)"
-            for index in settings_not_first
+            f"section {index}: its settings (hp:secPr) were in a later paragraph; this save "
+            "moved them to the section's first paragraph and dropped the section's line layout "
+            "caches (section-properties-not-first)"
             if index not in still_there
+            else f"section {index}: its settings (hp:secPr) are in a later paragraph, where Hancom "
+            "starts a new section (the paragraphs before it get default paper and margins); this "
+            "save left them there (section-properties-not-first)"
+            for index in settings_not_first
         )
     report.warnings.extend(
         f"table {entry['tableId']!r}: Hancom would have cut it at the page end (it was treatAsChar "
         f"{'true' if entry['treatAsChar'] else 'false'}, pageSplit {entry['pageSplit']}); this save set it to "
         "run across pages (treatAsChar false, pageSplit CELL) (table-page-overflow-fixed)"
-        for entry in flowed
+        for entry in flowed or ()
     )
     report.warnings.extend(numbered_fill_warning(entry) for entry in numbered)
     return report
@@ -439,7 +474,7 @@ def mutation_receipt_payload(receipt: Any) -> dict[str, Any] | None:
     data.pop("quality", None)
     # Read from the receipt itself: python-hwpx keeps them off its frozen v1 dictionary.
     data["unverified"] = [str(name) for name in getattr(receipt, "unverified", ()) or ()]
-    data["notices"] = [scrub_paths(str(line)) for line in getattr(receipt, "notices", ()) or ()]
+    data["notices"] = [public_text(str(line)) for line in getattr(receipt, "notices", ()) or ()]
     return data
 
 
@@ -527,7 +562,7 @@ def tool_warning_lines(records: list[warnings.WarningMessage]) -> list[str]:
         )
         if not from_ours:
             continue
-        line = f"{category.__name__}: {scrub_paths(str(record.message))}"
+        line = f"{category.__name__}: {public_text(str(record.message))}"
         if line not in lines:
             lines.append(line)
         if len(lines) >= _MAX_TOOL_WARNINGS:

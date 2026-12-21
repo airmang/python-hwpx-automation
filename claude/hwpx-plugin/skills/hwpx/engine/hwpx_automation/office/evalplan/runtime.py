@@ -785,6 +785,30 @@ def _grid_of(data: bytes, table_index: int):
     raise IndexError("table index out of range across sections")
 
 
+def _drop_criteria_column_ops(ti: int, tb: bytes, grid: Any, rep: Any) -> list[dict[str, Any]]:
+    """Delete the 4-가 평가준거 column; its width goes to the 성취기준 leader (it held
+    both columns' worth of header), not to the narrow 상/중/하 label column."""
+    ops: list[dict[str, Any]] = [{"op": "delete_column", "table_index": ti, "cols": [1]}]
+    widths = _column_widths(tb, grid, rep)
+    if widths is not None:
+        ops.append({"op": "set_column_widths", "table_index": ti,
+                    "widths": [widths[0] + widths[1], widths[2], widths[3]]})
+    return ops
+
+
+def _column_widths(tb: bytes, grid: Any, rep: Any) -> list[int] | None:
+    """Each grid column's width, read from cells spanning one column (None when a
+    column has no such cell)."""
+    widths: list[int | None] = [None] * rep.col_count
+    for (_r, c), cell in grid.items():
+        if cell.col_span != 1 or widths[c] is not None:
+            continue
+        sz = re.findall(rb'<hp:cellSz\b[^>]*\bwidth="(\d+)"', tb[cell.start:cell.end])
+        if sz:
+            widths[c] = int(sz[-1])
+    return None if any(w is None for w in widths) else [int(w) for w in widths if w is not None]
+
+
 def _cell_text(tb: bytes, grid, row: int, col: int) -> str:
     from hwpx.table_patch import table_text
     c = grid.get((row, col))
@@ -831,7 +855,7 @@ def fill_achievement(data: bytes, content: EvalPlanContent) -> tuple[bytes, dict
     # label, col2=서술.
     ops: list[dict[str, Any]] = []
     if rep.col_count == 4:
-        ops.append({"op": "delete_column", "table_index": ti, "cols": [1]})
+        ops = _drop_criteria_column_ops(ti, tb, _grid, rep)
     res = _patch(apply_table_ops, data, ops) if ops else None
     data2 = res.data if res is not None else data
     if res is not None and not res.ok:
@@ -920,6 +944,9 @@ def fill_levels(data: bytes, content: EvalPlanContent) -> tuple[bytes, dict[str,
                 cells.append({"table_index": ti, "row": row, "col": desc_col,
                               "text": by_grade[label], "max_lines": 6})
     else:
+        areas = [r for r in content.levels if len(r) >= 2]
+        if len(areas) > 1:
+            return _fill_levels_per_area(data, ti, areas, report)
         abc = content.levels[0][1:1 + (rep.row_count - 1)] if len(content.levels[0]) >= 2 else []
         for k, desc in enumerate(abc):
             r = 1 + k
@@ -929,6 +956,90 @@ def fill_levels(data: bytes, content: EvalPlanContent) -> tuple[bytes, dict[str,
     report["filled"] = len(fr.applied)
     report["skipped"].extend(s.reason for s in fr.skipped)
     return fr.data, report
+
+
+def _level_caption(k: int, area: str) -> str:
+    return f"({k + 1}) {area.strip()}"
+
+
+def _fill_levels_per_area(
+    data: bytes, ti: int, areas: list[list[str]], report: dict[str, Any]
+) -> tuple[bytes, dict[str, Any]]:
+    """A 2015-개정 review with several 영역 gets one 성취수준 table per 영역, each
+    under a ``(1) 영역명`` line, as the form's own 4-가 sample lays its 영역 out: the
+    table is copied once per further 영역, every copy filled with its 영역's A/B/C
+    descriptors, and the 영역 lines are copies of the ``나.`` heading above the table.
+    When the table can't be copied the first 영역 fills the one table (reported)."""
+    from hwpx.body_patch import apply_body_ops, direct_paragraph_spans
+    from hwpx.table_patch import apply_table_ops, fill_cells, section_parts
+
+    n = len(areas)
+    res = _patch(apply_table_ops, data, [{"op": "clone_table", "table_index": ti, "count": n - 1}])
+    if not res.ok:
+        report["skipped"].append(f"copy 성취수준 table per 영역: {[s.reason for s in res.skipped]}")
+        areas = areas[:1]
+        n = 1
+    else:
+        data = res.data
+    cells: list[dict[str, Any]] = []
+    for k, area in enumerate(areas):
+        _sp, _tb, grid, rep = _grid_of(data, ti + k)
+        desc_col = rep.col_count - 1
+        for j, desc in enumerate(area[1:rep.row_count]):
+            if grid.get((1 + j, desc_col)):
+                cells.append({"table_index": ti + k, "row": 1 + j, "col": desc_col, "text": desc, "max_lines": 5})
+    fr = _patch(fill_cells, data, cells)
+    data = fr.data
+    report["filled"] = len(fr.applied)
+    report["skipped"].extend(s.reason for s in fr.skipped)
+    if n < 2:
+        return data, report
+
+    # one '(k) 영역' line before each table: copies of the paragraph just above the
+    # first table, then interleaved with the tables
+    sp, _tb, _grid, _rep = _grid_of(data, ti)
+    sec = section_parts(data)[sp].decode("utf-8")
+    spans = direct_paragraph_spans(sec)
+    holders = [i for i, (a, b) in enumerate(spans) if "<hp:tbl" in sec[a:b]]
+    table_at = _direct_index_of_table(sec, spans, ti - _tables_before(data, sp))
+    if table_at is None or table_at == 0 or any(table_at + k not in holders for k in range(n)):
+        report["skipped"].append("영역 lines not added: the copied tables are not one after another")
+        return data, report
+    head = table_at - 1
+    ops = [
+        {"op": "insert_paragraph_by_clone", "ref_index": head, "count": n,
+         "texts": [_level_caption(k, a[0]) for k, a in enumerate(areas)]},
+        {"op": "reorder_paragraphs", "start": head + 1, "end": head + 2 * n,
+         "order": [x for k in range(n) for x in (k, n + k)]},
+    ]
+    br = _patch(apply_body_ops, data, ops)
+    if br.ok:
+        data = br.data
+        report["areas"] = n
+    else:
+        report["skipped"].append(f"영역 lines not added: {[s.reason for s in br.skipped]}")
+    return data, report
+
+
+def _tables_before(data: bytes, section_path: str) -> int:
+    """How many tables (document index) come before *section_path*."""
+    from hwpx.table_patch import iter_table_spans, section_parts
+    n = 0
+    for sp, section in sorted(section_parts(data).items()):
+        if sp == section_path:
+            return n
+        n += len(iter_table_spans(section))
+    return n
+
+
+def _direct_index_of_table(sec: str, spans: list[tuple[int, int]], local_ti: int) -> int | None:
+    """The section-direct paragraph holding the section's *local_ti*-th table."""
+    from hwpx.table_patch import iter_table_spans
+    tspans = iter_table_spans(sec.encode("utf-8"))
+    if not 0 <= local_ti < len(tspans):
+        return None
+    ts = len(sec.encode("utf-8")[:tspans[local_ti][0]].decode("utf-8"))
+    return next((i for i, (a, b) in enumerate(spans) if a <= ts < b), None)
 
 
 def _batjeom_line(item_label: str, criteria: str) -> str:
@@ -2047,6 +2158,171 @@ def _prune_header_empty_bullets(data: bytes, ti: int) -> bytes:
     return data
 
 
+# --------------------------------------------------------------------------- #
+# Layout tidy (2026-12): what a teacher fixes by hand after a fill -- one item per
+# line, no leftover empty sample paragraphs, rows no taller than their content.
+# --------------------------------------------------------------------------- #
+
+_CODE_RUN = re.compile(r"\]\s*(?=\[1\d)")
+_SCORE_PCT = re.compile(r"^(\d+\s*점)\s*(\(\s*\d+\s*%\s*\))$")
+
+
+def _cell_lines(text: str) -> str:
+    """MD cell text as cell lines: ``**`` emphasis dropped, ``<br>`` and the MD's
+    `` / `` item separator become line breaks, run-together 성취기준 codes
+    (``[a][b]``) one per line, and a ``35점(35%)`` score splits as the form writes it
+    (``35점`` over ``(35%)``)."""
+    s = re.sub(r"<br\s*/?>", "\n", (text or "").replace("**", ""), flags=re.IGNORECASE)
+    s = _split_outside_parens(s)
+    s = _CODE_RUN.sub("]\n", s)
+    s = _SCORE_PCT.sub(r"\1\n\2", s.strip())
+    return "\n".join(ln.strip() for ln in s.split("\n") if ln.strip())
+
+
+def _split_outside_parens(s: str) -> str:
+    """`` / `` -> line break, except inside brackets ('① 영역(가. 하나 / 나. 둘)' keeps
+    its sub-items on the area's line)."""
+    out: list[str] = []
+    depth = 0
+    i = 0
+    while i < len(s):
+        ch = s[i]
+        if ch in "([（":
+            depth += 1
+        elif ch in ")]）" and depth:
+            depth -= 1
+        m = re.match(r"\s+/\s+", s[i:]) if ch.isspace() and depth == 0 else None
+        if m:
+            out.append("\n")
+            i += m.end()
+            continue
+        out.append(ch)
+        i += 1
+    return "".join(out)
+
+
+_LINESEG_BLOCK = re.compile(r"<hp:linesegarray>.*?</hp:linesegarray>|<hp:linesegarray\s*/>", re.DOTALL)
+_TAG = re.compile(r"<[^<>]*>")
+_EMPTY_PARA_TAGS = re.compile(r"</?hp:(?:p|run|t)\b[^<>]*>")
+
+
+def _is_empty_text_para(para: str) -> bool:
+    """A paragraph holding nothing at all: only run/text tags (no control, picture
+    or nested object) and no text between them."""
+    body = _LINESEG_BLOCK.sub("", para)
+    if _TAG.sub("", body).strip():
+        return False
+    return all(_EMPTY_PARA_TAGS.fullmatch(tag) for tag in _TAG.findall(body))
+
+
+def _empty_text_para_spans(cell_xml: bytes) -> list[tuple[int, int]]:
+    """Byte spans of the empty paragraphs after the first in a cell that hold nothing
+    at all -- no text, no control, picture or nested object. Cells holding a nested
+    table are left alone. The first paragraph always stays (a cell needs one)."""
+    s = cell_xml.decode("utf-8")
+    if "<hp:tbl" in s[1:]:
+        return []
+    spans: list[tuple[int, int]] = []
+    for i, m in enumerate(re.finditer(r"<hp:p\b.*?</hp:p>", s, re.DOTALL)):
+        if i and _is_empty_text_para(m.group(0)):
+            spans.append((len(s[:m.start()].encode("utf-8")), len(s[:m.end()].encode("utf-8"))))
+    return spans
+
+
+def _prune_empty_cell_paragraphs(data: bytes, ti: int, rows: Sequence[int] | None = None) -> tuple[bytes, int]:
+    """Drop the empty sample paragraphs a fill left under the text in table *ti*'s
+    cells (rows *rows*, every row when None) -- the donor's extra sample lines that
+    keep a filled row as tall as the sample was. Byte-preserving: whole empty
+    ``<hp:p>`` elements go, only that section part is rewritten. Returns the bytes
+    and how many paragraphs went."""
+    from hwpx.patch import rewrite_package_parts
+    from hwpx.table_patch import direct_table_cells, iter_table_spans, section_parts
+
+    idx = ti
+    for sp, section in sorted(section_parts(data).items()):
+        spans = iter_table_spans(section)
+        if idx >= len(spans):
+            idx -= len(spans)
+            continue
+        ts, te = spans[idx]
+        tb = section[ts:te]
+        keep_rows = set(rows) if rows is not None else None
+        edits: list[tuple[int, int]] = []
+        for cell in direct_table_cells(tb):
+            if keep_rows is not None and cell.row not in keep_rows:
+                continue
+            for a, b in _empty_text_para_spans(tb[cell.start:cell.end]):
+                edits.append((ts + cell.start + a, ts + cell.start + b))
+        if not edits:
+            return data, 0
+        new_section = section
+        for a, b in sorted(edits, reverse=True):
+            new_section = new_section[:a] + new_section[b:]
+        return rewrite_package_parts(data, {sp: new_section}), len(edits)
+    return data, 0
+
+
+def _compact_row_heights(data: bytes, ti: int, rows: Sequence[int] | None = None) -> tuple[bytes, list[str]]:
+    """Bring table *ti*'s rows (*rows*, every row when None) no taller than the
+    table's usual (median) row; 한/글 grows a row back to fit what it holds, never
+    shrinks one below its saved height. Each row first takes its own shortest cell
+    and a merged cell becomes the sum of its rows -- so a cell split out of a donor
+    merge no longer keeps the merge's whole height, and a sample row sized for ten
+    lines no longer stays that tall for one. Refusals (a nested
+    table, a row whose height can't be derived) are returned, the bytes unchanged."""
+    from hwpx.table_patch import apply_table_ops, direct_table_cells
+
+    _sp, tb, _grid, rep = _grid_of(data, ti)
+    heights: dict[int, list[int]] = {}
+    for cell in direct_table_cells(tb):
+        if cell.row_span != 1:
+            continue
+        sz = re.findall(rb'<hp:cellSz\b[^>]*\bheight="(\d+)"', tb[cell.start:cell.end])
+        if sz:
+            heights.setdefault(cell.row, []).append(int(sz[-1]))
+    wanted = [r for r in (rows if rows is not None else range(rep.row_count)) if r in heights]
+    if not wanted:
+        return data, []
+    own = {r: min(heights[r]) for r in wanted}
+    floor = sorted(own.values())[len(own) // 2]
+    target = {r: min(own[r], floor) for r in wanted}
+    target = {r: h for r, h in target.items() if max(heights[r]) != h}
+    if not target:
+        return data, []
+    res = _patch(apply_table_ops, data, [{"op": "set_row_heights", "table_index": ti, "heights": target}])
+    if not res.ok:
+        return data, [f"table {ti} row heights kept: {[s.reason for s in res.skipped]}"]
+    return res.data, []
+
+
+def _tidy_tables(data: bytes, content: EvalPlanContent) -> tuple[bytes, dict[str, Any]]:
+    """Layout tidy over every table the fill wrote: drop leftover empty sample
+    paragraphs, then bring rows down to the table's usual height (data rows only for
+    the schedule, whose header row is shorter than any data row)."""
+    from ..form_fill.classification import _classify, _tables
+
+    report: dict[str, Any] = {"paragraphs_dropped": 0, "tables": 0, "skipped": []}
+    kinds = {"achievement", "level", "ratio", "rubric"}
+    targets: list[tuple[int, int]] = []          # (table index, first row to compact)
+    sched = _schedule_index(data)
+    if sched is not None and content.schedule:
+        targets.append((sched, 1))
+    for i, t in enumerate(_tables(data)):
+        if i == sched:
+            continue
+        if _classify(t) in kinds or "정의적 능력 평가 요소" in t.text:
+            targets.append((i, 0))
+    for ti, first_row in targets:
+        _sp, _tb, _grid, rep = _grid_of(data, ti)
+        rows = list(range(first_row, rep.row_count))
+        data, n = _prune_empty_cell_paragraphs(data, ti, rows)
+        data, notes = _compact_row_heights(data, ti, rows)
+        report["paragraphs_dropped"] += n
+        report["skipped"].extend(notes)
+        report["tables"] += 1
+    return data, report
+
+
 def _fill_rubrics_detailed(
     data: bytes, content: EvalPlanContent, report: dict[str, Any]
 ) -> tuple[bytes, dict[str, Any]]:
@@ -2319,10 +2595,11 @@ def _prose_items(raw: str, header_words: Sequence[str] = ()) -> list[str]:
         if s.startswith(hw):
             s = s[len(hw):].strip()
     # split before each Korean-letter ordinal marker '가.'..'하.'
-    parts = re.split(r"(?<!\S)(?=[가-힣]\.\s)", s)
-    items = [re.sub(r"^[가-힣]\.\s*", "", p).strip() for p in parts if p.strip()]
-    # drop residual '- ' bullet / title fragments with no ordinal
-    return [it for it in items if it and not it.startswith("평가")]
+    parts = [p.strip() for p in re.split(r"(?<!\S)(?=[가-힣]\.\s)", s) if p.strip()]
+    # drop residual '- ' bullet / title fragments with no ordinal; an item that has
+    # its ordinal stays even when it opens with '평가' ('아. 평가 결과를 …')
+    return [re.sub(r"^[가-힣]\.\s*", "", p).strip() for p in parts
+            if re.match(r"^[가-힣]\.\s", p) or not p.startswith("평가")]
 
 
 _ORDINALS = "가나다라마바사아자차카타파하"
@@ -2330,18 +2607,18 @@ _ORDINALS = "가나다라마바사아자차카타파하"
 
 def fill_sections(data: bytes, content: EvalPlanContent) -> tuple[bytes, dict[str, Any]]:
     """Fill the 가./나./다. prose slots of §1 목적 / §2 기본방향 / §3 방침 with the
-    review MD's items (byte-preserving paragraph splices).
+    review MD's items, one paragraph per item (byte-preserving paragraph ops).
 
     A slot = a paragraph starting with an ordinal marker ('가.'…), whether empty
     (§1/§2 ship empty placeholders) or already holding the blank's generic sample
-    prose (§3). Each slot keeps its ordinal ('가. <item>') so the numbering
-    survives, and NO item is dropped: when the review has more items than slots,
-    the surplus is appended -- with its own ordinals -- to the last slot (the
-    blank's fixed placeholder count can't grow, and paragraph_patch only
-    *replaces*). §11 결과분석 is deferred (its 가./(1)(2)(3)/나. sub-structure would
-    be flattened) and keeps the blank's generic content -- reported, not faked.
-    Sections whose slots can't be located are reported."""
-    from hwpx.patch import paragraph_chunks, paragraph_patch
+    prose (§3). Each item takes its own ordinal ('가. <item>'). When the review has
+    more items than slots, the surplus items get paragraphs of their own copied from
+    the last slot; slots past the review's last item go, and so does a sample line
+    that continues a sample item (no ordinal of its own, between the slots). §11
+    결과분석 is deferred (its 가./(1)(2)(3)/나. sub-structure would be flattened) and
+    keeps the blank's generic content -- reported, not faked. Sections whose slots
+    can't be located are reported."""
+    from hwpx.body_patch import apply_body_ops, direct_paragraph_spans
     from hwpx.table_patch import section_parts, table_text
 
     report: dict[str, Any] = {"filled": 0, "skipped": [], "deferred": ["analysis(§11): rich sub-structure kept generic"]}
@@ -2349,50 +2626,52 @@ def fill_sections(data: bytes, content: EvalPlanContent) -> tuple[bytes, dict[st
     if not sections:
         return data, report
     sp = min(sections)
-    section = sections[sp]
-    texts = [table_text(chunk).strip() for chunk in paragraph_chunks(section)]
+    section = sections[sp].decode("utf-8")
+    texts = [table_text(section[a:b].encode("utf-8")).strip() for a, b in direct_paragraph_spans(section)]
+    ordinal = re.compile(r"^[가나다라마바사아자차카타파하]\.(\s|$)")
 
-    def slots_after(header_kw: str, next_kw: str) -> list[int]:
+    def region(header_kw: str, next_kw: str) -> tuple[list[int], list[int]]:
+        """(slots, continuation lines) between the two section headings."""
         try:
-            hi = next(i for i, t in enumerate(texts) if t == header_kw)
+            hi = next(i for i, t in enumerate(texts) if t.endswith(header_kw))
         except StopIteration:
-            return []
-        end = len(texts)
-        for j in range(hi + 1, len(texts)):
-            if texts[j] == next_kw:
-                end = j
-                break
-        # a slot = a paragraph whose text is an ordinal marker (empty or filled)
-        return [j for j in range(hi + 1, end)
-                if re.match(r"^[가나다라마바사아자차카타파하]\.(\s|$)", texts[j])]
+            return [], []
+        end = next((j for j in range(hi + 1, len(texts)) if texts[j].endswith(next_kw)), len(texts))
+        slots = [j for j in range(hi + 1, end) if ordinal.match(texts[j])]
+        cont = [j for j in range(slots[0] + 1, slots[-1]) if texts[j] and j not in slots] if slots else []
+        return slots, cont
 
     plan = [
         ("purposes", "평가의 목적", "평가의 기본 방향", ("평가의 목적",)),
         ("directions", "평가의 기본 방향", "평가 방침", ("평가의 기본 방향",)),
         ("policies", "평가 방침", "성취기준 및 성취수준", ("평가 방침",)),
     ]
-    patches: list[dict[str, Any]] = []
-    for attr, header, nxt, titlewords in plan:
-        items = _prose_items(getattr(content, attr, ""), titlewords)
-        slots = slots_after(header, nxt)
+    ops: list[dict[str, Any]] = []
+    for attr, header, nxt, titlewords in reversed(plan):    # back to front: indices hold
+        items = _prose_items(getattr(content, attr, "").replace("**", ""), titlewords)
+        slots, cont = region(header, nxt)
         if not slots or not items:
             if items:
                 report["skipped"].append(f"{attr}: no ordinal placeholder located")
             continue
-        # number every item, then pack into the fixed slots without dropping any
         numbered = [f"{_ORDINALS[i]}. {it}" for i, it in enumerate(items)]
         k = len(slots)
-        packed = numbered if len(numbered) <= k else numbered[:k - 1] + [" ".join(numbered[k - 1:])]
-        for slot_idx, text in zip(slots, packed):
-            patches.append({"section_path": sp, "paragraph_index": slot_idx, "text": text})
+        used = slots[:len(numbered)]
+        ops += [{"op": "set_paragraph_text", "index": i, "text": t} for i, t in zip(used, numbered)]
+        if len(numbered) > k:
+            ops.append({"op": "insert_paragraph_by_clone", "ref_index": slots[-1],
+                        "count": len(numbered) - k, "texts": numbered[k:]})
+        drop = sorted(set(cont) | set(slots[len(numbered):]), reverse=True)
+        ops += [{"op": "delete_paragraph", "index": i} for i in drop]
+        report["filled"] += len(numbered)
 
-    if not patches:
+    if not ops:
         report["skipped"].append("no fillable prose placeholders located")
         return data, report
-    pres = paragraph_patch(data, patches)
-    report["filled"] = len(pres.applied)
-    report["skipped"].extend(s.reason for s in pres.skipped)
-    return pres.data, report
+    res = _patch(apply_body_ops, data, ops)
+    if not res.ok:
+        report["skipped"].extend(str(s) for s in res.skipped)
+    return res.data, report
 
 
 def _flatten_schedule_merges(data: bytes, ti: int) -> tuple[bytes, list[str]]:
@@ -2442,15 +2721,39 @@ def fill_schedule(data: bytes, content: EvalPlanContent) -> tuple[bytes, dict[st
         report["skipped"].append("no schedule table found")
         return data, report
     data, report["unmerged"] = _flatten_schedule_merges(data, ti)
+    data = _fit_schedule_rows(data, ti, len(content.schedule), report)
     cells = []
     for i, row in enumerate(content.schedule):
         r = i + 1  # row 0 is the header
         for col in range(min(6, len(row))):
-            cells.append({"table_index": ti, "row": r, "col": col, "text": row[col], "max_lines": 4})
+            cells.append({"table_index": ti, "row": r, "col": col, "text": _cell_lines(row[col]),
+                          "max_lines": max(4, _cell_lines(row[col]).count("\n") + 2)})
     fr = _patch(fill_cells, data, cells)
     report["filled"] = len(fr.applied)
     report["skipped"].extend(s.reason for s in fr.skipped)
     return fr.data, report
+
+
+def _fit_schedule_rows(data: bytes, ti: int, n: int, report: dict[str, Any]) -> bytes:
+    """Give the schedule exactly *n* data rows: the donor's sample rows past the
+    review's last week go (an empty row with a stray 월/주 otherwise prints at the
+    bottom), and a review longer than the donor gets rows copied from the last one."""
+    from hwpx.table_patch import apply_table_ops
+
+    _sp, _tb, _grid, rep = _grid_of(data, ti)
+    have = rep.row_count - 1
+    if n < 1 or n == have:
+        return data
+    if n < have:
+        op = {"op": "delete_row", "table_index": ti, "rows": list(range(n + 1, rep.row_count))}
+    else:
+        op = {"op": "insert_row_by_clone", "table_index": ti, "ref_row": have, "count": n - have, "blank": True}
+    res = _patch(apply_table_ops, data, [op])
+    if not res.ok:
+        report["skipped"].append(f"schedule rows kept at {have}: {[s.reason for s in res.skipped]}")
+        return data
+    report["rows_changed"] = n - have
+    return res.data
 
 
 def _schedule_index(data: bytes) -> int | None:
@@ -2638,12 +2941,14 @@ def fill_ratio(data: bytes, content: EvalPlanContent) -> tuple[bytes, dict[str, 
                     parts = [area_vals[area_cols.index(ac)].strip()
                              for ac in spanned if area_cols.index(ac) < len(area_vals)]
                     parts = [p for p in parts if p and p != "—"]
-                    val = " / ".join(dict.fromkeys(parts))
+                    val = _cell_lines("\n".join(dict.fromkeys(parts)))
             else:
                 val = area_vals[k].strip() if k < len(area_vals) else ""
                 if val == "—":
                     val = ""      # clear leftover sample where the MD has no value
-            cells.append({"table_index": ti, "row": r, "col": cc, "text": val, "max_lines": 3})
+                val = _cell_lines(val)
+            cells.append({"table_index": ti, "row": r, "col": cc, "text": val,
+                          "max_lines": max(3, val.count("\n") + 1)})
             wrote = True
         # 합계 column: fill only when the MD supplies a concrete total (not '—')
         if total and total.strip() not in ("", "—") and total_col is not None and grid.get((r, total_col)):
@@ -2824,14 +3129,223 @@ def _md_row_cells(
             nums = [int(n) for p in parts for n in _PCT_RE.findall(p)]
             val = f"{sum(nums)}%" if nums else ""
         else:
-            val = " / ".join(dict.fromkeys(parts))
-        out.append({"table_index": ti, "row": cell.row, "col": cell.col, "text": val, "max_lines": 3})
+            val = _cell_lines("\n".join(dict.fromkeys(parts)))
+        out.append({"table_index": ti, "row": cell.row, "col": cell.col, "text": val,
+                    "max_lines": max(3, val.count("\n") + 1)})
     return out
+
+
+def _title_bounds(data: bytes) -> tuple[bytes, int, int]:
+    from hwpx.table_patch import iter_table_spans, section_parts
+
+    path = "Contents/section0.xml"
+    section = section_parts(data).get(path, b"")
+    spans = iter_table_spans(section)
+    if not spans:
+        raise ValueError("Missing evaluation-plan title table")
+    part, _, grid, layout = _grid_of(data, 0)
+    if (part != path or not layout.ok or (layout.row_count, layout.col_count) != (1, 1)
+            or set(grid) != {(0, 0)}):
+        raise ValueError("Missing evaluation-plan title cell")
+    cell = grid[0, 0]
+    return section, spans[0][0] + cell.start, spans[0][0] + cell.end
+
+
+# A school can leave the term or the grade out of its own heading.
+_PLAN_HEADING = re.compile(r"[0-9]{4}학년도.*평가계획")
+# Schools number the two section bands as Ⅰ/Ⅱ, I/II or 1./2.
+_BAND_NUMBER = re.compile(r"^(?:[ⅠⅡ]|I{1,2}|[12])[.)]?")
+
+
+class _TitleNotSplit(ValueError):
+    """The requested title has no single grade and subject for the two fields."""
+
+
+def _title_cell(section: bytes, title: str) -> Any:
+    """Verify the actual target before passing any title edit to the core."""
+    from hwpx.opc.security import parse_xml_stdlib
+
+    if not title.strip():
+        raise ValueError("Empty evaluation-plan title")
+    root = parse_xml_stdlib(section)
+    first_table = root.find(".//{*}tbl")
+    tables = root.findall("./{*}p/{*}run/{*}tbl")
+    candidates = []
+    for table in tables:
+        if table.get("rowCnt") != "1" or table.get("colCnt") != "1":
+            continue
+        text = "".join(t.text or "" for t in table.findall(".//{*}t"))
+        if _PLAN_HEADING.fullmatch("".join(text.split())):
+            candidates.append(table)
+    if len(candidates) != 1 or candidates[0] is not first_table:
+        raise ValueError("Missing or ambiguous evaluation-plan title")
+    # A heading in an ordinary notice can have exactly the same wording.
+    # Both supported forms have two distinct section bands after the title.
+    bands = [
+        _BAND_NUMBER.sub("", "".join("".join(t.text or "" for t in table.findall(".//{*}t")).split()))
+        for table in tables[1:]
+        if table.get("rowCnt") == "1" and table.get("colCnt") == "2"
+    ]
+    if (len(tables) < 3 or tables[1].get("colCnt") != "2" or tables[1].get("rowCnt") != "1"
+            or bands[:2] != ["교수학습운영계획", "평가세부계획"]):
+        raise ValueError("Missing evaluation-plan sections after title")
+    cells = candidates[0].findall("./{*}tr/{*}tc")
+    if len(cells) != 1:
+        raise ValueError("Invalid evaluation-plan title cell")
+    return cells[0]
+
+
+def _title_controls(first: Any, cell: bytes) -> bool:
+    """Preserve both anonymous fields or reject the target before writing."""
+    paras = first.findall("./{*}subList/{*}p")
+    fields = first.findall("./{*}subList/{*}p/{*}run/{*}ctrl/*")
+    names = [node.tag.rsplit("}", 1)[-1] for node in fields]
+    if names != ["fieldBegin", "fieldEnd"] * (len(fields) // 2):
+        raise ValueError("Unpaired evaluation-plan title field")
+    ids: set[str] = set()
+    for begin, close in zip(fields[::2], fields[1::2]):
+        key = begin.get("id")
+        if (not key or key in ids or key != close.get("beginIDRef")
+                or begin.get("fieldid") != close.get("fieldid")):
+            raise ValueError("Unpaired evaluation-plan title field")
+        ids.add(key)
+    if len(paras) != 1 or len(first.findall(".//{*}p")) != 1:
+        raise ValueError("Unexpected evaluation-plan title paragraphs")
+    if not fields and not first.findall(".//{*}ctrl"):
+        _check_title_template(paras[0], plain=True)
+        return False
+    controls = re.findall(rb"<hp:ctrl>.*?</hp:ctrl>", cell, re.S)
+    if (len(controls) != 4 or len(fields) != 4
+            or len(first.findall(".//{*}ctrl")) != 4
+            or any(n.get("type") != "CLICK_HERE" or n.get("name") or n.get("dirty") != "1"
+                   for n in fields[::2])):
+        raise ValueError("Unsupported evaluation-plan title controls")
+    _check_title_template(paras[0])
+    return True
+
+
+def _check_title_template(para: Any, *, plain: bool = False) -> None:
+    groups = [""]
+    for item in para.findall("./{*}run/*"):
+        tag = item.tag.rsplit("}", 1)[-1]
+        if tag == "ctrl":
+            groups.append("")
+        elif tag == "t" and all(child.tag.endswith("}fwSpace") and not child.tail for child in item):
+            groups[-1] += item.text or ""
+        elif tag != "container" or item.find(".//{*}t") is not None:
+            raise ValueError("Unexpected content in evaluation-plan title")
+    # Position alone is not evidence, even for a heading without fields.
+    heading = "".join("".join(groups).split())
+    if not _PLAN_HEADING.fullmatch(heading):
+        raise ValueError("Unrecognised evaluation-plan title")
+    if plain:
+        return
+    if (len(groups) != 5 or not re.fullmatch(r"[0-9]{4}학년도[0-9]+학기", "".join(groups[0].split()))
+            or not re.fullmatch(r"[0-9]+|[*]+", groups[1])
+            or groups[2].strip() != "학년" or not re.fullmatch(r"[*]+", groups[3])
+            or "평가계획" not in "".join(groups[4].split())):
+        raise ValueError("Not a blank evaluation-plan title")
+
+
+def _title_skeleton(cell: bytes) -> bytes:
+    """Only direct text, fitted font references and the line cache can change."""
+    cell = re.sub(rb"<hp:t>[^<]*</hp:t>", b"<hp:t/>", cell.replace(b"<hp:fwSpace/>", b""))
+    cell = re.sub(rb'<hp:run charPrIDRef="[0-9]+"', b"<hp:run", cell)
+    return re.sub(rb"<hp:linesegarray>.*?</hp:linesegarray>", b"", cell, flags=re.S)
+
+
+def _title_pieces(title: str) -> tuple[str, ...]:
+    match = re.fullmatch(
+        r"([0-9]{4}\s*학년도\s*[0-9]+\s*학기\s*)([0-9]+)(\s*학년\s*)"
+        r"(.+?)(\s*(?:교수\s*학습\s*운영\s*및\s*)?평가\s*계획)", title.strip(),
+    )
+    if (not match or not match[4].strip(" *「」")
+            or "".join(match[4].split()) == "교수학습운영및"):
+        raise _TitleNotSplit("Cannot identify the grade and subject in the requested title")
+    return match.groups()
+
+
+def _verify_title_markers(cell: bytes, original: bytes, title: str) -> None:
+    """A matching full title is insufficient if the two fields are empty or swapped."""
+    from hwpx.table_patch import table_text
+
+    parts = re.split(rb"<hp:ctrl>.*?</hp:ctrl>", cell, flags=re.S)
+    if (_title_skeleton(cell) != _title_skeleton(original)
+            or tuple(table_text(part) for part in parts) != _title_pieces(title)):
+        raise ValueError("Evaluation-plan title moved a field or a decoration")
+
+
+def _fill_title_fields(original: bytes, title: str) -> bytes:
+    """Keep each value in its own CLICK_HERE. Hancom adds prompts to empty fields."""
+    from html import escape
+
+    parts = re.split(rb"(<hp:ctrl>.*?</hp:ctrl>)", original, flags=re.S)
+    if len(parts) != 9:
+        raise ValueError("Unexpected title field layout")
+    for i, value in enumerate(_title_pieces(title)):
+        part = parts[2 * i].replace(b"<hp:fwSpace/>", b"")
+        slots = list(re.finditer(rb"<hp:t>([^<]*)</hp:t>", part))
+        filled = [slot for slot in slots if slot[1].strip()]
+        if len(filled) != 1:
+            raise ValueError("Ambiguous evaluation-plan title text position")
+        if i == 1 and filled[0][1].isdigit() and filled[0][1] != value.encode():
+            raise ValueError("Requested grade conflicts with the evaluation-plan title field")
+        # Clear the original padding around the decoration without moving it.
+        for slot in reversed(slots):
+            text = escape(value, quote=False).encode() if slot is filled[0] else b""
+            part = part[:slot.start(1)] + text + part[slot.end(1):]
+        parts[2 * i] = part
+    cell = _LINESEG_BLOCK.sub("", b"".join(parts).decode()).encode()
+    _verify_title_markers(cell, original, title)
+    return cell
+
+
+_TITLE_LEFT = b"<title-left/>"
+
+
+def _fill_final_cells(data: bytes, cells: list[dict[str, Any]], title: str) -> tuple[bytes, bytes | None]:
+    from hwpx.patch import rewrite_package_parts
+    from hwpx.table_patch import fill_cells, table_text
+
+    if not title:
+        return _patch(fill_cells, data, cells).data, None
+    section, start, end = _title_bounds(data)
+    original = section[start:end]
+    protected = None
+    if _title_controls(_title_cell(section, title), original):
+        try:
+            _title_pieces(title)
+        except _TitleNotSplit:
+            # The form is the right one; only this wording cannot go into its
+            # grade and subject fields. Leave the heading and finish the rest.
+            return (_patch(fill_cells, data, cells).data if cells else data), _TITLE_LEFT
+        protected = _fill_title_fields(original, title)
+        data = rewrite_package_parts(data, {"Contents/section0.xml": section[:start] + protected + section[end:]})
+    else:
+        cells = [{"table_index": 0, "row": 0, "col": 0, "text": title, "max_lines": 1}, *cells]
+    # The table patch gate also checks the input when the title was the
+    # only edit and there are no ordinary cells left to fill.
+    fill = _patch(fill_cells, data, cells)
+    data = fill.data
+    if not fill.open_safety.get("ok"):
+        raise ValueError("Evaluation-plan title failed the open-safety check")
+    section, start, end = _title_bounds(data)
+    if table_text(section[start:end]).strip() != title.strip():
+        raise ValueError("Evaluation-plan title did not match the requested text")
+    return data, protected
 
 
 def finalize_evalplan(data: bytes, content: EvalPlanContent) -> tuple[bytes, dict[str, Any]]:
     """Deterministic post-fill cleanup: turn a *filled* donor 평가계획 form into a
     submittable 채움본 without a bespoke driver script.
+
+    A requested title requires a single-cell plan heading in the first table,
+    followed by the teaching and assessment section headings. Unrecognised
+    targets, partial or occupied title fields and a grade that conflicts with
+    the form raise ValueError before filling. A title that names no single
+    grade and subject cannot go into a form with grade and subject fields:
+    the heading is then left as it is, ``report["title"]`` is False and a
+    ``evalplan-title-not-written`` warning says so.
 
     Runs the recipe's mechanical steps -- fill the title / teacher / 정의적 cells,
     prune the donor's instruction scaffolding and orphaned sample headings (bounded
@@ -2847,8 +3361,6 @@ def finalize_evalplan(data: bytes, content: EvalPlanContent) -> tuple[bytes, dic
     ordinal sharing a paragraph with a red instruction is removed as a unit. Returns
     ``(clean_bytes, report)``."""
     import html
-    import io
-    import zipfile
 
     from hwpx.body_patch import (
         apply_body_ops,
@@ -2856,7 +3368,8 @@ def finalize_evalplan(data: bytes, content: EvalPlanContent) -> tuple[bytes, dic
         recolor_runs_by_color,
         strip_runs_by_color,
     )
-    from hwpx.table_patch import fill_cells, strip_trailing_table_captions
+    from hwpx.opc.security import ArchiveReader
+    from hwpx.table_patch import strip_trailing_table_captions
 
     from ..form_fill.classification import _tables
     from ..form_fill.guidance import is_form_instruction
@@ -2874,10 +3387,10 @@ def finalize_evalplan(data: bytes, content: EvalPlanContent) -> tuple[bytes, dic
     }
 
     def _sec_hdr(d: bytes) -> tuple[str, str]:
-        z = zipfile.ZipFile(io.BytesIO(d))
-        sec = z.read("Contents/section0.xml").decode("utf-8")
-        hdr_name = next(n for n in z.namelist() if n.endswith("header.xml"))
-        return sec, z.read(hdr_name).decode("utf-8")
+        with ArchiveReader(d) as z:
+            sec = z.read("Contents/section0.xml").decode("utf-8")
+            hdr_name = next(n for n in z.names() if n.endswith("header.xml"))
+            return sec, z.read(hdr_name).decode("utf-8")
 
     def _red_ids(hdr: str) -> set[str]:
         out: set[str] = set()
@@ -2910,12 +3423,10 @@ def finalize_evalplan(data: bytes, content: EvalPlanContent) -> tuple[bytes, dic
     def first(pred, start: int = 0) -> int | None:
         return next((i for i in range(start, len(texts)) if pred(i)), None)
 
-    # (2e) 성취수준별 고정분할점수 labels -- red form scaffolding; delete all (the
-    # engine already kept the single subject-matching 성취율 table by band count).
-    del_idx.update(
-        i for i in range(len(texts))
-        if not has_tbl[i] and texts[i].startswith("성취수준별 고정분할점수")
-    )
+    # (2e) 성취수준별 고정분할점수 labels -- one per 성취율 table the donor offered; the
+    # engine kept the single subject-matching table by band count, so the label
+    # nearest above that table (no table between) stays and the others go.
+    del_idx.update(_unkept_cut_labels(texts, has_tbl))
 
     # (2a) 최소 성취수준 orphan heading block -- its table was pruned (공통과목 전용);
     # delete the non-table paragraphs from the heading down to the §5 table.
@@ -2928,8 +3439,11 @@ def finalize_evalplan(data: bytes, content: EvalPlanContent) -> tuple[bytes, dic
     s7 = first(lambda i: has_tbl[i] and "수행평가 세부기준" in texts[i])
     s8 = first(lambda i: has_tbl[i] and "정의적 능력 평가" in texts[i],
                start=(s7 + 1) if s7 is not None else 0)
+    captions: dict[int, str] = {}
     if s7 is not None and s8 is not None:
-        del_idx.update(i for i in range(s7 + 1, s8) if not has_tbl[i] and texts[i])
+        captions = _rubric_captions(texts, has_tbl, s7, s8, content.rubrics)
+        del_idx.update(i for i in range(s7 + 1, s8)
+                       if not has_tbl[i] and texts[i] and i not in captions)
 
     # (2b) foreign "(N) area" sub-headers between §4 and §5 (donor sample labels;
     # the MD's §4 uses 가./나. markers, never "(N) word", so this is safe).
@@ -2937,9 +3451,10 @@ def finalize_evalplan(data: bytes, content: EvalPlanContent) -> tuple[bytes, dic
     s5h = first(lambda i: has_tbl[i] and "기준 성취율과 성취도" in texts[i],
                 start=(s4h + 1) if s4h is not None else 0)
     if s4h is not None and s5h is not None:
+        ours = {_level_caption(k, r[0]) for k, r in enumerate(content.levels) if r}
         del_idx.update(
             i for i in range(s4h + 1, s5h)
-            if not has_tbl[i] and re.match(r"^\(\d+\)\s*\S", texts[i])
+            if not has_tbl[i] and re.match(r"^\(\d+\)\s*\S", texts[i]) and texts[i] not in ours
         )
 
     # (2c) red-guidance-with-trivial-black + black instruction paragraphs.
@@ -2952,11 +3467,14 @@ def finalize_evalplan(data: bytes, content: EvalPlanContent) -> tuple[bytes, dic
         ) or is_form_instruction(texts[i]):
             del_idx.add(i)
 
+    del_idx.difference_update(captions)
+
+    # (2g) a plan with no 정기시험 (its §6 has none): the §10 '가. 정기시험' block and
+    # the §11 '(1) 정기시험의 경우 …' line describe something that isn't run.
+    retitles = _exam_guidance_retitles(content, texts, has_tbl, del_idx, report)
+
     # ---- title + §8 정의적 + teacher fills (paragraph count unchanged) -----------
     cells: list[dict[str, Any]] = []
-    if content.title:
-        cells.append({"table_index": 0, "row": 0, "col": 0, "text": content.title})
-        report["title"] = True
     # §8 정의적 능력 평가 표: replace the donor sample with the MD's 측면 rows (1:1).
     aff = re.findall(
         r"(\S+적 측면\([^)]*\))\s*[:：]\s*(.+?)(?=\s*-\s*\S+적 측면|$)", content.affective or ""
@@ -2964,11 +3482,16 @@ def finalize_evalplan(data: bytes, content: EvalPlanContent) -> tuple[bytes, dic
     aff_ti = next((gi for gi, t in enumerate(_tables(data)) if "정의적 능력 평가 요소" in t.text), None)
     if aff_ti is not None and aff:
         for r, (label, desc) in enumerate(aff[:3], start=1):
-            cells.append({"table_index": aff_ti, "row": r, "col": 0, "text": label.strip(), "max_lines": 3})
+            # '인성적 측면(…)' as the form writes it: the 측면 over its (괄호) line
+            label = re.sub(r"(측면)\s*(\()", r"\1\n\2", label.strip(), count=1)
+            cells.append({"table_index": aff_ti, "row": r, "col": 0, "text": label, "max_lines": 3})
             cells.append({"table_index": aff_ti, "row": r, "col": 1, "text": desc.strip(), "max_lines": 4})
         report["affective_rows"] = min(len(aff), 3)
-    if cells:
-        data = _patch(fill_cells, data, cells).data
+    protected_title = None
+    if cells or content.title:
+        data, protected_title = _fill_final_cells(data, cells, content.title)
+    data = _tidy_affective(data, aff_ti if aff else None)
+    data = _set_heading_texts(data, retitles, captions, report)
     if content.teacher:
         # fill the placeholder, then recolor the filled value to body-black so the
         # red-strip below does not remove it; robust to the label+placeholder being
@@ -3003,7 +3526,135 @@ def finalize_evalplan(data: bytes, content: EvalPlanContent) -> tuple[bytes, dic
     report["captions"] = len(cap.applied)
     # a (**) slot the MD gave no text for stays -- named here, never silently left
     report["placeholders_left"] = _placeholder_paragraphs(data)
+    report["title"] = _verified_final_title(data, content.title, protected_title)
     return data, report
+
+
+def _verified_final_title(data: bytes, title: str, protected_title: bytes | None) -> bool:
+    import warnings
+
+    from hwpx.table_patch import table_text
+
+    if not title:
+        return False
+    if protected_title == _TITLE_LEFT:
+        warnings.warn(
+            "evalplan-title-not-written: the form has grade and subject fields, and the title "
+            f"{title!r} names no single grade and subject; fill the heading by hand",
+            UserWarning, stacklevel=3)
+        return False
+    section, start, end = _title_bounds(data)
+    if table_text(section[start:end]).strip() != title.strip():
+        raise ValueError("Final evaluation-plan title did not match the requested text")
+    if protected_title is not None:
+        _verify_title_markers(section[start:end], protected_title, title)
+    return True
+
+
+def _unkept_cut_labels(texts: list[str], has_tbl: list[bool]) -> list[int]:
+    """The '성취수준별 고정분할점수' labels to delete: all but the one nearest above the
+    성취율 table the engine kept (no other label between them)."""
+    labels = [i for i in range(len(texts))
+              if not has_tbl[i] and texts[i].startswith("성취수준별 고정분할점수")]
+    kept = None
+    for i in labels:
+        nxt = next((j for j in range(i + 1, len(texts)) if has_tbl[j]), None)
+        if nxt is not None and "성취율" in texts[nxt] and not any(k in labels for k in range(i + 1, nxt)):
+            kept = i
+    return [i for i in labels if i != kept]
+
+
+def _rubric_captions(texts: list[str], has_tbl: list[bool], s7: int, s8: int,
+                     rubrics: list[Rubric]) -> dict[int, str]:
+    """The donor's '가. <sample 영역>' line above each rubric table is that 영역's
+    caption slot: it takes the review's 영역 name, in order."""
+    slots = [i for i in range(s7 + 1, s8 - 1)
+             if not has_tbl[i] and texts[i] and has_tbl[i + 1] and re.match(r"^[가-하]\.", texts[i])]
+    return {i: f"{_ORDINALS[k]}. {rubrics[k].title}"
+            for k, i in enumerate(slots[:len(rubrics)]) if rubrics[k].title}
+
+
+def _exam_guidance_retitles(content: EvalPlanContent, texts: list[str], has_tbl: list[bool],
+                            del_idx: set[int], report: dict[str, Any]) -> dict[int, str]:
+    if not content.ratio_header or _md_exam_span(content)[1] != 0:
+        return {}
+    retitles = _drop_exam_guidance(texts, has_tbl, del_idx)
+    report["exam_guidance_dropped"] = bool(retitles)
+    return retitles
+
+
+def _tidy_affective(data: bytes, aff_ti: int | None) -> bytes:
+    if aff_ti is None:
+        return data
+    data, _n = _prune_empty_cell_paragraphs(data, aff_ti, range(1, 4))
+    data, _notes = _compact_row_heights(data, aff_ti, range(1, 4))
+    return data
+
+
+def _set_heading_texts(data: bytes, retitles: dict[int, str], captions: dict[int, str],
+                       report: dict[str, Any]) -> bytes:
+    """Write the renumbered §10/§11 lines and the §7 영역 captions (paragraph count
+    unchanged); a caption is recoloured to body black so the red strip keeps it."""
+    from hwpx.body_patch import apply_body_ops
+
+    ops = [{"op": "set_paragraph_text", "index": i, "text": t}
+           for i, t in sorted({**retitles, **captions}.items())]
+    ops += [{"op": "restyle_text", "find": t, "textColor": "#000000", "count": 1} for t in captions.values()]
+    if not ops:
+        return data
+    res = _patch(apply_body_ops, data, ops)
+    if captions:
+        report["rubric_captions"] = len(captions) if res.ok else 0
+    return res.data
+
+
+def _drop_exam_guidance(texts: list[str], has_tbl: list[bool], del_idx: set[int]) -> dict[int, str]:
+    """Mark the 정기시험 guidance for deletion (into *del_idx*) and return the
+    paragraphs whose text moves up a number: §10's '가. 정기시험' block goes and its
+    '나. 수행평가' becomes '가. 수행평가'; in §11 the '(1) 정기시험의 경우 …' line goes,
+    and a lone remaining '(2) …' loses its number (one item takes none). Nothing is
+    marked when the form's layout isn't the one described."""
+    s10 = _heading_at(texts, has_tbl, "평가 유의사항")
+    s11 = _heading_at(texts, has_tbl, "평가 결과 분석", (s10 or 0) + 1)
+    retitle: dict[int, str] = {}
+    if s10 is not None:
+        retitle.update(_drop_exam_block(texts, has_tbl, s10, s11, del_idx))
+    if s11 is not None:
+        retitle.update(_drop_exam_line(texts, has_tbl, s11, del_idx))
+    return retitle
+
+
+def _heading_at(texts: list[str], has_tbl: list[bool], kw: str, start: int = 0) -> int | None:
+    return next((i for i in range(start, len(texts)) if has_tbl[i] and kw in texts[i]), None)
+
+
+def _drop_exam_block(texts: list[str], has_tbl: list[bool], s10: int, s11: int | None,
+                     del_idx: set[int]) -> dict[int, str]:
+    end = s11 if s11 is not None else next((i for i in range(s10 + 1, len(texts)) if has_tbl[i]), len(texts))
+    exam = next((i for i in range(s10 + 1, end) if re.match(r"^가\.\s*정기시험\s*$", texts[i])), None)
+    perf = next((i for i in range(s10 + 1, end) if re.match(r"^나\.\s*수행평가\s*$", texts[i])), None)
+    if exam is None or perf is None or exam > perf:
+        return {}
+    del_idx.update(range(exam, perf))
+    return {perf: re.sub(r"^나\.", "가.", texts[perf])}
+
+
+def _drop_exam_line(texts: list[str], has_tbl: list[bool], s11: int, del_idx: set[int]) -> dict[int, str]:
+    end = next((i for i in range(s11 + 1, len(texts)) if has_tbl[i]), len(texts))
+    exam_line = next((i for i in range(s11 + 1, end) if re.match(r"^\(1\)\s*정기시험", texts[i])), None)
+    if exam_line is None:
+        return {}
+    del_idx.add(exam_line)
+    group: list[int] = []
+    for j in range(exam_line + 1, end):
+        if not texts[j] or j in del_idx:
+            continue
+        if not re.match(r"^\(\d+\)", texts[j]):
+            break
+        group.append(j)
+    if len(group) == 1:
+        return {group[0]: re.sub(r"^\(\d+\)\s*", "", texts[group[0]])}
+    return {j: re.sub(r"^\(\d+\)", f"({k})", texts[j]) for k, j in enumerate(group, start=1)}
 
 
 _PLACEHOLDER = "(**)"
@@ -3048,9 +3699,8 @@ def _plain(xml: str) -> str:
 
 def _placeholder_paragraphs(data: bytes) -> list[str]:
     """Text of every innermost paragraph still holding a ``(**)`` placeholder."""
-    import io
-    import zipfile
-    with zipfile.ZipFile(io.BytesIO(data)) as z:
+    from hwpx.opc.security import ArchiveReader
+    with ArchiveReader(data) as z:
         sec = z.read("Contents/section0.xml").decode("utf-8")
     left: list[str] = []
     for a, b, _depth in _paragraph_spans_any_depth(sec):
@@ -3078,15 +3728,14 @@ def _clean_placeholder_lines(data: bytes, phrase: str) -> tuple[bytes, list[int]
     ``delete_paragraph`` pass (removing them here would shift its indices). Returns
     ``(data, top_level_indices, {"filled": bool, "deleted": int})``."""
     import html
-    import io
-    import zipfile
 
+    from hwpx.opc.security import ArchiveReader
     from hwpx.patch import rewrite_package_parts
 
     info: dict[str, Any] = {"filled": False, "deleted": 0}
-    with zipfile.ZipFile(io.BytesIO(data)) as z:
+    with ArchiveReader(data) as z:
         sec = z.read("Contents/section0.xml").decode("utf-8")
-        hdr_name = next(n for n in z.namelist() if n.endswith("header.xml"))
+        hdr_name = next(n for n in z.names() if n.endswith("header.xml"))
         hdr = z.read(hdr_name).decode("utf-8")
     colors = _charpr_colors(hdr)
     spans = _paragraph_spans_any_depth(sec)
@@ -3202,16 +3851,17 @@ def _fill_slot_paragraph(block: str, escaped: str) -> str | None:
 def _changed_part_names(before: bytes, after: bytes) -> list[str]:
     """Names of the ZIP members whose bytes differ between two packages."""
 
-    import io
     import zipfile
 
+    from hwpx.opc.security import ArchiveReader
+
     def _members(payload: bytes) -> dict[str, bytes]:
-        with zipfile.ZipFile(io.BytesIO(payload)) as archive:
-            return {name: archive.read(name) for name in archive.namelist()}
+        with ArchiveReader(payload) as archive:
+            return archive.read_all()
 
     try:
         old, new = _members(before), _members(after)
-    except (zipfile.BadZipFile, OSError):  # pragma: no cover - defensive
+    except (zipfile.BadZipFile, OSError, ValueError):  # pragma: no cover - defensive (HwpxSecurityError too)
         return []
     names = sorted(set(old) | set(new))
     return [name for name in names if old.get(name) != new.get(name)]
@@ -3253,6 +3903,7 @@ def fill_evalplan(
         data, content_report["rubrics"] = fill_rubrics(data, content)
         data, content_report["ratio"] = fill_ratio(data, content)
         data, content_report["sections"] = fill_sections(data, content)
+        data, content_report["layout"] = _tidy_tables(data, content)
     if phase == "clean":
         data, content_report["finalize"] = finalize_evalplan(data, content)
 

@@ -14,9 +14,10 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Callable, Mapping, Sequence, TypeVar
 from zipfile import ZIP_DEFLATED, ZIP_STORED, BadZipFile, ZipFile, is_zipfile
 
-from .opc.package import duplicate_entry_names, judge_document_target, refuse_duplicate_entry_names
-from .opc.security import guard_zip_file, read_member, read_zip_members
+from .opc.package import judge_document_target, refuse_duplicate_entry_names
+from .opc.security import ArchiveReader
 from .mutation_report import MutationReport, project_byte_splice, visual_value_from_status
+from ._xml_text import MARKUP_PATTERN
 from .oxml.namespaces import NAMESPACE_URIS
 from .quality import QualityPolicy, SavePipeline
 from .quality.report import VisualCompleteReport
@@ -50,9 +51,8 @@ _RUN_OPEN_RE = re.compile(
 # stale line slots and overlapping glyphs (글자 겹침) result. Found by
 # :func:`_layout_cache_spans`, which walks markup tokens: look-alike text in a
 # comment, CDATA or attribute value and a ``linesegarray`` of another namespace stay.
-#: Markup between XML character data: comments, CDATA, processing instructions,
-#: declarations and tags. A quoted attribute value may hold ``>``.
-_MARKUP_PATTERN = r"<!--.*?-->|<!\[CDATA\[.*?\]\]>|<\?.*?\?>|<![^>]*>|<(?:[^>\"']|\"[^\"]*\"|'[^']*')*>"
+#: Markup between XML character data: one definition (:mod:`hwpx._xml_text`).
+_MARKUP_PATTERN = MARKUP_PATTERN
 
 
 @dataclass(frozen=True)
@@ -226,12 +226,19 @@ def _nothing_applied_counts(result: Any) -> dict[str, Any]:
         changes["discarded"] = (*getattr(result, "discarded", ()), *applied)
     transcript = getattr(result, "transcript", ())
     if any(isinstance(entry, Mapping) and entry.get("status") in ("applied", "would_apply") for entry in transcript):
+        discarded_entries = tuple(
+            {**entry, "status": "discarded"}
+            for entry in transcript
+            if isinstance(entry, Mapping) and entry.get("status") in ("applied", "would_apply")
+        )
         changes["transcript"] = tuple(
             {**entry, "status": "discarded"}
             if isinstance(entry, Mapping) and entry.get("status") in ("applied", "would_apply")
             else entry
             for entry in transcript
         )
+        if not hasattr(result, "applied") and hasattr(result, "discarded"):
+            changes["discarded"] = (*getattr(result, "discarded", ()), *discarded_entries)
     return changes
 
 
@@ -285,9 +292,8 @@ def paragraph_patch(
     if not normalized_patches:
         # The early return still hands the source to the save pipeline, so it has
         # to clear the same limits as the patching path below.
-        with ZipFile(io.BytesIO(source_bytes), "r") as archive:
-            guard_zip_file(archive)
-            refuse_duplicate_entry_names(duplicate_entry_names(archive.infolist()))
+        with ArchiveReader(source_bytes) as archive:
+            refuse_duplicate_entry_names(archive.duplicates)
         open_safety, visual_complete = _finalize(source_bytes, output_path, source=source)
         return BytePreservingPatchResult(
             data=source_bytes,
@@ -300,10 +306,9 @@ def paragraph_patch(
             visual_complete=visual_complete,
         )
 
-    with ZipFile(io.BytesIO(source_bytes), "r") as archive:
-        guard_zip_file(archive)
-        refuse_duplicate_entry_names(duplicate_entry_names(archive.infolist()))
-        parts = read_zip_members(archive)
+    with ArchiveReader(source_bytes) as archive:
+        refuse_duplicate_entry_names(archive.duplicates)
+        parts = archive.read_all()
 
     changed_parts: dict[str, bytes] = {}
     applied: list[PatchApplied] = []
@@ -458,8 +463,8 @@ def _finalize(
     # Every byte patch built on this module (body_patch, table_patch) ends here before it writes: an
     # archive holding one name twice is refused, as the document save refuses it. The payload holds the
     # source's names (a patch changes contents, never the entry list), so it answers for the source.
-    with ZipFile(io.BytesIO(payload), "r") as archive:
-        refuse_duplicate_entry_names(duplicate_entry_names(archive.infolist()))
+    with ArchiveReader(payload) as archive:
+        refuse_duplicate_entry_names(archive.duplicates)
     before = source if isinstance(source, (str, Path)) else None
     report = SavePipeline().run(
         payload,
@@ -646,8 +651,15 @@ def _patch_section_xml(
     edits: list[tuple[int, int, bytes]] = []
     applied: list[PatchApplied] = []
     skipped: list[PatchSkipped] = []
+    seen_indices: set[int] = set()
 
     for patch in patches:
+        if patch.paragraph_index in seen_indices:
+            skipped.append(
+                PatchSkipped(section_path, patch.paragraph_index, "duplicate paragraph_index in section")
+            )
+            continue
+        seen_indices.add(patch.paragraph_index)
         span = spans.get(patch.paragraph_index)
         if span is None:
             skipped.append(PatchSkipped(section_path, patch.paragraph_index, "paragraph index not found"))
@@ -667,6 +679,19 @@ def _patch_section_xml(
             )
             continue
         paragraph_edits, original_text = own
+        if nested and not original_text:
+            # The index's chunk (paragraph_chunks) stops at the first nested paragraph's end, so it shows
+            # a cell's text; the paragraph itself only holds the table or text box. Writing here would put
+            # new text above the table, not into the cell the caller read (#903).
+            skipped.append(
+                PatchSkipped(
+                    section_path,
+                    patch.paragraph_index,
+                    "paragraph holds a table or text box and has no text of its own; "
+                    "patch its cells with hwpx.table_patch",
+                )
+            )
+            continue
         if original_text == patch.text:
             continue
         # Only the paragraph's own text and its own <hp:linesegarray> change, so Hangul recomputes the
@@ -785,17 +810,20 @@ def _rewrite_zip_entries(source: bytes, replacements: Mapping[str, bytes]) -> by
     from .opc.zip_records import ZipRecordsUnsupported, lay_out_records
 
     buffer = io.BytesIO()
-    with ZipFile(io.BytesIO(source), "r") as src:
-        # Also reached directly by the public rewrite_package_parts(), so the
-        # entry-count, total-size and ratio limits have to be applied here too.
-        guard_zip_file(src)
+    # Also reached directly by the public rewrite_package_parts(), so the archive is read under the
+    # same limits as any other input.
+    with ArchiveReader(source) as reader:
+        src = reader.zipfile
         infos = src.infolist()
-        refuse_duplicate_entry_names(duplicate_entry_names(infos))
+        refuse_duplicate_entry_names(reader.duplicates)
         # Read before writing: writestr() changes the ZipInfo it is given.
         physical = [info.filename for info in sorted(infos, key=lambda info: info.header_offset)]
         with ZipFile(buffer, "w") as dst:
             for info in infos:
-                payload = replacements.get(info.filename, read_member(src, info))
+                if info.filename in replacements:
+                    payload = replacements[info.filename]
+                else:
+                    payload = reader.read(info)
                 dst.writestr(info, payload)
             dst.comment = src.comment
     written = buffer.getvalue()
@@ -806,7 +834,14 @@ def _rewrite_zip_entries(source: bytes, replacements: Mapping[str, bytes]) -> by
 
 
 def paragraph_chunks(section: bytes) -> list[bytes]:
-    """Return paragraph XML chunks in document order, including nested cells."""
+    """Return paragraph XML chunks in document order, including nested cells.
+
+    The list index is the ``paragraph_index`` :func:`paragraph_patch` takes. It is not the body
+    paragraph count: a paragraph holding a table or text box has one chunk that runs from its start to
+    the end of the first paragraph nested in it (so it shows that paragraph's text too), and each further
+    nested paragraph has its own. To address body paragraphs use :mod:`hwpx.body_patch`
+    (``direct_paragraph_spans``); to address table cells use :mod:`hwpx.table_patch`.
+    """
 
     return [match.group(0) for match in _PARAGRAPH_RE.finditer(section)]
 
@@ -1026,7 +1061,7 @@ def _refuse_line_break_outside_paragraph(element: str) -> None:
 
 def _refuse_invalid_xml_characters(values: Mapping[str, str] | Sequence[str], *, argument: str) -> None:
     """Refuse text holding a character XML 1.0 does not allow (U+0000-U+0008, U+000B, U+000C, U+000E-U+001F,
-    U+FFFE, U+FFFF) before anything is built: written into a part it makes the XML unreadable."""
+    U+D800-U+DFFF, U+FFFE, U+FFFF) before anything is built: written into a part it makes the XML unreadable."""
 
     from .errors import HwpxValueError
 
@@ -1043,7 +1078,7 @@ def _refuse_invalid_xml_characters(values: Mapping[str, str] | Sequence[str], *,
 
 
 #: Characters XML 1.0 does not allow in text (a tab, a line feed and a carriage return are allowed).
-_INVALID_XML_CHARACTER_RE = re.compile("[\x00-\x08\x0b\x0c\x0e-\x1f\ufffe\uffff]")
+_INVALID_XML_CHARACTER_RE = re.compile("[\x00-\x08\x0b\x0c\x0e-\x1f\ud800-\udfff\ufffe\uffff]")
 
 
 def _namespace_declarations(tag: str, start: int) -> dict[str, str]:
@@ -1293,16 +1328,11 @@ def replace_package_text(
     _refuse_hwp_output(output_path)
     source_bytes = _read_source_bytes(source)
     suffixes = tuple(suffix.lower() for suffix in part_suffixes)
-    with ZipFile(io.BytesIO(source_bytes), "r") as archive:
-        guard_zip_file(archive)
-        refuse_duplicate_entry_names(duplicate_entry_names(archive.infolist()))
-        entries = tuple(info.filename for info in archive.infolist())
-        names = [
-            info.filename
-            for info in archive.infolist()
-            if not info.is_dir() and info.filename.lower().endswith(suffixes)
-        ]
-        parts = read_zip_members(archive, names=names)
+    with ArchiveReader(source_bytes) as archive:
+        refuse_duplicate_entry_names(archive.duplicates)
+        entries = tuple(info.filename for info in archive.zipfile.infolist())
+        names = [name for name in archive.names() if name.lower().endswith(suffixes)]
+        parts = archive.read_all(names)
 
     changed: dict[str, bytes] = {}
     undecodable: list[str] = []

@@ -34,17 +34,18 @@ Ops (index = 섹션 직속 ``<hp:p>`` 문서순, **op 실행 시점의 현재 �
 
 from __future__ import annotations
 
-import html
 import re
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Mapping, Sequence
 
+from . import _xml_text as xt
 from .errors import HwpxValueError
-from .opc.security import guard_zip_file, read_member
+from .opc.security import MAX_ZIP_MEMBER_BYTES, ArchiveReader
+from .oxml.table_sizes import check_copies
 from .mutation_report import MutationReport, project_byte_splice
 from .patch import (
-    _escaped_text,
+    _apply_edits,
     _finalize,
     _gate_refusal_returns_the_source,
     _warn_partial_apply,
@@ -65,70 +66,42 @@ __all__ = [
     "strip_runs_by_color", "recolor_runs_by_color",
 ]
 
-_P_EDGE_RE = re.compile(r"<hp:p[ >]|</hp:p>")
-_T_CONTENT_RE = re.compile(r"<hp:t(?:\s[^>]*)?>(.*?)</hp:t>", re.S)
-_PARA_ID_RE = re.compile(r'(<hp:p\b[^>]*\bid=")(\d+)(")')
-_TBL_RE = re.compile(r"<hp:tbl\b")
-_SEC_PR_RE = re.compile(r"<hp:secPr\b")
+_SQUEEZE_VALUE_RE = re.compile(r'\blineWrap="(?P<value>SQUEEZE)"')
 
 
 def _holds_section_settings(block: str) -> bool:
     """구역 정의(``hp:secPr``: 용지·여백·단)를 품은 문단인가. 구역의 첫 문단이
     이것을 갖고, 한/글은 구역마다 하나를 그 자리에서 읽는다."""
 
-    return _SEC_PR_RE.search(block) is not None
+    return xt.holds(block, "secPr")
 
 
 def _holds_another_paragraph(block: str) -> bool:
     """글상자·각주·머리말처럼 안에 다른 문단을 품었는가(표가 아니어도)."""
 
-    return sum(1 for m in _P_EDGE_RE.finditer(block) if not m.group().startswith("</")) > 1
-_SUBLIST_EDGE_RE = re.compile(r"<hp:subList\b[^>]*>|</hp:subList>")
-_SQUEEZE_VALUE_RE = re.compile(r'\blineWrap="(?P<value>SQUEEZE)"')
+    return len(xt.element_spans(block, "p")) > 1
 
 
 def direct_paragraph_spans(section_xml: str) -> list[tuple[int, int]]:
-    """섹션 직속 ``<hp:p>`` 블록들의 (start, end) — 중첩(셀 내부) 문단 제외."""
-    spans: list[tuple[int, int]] = []
-    depth, start = 0, -1
-    for m in _P_EDGE_RE.finditer(section_xml):
-        if m.group().startswith("</"):
-            depth -= 1
-            if depth == 0 and start >= 0:
-                spans.append((start, m.end()))
-                start = -1
-        else:
-            if depth == 0:
-                start = m.start()
-            depth += 1
-    return spans
+    """섹션 직속 ``<hp:p>`` 블록들의 (start, end) — 중첩(셀 내부) 문단 제외.
+
+    주석·CDATA 안의 닮은 글은 문단이 아니고, 자기닫힘 문단도 문단이며, 접두는 무엇이든 된다
+    (:func:`hwpx._xml_text.element_spans`)."""
+
+    return xt.element_spans(section_xml, "p", outermost=True)
 
 
 def _all_paragraph_spans(section_xml: str) -> list[tuple[int, int]]:
     """모든 깊이의 ``<hp:p>`` 블록 span (셀 내부 포함) — lineseg 무효화 대상 탐색용."""
-    spans: list[tuple[int, int]] = []
-    stack: list[int] = []
-    for m in _P_EDGE_RE.finditer(section_xml):
-        if m.group().startswith("</"):
-            if stack:
-                spans.append((stack.pop(), m.end()))
-        else:
-            stack.append(m.start())
-    return spans
+
+    return xt.element_spans(section_xml, "p")
 
 
 def _all_sublist_spans(section_xml: str) -> list[tuple[int, int]]:
     """모든 깊이의 ``<hp:subList>`` 블록 span(표 셀 하나 = subList 하나, 중첩
     표 포함) — SQUEEZE 보호 대상(문단이 속한 셀) 탐색용."""
-    spans: list[tuple[int, int]] = []
-    stack: list[int] = []
-    for m in _SUBLIST_EDGE_RE.finditer(section_xml):
-        if m.group().startswith("</"):
-            if stack:
-                spans.append((stack.pop(), m.end()))
-        else:
-            stack.append(m.start())
-    return spans
+
+    return xt.element_spans(section_xml, "subList")
 
 
 def _innermost_span(pos: int, spans: Sequence[tuple[int, int]]) -> tuple[int, int] | None:
@@ -154,77 +127,14 @@ def _squeeze_wrap_edit_for_sublist(section_xml: str, sublist_span: tuple[int, in
     """
 
     start, _end = sublist_span
-    open_tag_end = section_xml.find(">", start)
-    if open_tag_end == -1:
+    tag = next(xt.iter_tags(section_xml, start), None)
+    if tag is None:
         return None
-    open_tag = section_xml[start : open_tag_end + 1]
+    open_tag = section_xml[start : tag.end]
     match = _SQUEEZE_VALUE_RE.search(open_tag)
     if match is None:
         return None
     return start + match.start("value"), start + match.end("value"), "BREAK"
-
-
-@dataclass(frozen=True)
-class _RunScan:
-    """한 ``<hp:run>``과 그 run이 **직접** 가진 ``<hp:t>``들."""
-
-    open_start: int
-    open_end: int
-    char_pr: str | None
-    texts: tuple[tuple[int, int], ...]  # 각 hp:t 내용의 (start, end)
-    holds_runs: bool  # 표·글상자·각주처럼 안에 다른 run을 품었는가
-
-
-_RUN_SCAN_RE = re.compile(
-    r"<!--.*?-->|<!\[CDATA\[.*?\]\]>|<\?.*?\?>"
-    r"|<hp:run\b[^>]*>|</hp:run>|<hp:t\b[^>]*>",
-    re.S,
-)
-_CHAR_PR_REF_RE = re.compile(r'\bcharPrIDRef="(\d+)"')
-
-
-def _scan_runs(xml: str) -> list[_RunScan]:
-    """모든 깊이의 run을 중첩을 따라가며 읽는다.
-
-    run은 표·글상자·각주를 품을 수 있고 그 안에 다시 run이 있다. 여는 태그를
-    그 뒤 첫 ``</hp:run>``과 짝지으면 안쪽 run의 닫는 태그에 걸려 다른 run의
-    글을 건드리게 되므로, 깊이를 세어 각 ``<hp:t>``를 그것을 직접 가진 run에
-    붙인다. 주석·CDATA·처리 지시문 안의 닮은 글은 건너뛴다.
-    """
-
-    done: list[_RunScan] = []
-    stack: list[dict[str, Any]] = []
-    pos = 0
-    while True:
-        m = _RUN_SCAN_RE.search(xml, pos)
-        if m is None:
-            break
-        token = m.group()
-        pos = m.end()
-        if token.startswith("<hp:run"):
-            ref = _CHAR_PR_REF_RE.search(token)
-            char_pr = ref.group(1) if ref else None
-            if stack:
-                stack[-1]["holds"] = True
-            if token.endswith("/>"):
-                done.append(_RunScan(m.start(), m.end(), char_pr, (), False))
-            else:
-                stack.append({"a": m.start(), "b": m.end(), "id": char_pr, "texts": [], "holds": False})
-        elif token == "</hp:run>":
-            if stack:
-                top = stack.pop()
-                done.append(_RunScan(top["a"], top["b"], top["id"], tuple(top["texts"]), top["holds"]))
-        elif token.startswith("<hp:t"):
-            if token.endswith("/>"):
-                continue
-            close = xml.find("</hp:t>", m.end())
-            if close == -1:
-                break
-            if stack:
-                stack[-1]["texts"].append((m.end(), close))
-            pos = close + len("</hp:t>")
-    done.sort(key=lambda run: run.open_start)
-    return done
 
 
 def _own_layout_cache_spans(
@@ -295,21 +205,20 @@ class BodyOpsResult:
 
 def _op_replace_text(xml: str, op: Mapping[str, Any]) -> tuple[str, dict[str, Any]]:
     find = str(op["find"])
+    if not find:
+        raise HwpxValueError(
+            "replace_text: find must not be empty",
+            code="text-search-empty",
+            suggestion="Pass the text to look for.",
+        )
     replace = str(op.get("replace", ""))
     expected = int(op.get("count", 1))
-    esc_find = html.escape(find, quote=False)
+    # 디코딩한 글자에서 찾는다: "R&D"는 파일의 R&amp;D를 찾고, "amp"는 아무것도 찾지 않는다.
     # A tab goes in as an hp:tab element (Hancom never finishes laying out a
-    # raw tab character inside hp:t), a line break as an hp:lineBreak.
-    esc_replace = _escaped_text(replace, b"hp:").decode("utf-8")
-    hits: list[tuple[int, int]] = []
-    for t in _T_CONTENT_RE.finditer(xml):
-        a, b = t.start(1), t.end(1)
-        pos = xml.find(esc_find, a)
-        while pos != -1 and pos + len(esc_find) <= b:
-            hits.append((pos, pos + len(esc_find)))
-            pos = xml.find(esc_find, pos + 1)
-            if pos >= b:
-                break
+    # raw tab character inside hp:t), a line break as an hp:lineBreak, with the prefix of its t.
+    found = xt.find_text_in_t(xml, find)
+    hits: list[tuple[int, int]] = [(a, b) for a, b, _prefix in found]
+    replacements = {a: xt.escape_text(replace, prefix) for a, _b, prefix in found}
     if len(hits) != expected:
         raise ValueError(
             f"replace_text: {find!r} matched {len(hits)} time(s) inside <hp:t> "
@@ -357,7 +266,7 @@ def _op_replace_text(xml: str, op: Mapping[str, Any]) -> tuple[str, dict[str, An
     edits: list[tuple[int, int, str]] = []
     scope = _root_namespace_scope(xml)
     for pa, pb in outer:
-        local = [(a, b, esc_replace) for a, b in hits if pa <= a < pb]
+        local = [(a, b, replacements[a]) for a, b in hits if pa <= a < pb]
         local += [edit for edit in wrap_edits if pa <= edit[0] and edit[1] <= pb]
         block = xml[pa:pb]
         for a, b, replacement in sorted(local, key=lambda e: e[0], reverse=True):
@@ -387,12 +296,31 @@ def _op_delete_paragraph(xml: str, op: Mapping[str, Any]) -> tuple[str, dict[str
             "clear its text with set_paragraph_text instead",
             code="body-op-section-settings",
         )
-    if _TBL_RE.search(block) and not op.get("allow_tables"):
+    if xt.holds(block, "tbl") and not op.get("allow_tables"):
         raise ValueError(
             "delete_paragraph: paragraph wraps a table — refuse (allow_tables=True to override)"
         )
-    old = "".join(m.group(1) for m in _T_CONTENT_RE.finditer(block))
-    return xml[:a] + xml[b:], {"index": index, "old": _preview(html.unescape(old))}
+    return xml[:a] + xml[b:], {"index": index, "old": _preview(xt.text_of(block))}
+
+
+def _apply_paragraph_text_edit(paragraph_bytes: bytes, text: str) -> bytes | None:
+    """Splice *text* into *paragraph_bytes*, preserving outer ``<hp:p>``/``<hp:run>`` on empty paragraphs."""
+
+    edited = _text_edit_for_paragraph(paragraph_bytes, text)
+    if edited is None:
+        return None
+    start, end, replacement, _ = edited
+    if (start, end) == (0, len(paragraph_bytes)):
+        return replacement
+    return _apply_edits(paragraph_bytes, [(start, end, replacement)])
+
+
+def _clone_refused(what: str) -> Exception:
+    return HwpxValueError(
+        f"insert_paragraph_by_clone: ref paragraph holds {what} — refuse",
+        code="body-op-clone-refused",
+        suggestion="Copy a paragraph without it, or insert a new paragraph.",
+    )
 
 
 def _op_insert_paragraph_by_clone(xml: str, op: Mapping[str, Any]) -> tuple[str, dict[str, Any]]:
@@ -408,7 +336,9 @@ def _op_insert_paragraph_by_clone(xml: str, op: Mapping[str, Any]) -> tuple[str,
         raise ValueError("insert_paragraph_by_clone: len(texts) must equal count")
     a, b = spans[ref]
     block = xml[a:b]
-    if _TBL_RE.search(block):
+    check_copies("insert_paragraph_by_clone", count=count, each=len(block.encode("utf-8")),
+                 held=len(xml.encode("utf-8")), limit=MAX_ZIP_MEMBER_BYTES, unit="bytes in the section")
+    if xt.holds(block, "tbl"):
         raise ValueError("insert_paragraph_by_clone: ref paragraph wraps a table — refuse")
     if _holds_section_settings(block):
         raise HwpxValueError(
@@ -425,15 +355,16 @@ def _op_insert_paragraph_by_clone(xml: str, op: Mapping[str, Any]) -> tuple[str,
     stripped = _strip_paragraph_layout_cache(block.encode("utf-8"), _root_namespace_scope(xml)).decode("utf-8")
     clones: list[str] = []
     for i in range(count):
-        clone = _PARA_ID_RE.sub(
-            lambda m: m.group(1) + str((int(m.group(2)) + (i + 1) * 100003) & 0x7FFFFFFF) + m.group(3),
-            stripped,
+        # 한/글이 붙여 넣은 복사본처럼: 문단·개체·필드·메모가 문서에서 쓰지 않은 새 번호를 받는다
+        # (필드 끝은 새 시작 번호를 따른다). 다른 파트·정의를 가리키는 내용은 거부한다.
+        clone = xt.number_clones(
+            xt.mark_clone(stripped, paragraphs=True, refuse=_clone_refused), xml + "".join(clones)
         )
         if texts:
-            edited = _text_edit_for_paragraph(clone.encode("utf-8"), str(texts[i]))
-            if edited is None:
+            updated = _apply_paragraph_text_edit(clone.encode("utf-8"), str(texts[i]))
+            if updated is None:
                 raise ValueError("insert_paragraph_by_clone: ref paragraph has no text run to fill")
-            clone = edited[2].decode("utf-8")
+            clone = updated.decode("utf-8")
         clones.append(clone)
     return xml[:b] + "".join(clones) + xml[b:], {
         "refIndex": ref,
@@ -471,57 +402,41 @@ def _materialize_restyled_charpr(
     header: str, base_id: str, text_color: str | None, drop_italic: bool,
     cache: dict[tuple, str],
 ) -> tuple[str, str]:
-    """charPr *base_id*를 색/이탤릭만 바꾼 변형으로 복제해 header에 추가."""
+    """charPr *base_id*를 색/이탤릭만 바꾼 변형으로 복제해 header에 추가(자기닫힘·속성 순서 무관)."""
     key = (base_id, text_color, drop_italic)
     if key in cache:
         return header, cache[key]
-    bid = re.escape(base_id)
-    m = re.search(r'<(?:[A-Za-z_][\w.-]*:)?charPr\b[^>]*?\bid="' + bid + r'".*?</(?:[A-Za-z_][\w.-]*:)?charPr>', header, re.DOTALL)
-    if m is None:
-        m = re.search(r'<(?:[A-Za-z_][\w.-]*:)?charPr\b[^>]*?\bid="' + bid + r'"[^>]*/>', header)
-    if m is None:
-        raise ValueError(f"restyle_text: base charPr {base_id} not found in header")
-    ids = [int(x) for x in re.findall(r'<(?:[A-Za-z_][\w.-]*:)?charPr\b[^>]*?\bid="(\d+)"', header)]
-    new_id = str(max(ids) + 1 if ids else 0)
-    clone = re.sub(r'(\bid=")\d+(")', r"\g<1>" + new_id + r"\g<2>", m.group(0), count=1)
-    if text_color is not None:
-        if re.search(r'\btextColor="[^"]*"', clone):
-            clone = re.sub(r'(\btextColor=")[^"]*(")', r"\g<1>" + text_color + r"\g<2>", clone, count=1)
-        else:
-            clone = re.sub(r'(<(?:[A-Za-z_][\w.-]*:)?charPr\b)', r"\g<1>" + f' textColor="{text_color}"', clone, count=1)
-    if drop_italic:
-        clone = re.sub(r'<(?:[A-Za-z_][\w.-]*:)?italic\b[^>]*/>', "", clone)
-        clone = re.sub(r'<((?:[A-Za-z_][\w.-]*:)?)italic\b[^>]*>.*?</\1italic>', "", clone, flags=re.DOTALL)
-    close = re.search(r'</(?:[A-Za-z_][\w.-]*:)?charProperties>', header)
-    if close is None:
-        raise ValueError("restyle_text: charProperties close tag not found")
-    header = header[: close.start()] + clone + header[close.start():]
-    header = re.sub(
-        r'(<(?:[A-Za-z_][\w.-]*:)?charProperties\b[^>]*?\bitemCnt=")(\d+)(")',
-        lambda mm: mm.group(1) + str(int(mm.group(2)) + 1) + mm.group(3),
-        header, count=1,
-    )
+
+    def restyle(copy: str) -> str:
+        tag = next(xt.iter_tags(copy))
+        start_tag = copy[: tag.end]
+        if text_color is not None:
+            start_tag = xt.set_attribute(start_tag, "textColor", text_color)
+        copy = start_tag + copy[tag.end:]
+        return xt.remove_elements(copy, "italic") if drop_italic else copy
+
+    try:
+        header, new_id = xt.clone_list_item(header, "charProperties", "charPr", base_id, restyle)
+    except KeyError as exc:
+        raise ValueError(f"restyle_text: base charPr {base_id} not found in header") from exc
     cache[key] = new_id
     return header, new_id
 
 
 def _op_restyle_text(xml: str, op: Mapping[str, Any], ctx: dict[str, Any]) -> tuple[str, dict[str, Any]]:
     find = str(op["find"])
+    if not find:
+        raise HwpxValueError(
+            "restyle_text: find must not be empty",
+            code="text-search-empty",
+            suggestion="Pass the text to look for.",
+        )
     expected = int(op.get("count", 1))
     from .oxml.color import normalize_color
 
     text_color = normalize_color(op.get("text_color", op.get("textColor")))
     drop_italic = bool(op.get("drop_italic", op.get("dropItalic", True)))
-    esc_find = html.escape(find, quote=False)
-    hits: list[int] = []
-    for t in _T_CONTENT_RE.finditer(xml):
-        a, b = t.start(1), t.end(1)
-        pos = xml.find(esc_find, a)
-        while pos != -1 and pos + len(esc_find) <= b:
-            hits.append(pos)
-            pos = xml.find(esc_find, pos + 1)
-            if pos >= b:
-                break
+    hits = [start for start, _end in xt.find_text(xml, find)]
     if len(hits) != expected:
         raise ValueError(
             f"restyle_text: {find!r} matched {len(hits)} time(s) inside <hp:t> (expected {expected})"
@@ -529,24 +444,31 @@ def _op_restyle_text(xml: str, op: Mapping[str, Any], ctx: dict[str, Any]) -> tu
     remapped = []
     # 찾은 글을 **직접** 가진 run. 바로 앞의 여는 태그는 그 run이 품은 표·글상자 안
     # run의 것일 수 있다(글이 표 뒤에 올 때).
-    owners = [(a, b, run) for run in _scan_runs(xml) for a, b in run.texts]
-    for pos in sorted(hits, reverse=True):
+    owners = [(a, b, run) for run in xt.runs(xml) for a, b in run.texts]
+    target_runs: dict[int, xt.Run] = {}
+    for pos in hits:
         owner = next((run for a, b, run in owners if a <= pos < b), None)
         if owner is None:
             raise ValueError("restyle_text: enclosing <hp:run> not found")
-        run_open, tag_end = owner.open_start, owner.open_end - 1
-        open_tag = xml[run_open: tag_end + 1]
-        m = re.search(r'charPrIDRef="(\d+)"', open_tag)
-        if m is None:
+        target_runs[owner.open_start] = owner
+    staged_header = ctx["header"]
+    staged_cache = dict(ctx["charpr_cache"])
+    for open_start in sorted(target_runs, reverse=True):
+        owner = target_runs[open_start]
+        run_open, run_open_end = owner.open_start, owner.open_end
+        open_tag = xml[run_open:run_open_end]
+        base = owner.char_pr
+        if base is None:
             raise ValueError("restyle_text: run has no charPrIDRef")
-        base = m.group(1)
-        ctx["header"], new_id = _materialize_restyled_charpr(
-            ctx["header"], base, text_color, drop_italic, ctx["charpr_cache"]
+        staged_header, new_id = _materialize_restyled_charpr(
+            staged_header, base, text_color, drop_italic, staged_cache
         )
-        ctx["header_changed"] = True
-        new_tag = open_tag.replace(f'charPrIDRef="{base}"', f'charPrIDRef="{new_id}"', 1)
-        xml = xml[:run_open] + new_tag + xml[tag_end + 1:]
+        xml = xml[:run_open] + xt.set_attribute(open_tag, "charPrIDRef", new_id) + xml[run_open_end:]
         remapped.append(f"{base}→{new_id}")
+    if staged_header != ctx["header"]:
+        ctx["header"] = staged_header
+        ctx["header_changed"] = True
+    ctx["charpr_cache"] = staged_cache
     return xml, {"find": _preview(find), "hits": expected, "charPr": remapped,
                  "textColor": text_color, "dropItalic": drop_italic}
 
@@ -558,7 +480,7 @@ def _op_set_paragraph_text(xml: str, op: Mapping[str, Any]) -> tuple[str, dict[s
         raise ValueError(f"set_paragraph_text: index {index} out of range (0..{len(spans) - 1})")
     a, b = spans[index]
     block = xml[a:b]
-    if _TBL_RE.search(block):
+    if xt.holds(block, "tbl"):
         raise ValueError("set_paragraph_text: paragraph wraps a table — refuse")
     if _holds_another_paragraph(block):
         raise HwpxValueError(
@@ -566,12 +488,12 @@ def _op_set_paragraph_text(xml: str, op: Mapping[str, Any]) -> tuple[str, dict[s
             "its inner text would be emptied",
             code="body-op-nested-paragraph",
         )
-    edited = _text_edit_for_paragraph(block.encode("utf-8"), str(op["text"]))
-    if edited is None:
+    updated = _apply_paragraph_text_edit(block.encode("utf-8"), str(op["text"]))
+    if updated is None:
         raise ValueError("set_paragraph_text: paragraph has no text run to set")
-    new_block = _strip_paragraph_layout_cache(edited[2], _root_namespace_scope(xml)).decode("utf-8")
-    old = "".join(m.group(1) for m in _T_CONTENT_RE.finditer(block))
-    return xml[:a] + new_block + xml[b:], {"index": index, "old": _preview(html.unescape(old)),
+    new_block = _strip_paragraph_layout_cache(updated, _root_namespace_scope(xml)).decode("utf-8")
+    old = xt.text_of(block)
+    return xml[:a] + new_block + xml[b:], {"index": index, "old": _preview(old),
                                            "new": _preview(str(op["text"]))}
 
 
@@ -604,21 +526,21 @@ def recolor_runs_by_color(
     _refuse_hwp_output(output_path)
     source_bytes = _read_source_bytes(source)
     from_set = {h.upper() for h in from_hexes}
-    import io, zipfile
 
-    with zipfile.ZipFile(io.BytesIO(source_bytes)) as z:
-        guard_zip_file(z)
-        names = z.namelist()
+    with ArchiveReader(source_bytes) as z:
+        names = list(dict.fromkeys(z.zipfile.namelist()))
         header_name = next((n for n in names if n.endswith("header.xml")), None)
-        header_xml = read_member(z, header_name).decode("utf-8") if header_name else ""
-        sections = {n: read_member(z, n).decode("utf-8") for n in names if re.search(r"section\d+\.xml$", n)}
+        section_names = [n for n in names if re.search(r"section\d+\.xml$", n)]
+        wanted = section_names + ([header_name] if header_name else [])
+        raw_parts = z.read_all(wanted)
+        header_xml = raw_parts[header_name].decode("utf-8") if header_name and header_name in raw_parts else ""
+        sections = {n: raw_parts[n].decode("utf-8") for n in section_names if n in raw_parts}
 
-    ids = set()
-    for cm in re.finditer(r"<(?:[A-Za-z_][\w.-]*:)?charPr\b[^>]*?>", header_xml):
-        idm = re.search(r'\bid="(\d+)"', cm.group(0))
-        colm = re.search(r'\btextColor="([^"]+)"', cm.group(0))
-        if idm and colm and colm.group(1).upper() in from_set:
-            ids.add(idm.group(1))
+    ids = {
+        item["id"]
+        for item in xt.item_attributes(header_xml, "charPr")
+        if item.get("id") and item.get("textColor", "").upper() in from_set
+    }
 
     cache: dict[tuple, str] = {}
     idmap: dict[str, str] = {}
@@ -630,15 +552,13 @@ def recolor_runs_by_color(
     changed: set[str] = set()
     for sp, xml in sections.items():
         n = [0]
-
-        def _remap(m: "re.Match") -> str:
-            old = m.group(1)
-            if old not in idmap:
-                return m.group(0)
+        new_xml = xml
+        for run in reversed(xt.runs(xml)):
+            if run.char_pr not in idmap:
+                continue
             n[0] += 1
-            return m.group(0).replace(f'charPrIDRef="{old}"', f'charPrIDRef="{idmap[old]}"', 1)
-
-        new_xml = re.sub(r'<hp:run\b[^>]*\bcharPrIDRef="(\d+)"[^>]*>', _remap, xml)
+            open_tag = xt.set_attribute(new_xml[run.open_start:run.open_end], "charPrIDRef", idmap[run.char_pr])
+            new_xml = new_xml[:run.open_start] + open_tag + new_xml[run.open_end:]
         if n[0] == 0:
             continue
         sections[sp] = new_xml
@@ -651,6 +571,7 @@ def recolor_runs_by_color(
     if changed and header_name:
         payload = {sp: sections[sp].encode("utf-8") for sp in changed}
         payload[header_name] = header_xml.encode("utf-8")
+        changed.add(header_name)
         try:
             intermediate = _patch_zip_entries(source_bytes, payload)
         except ValueError:
@@ -681,29 +602,27 @@ def strip_runs_by_color(
     transcript의 ``runsHoldingNestedRuns``에 싣는다."""
     _refuse_hwp_output(output_path)
     source_bytes = _read_source_bytes(source)
-    import io, zipfile
 
     targets = {h.upper() for h in hex_colors}
-    with zipfile.ZipFile(io.BytesIO(source_bytes)) as z:
-        guard_zip_file(z)
-        names = z.namelist()
+    with ArchiveReader(source_bytes) as z:
+        names = list(dict.fromkeys(z.zipfile.namelist()))
         header_name = next((n for n in names if n.endswith("header.xml")), None)
-        header_xml = read_member(z, header_name).decode("utf-8") if header_name else ""
-        sections = {n: read_member(z, n).decode("utf-8") for n in names if re.search(r"section\d+\.xml$", n)}
+        section_names = [n for n in names if re.search(r"section\d+\.xml$", n)]
+        wanted = section_names + ([header_name] if header_name else [])
+        raw_parts = z.read_all(wanted)
+        header_xml = raw_parts[header_name].decode("utf-8") if header_name and header_name in raw_parts else ""
+        sections = {n: raw_parts[n].decode("utf-8") for n in section_names if n in raw_parts}
 
     # 계열 매칭(잔존 게이트와 정렬): 대상 색의 _color_family에 드는 모든 charPr.
     from .oxml.color import color_family
     target_families = {color_family(h) for h in targets}
     ids = set()
-    for cm in re.finditer(r"<(?:[A-Za-z_][\w.-]*:)?charPr\b[^>]*?>", header_xml):
-        tag = cm.group(0)
-        idm = re.search(r'\bid="(\d+)"', tag)
-        colm = re.search(r'\btextColor="([^"]+)"', tag)
-        if not (idm and colm):
+    for item in xt.item_attributes(header_xml, "charPr"):
+        if not (item.get("id") and item.get("textColor")):
             continue
-        col = colm.group(1).upper()
+        col = item["textColor"].upper()
         if col in targets or color_family(col) in target_families:
-            ids.add(idm.group(1))
+            ids.add(item["id"])
     transcript: list[dict[str, Any]] = []
     changed: set[str] = set()
 
@@ -713,7 +632,7 @@ def strip_runs_by_color(
         blanked: list[tuple[int, int]] = []
         runs_blanked = 0
         runs_holding_runs = 0
-        for run in _scan_runs(xml):
+        for run in xt.runs(xml):
             if run.char_pr not in ids:
                 continue
             filled = [(a, b) for a, b in run.texts if b > a]
@@ -776,23 +695,22 @@ def apply_body_ops(
     _refuse_hwp_output(output_path)
     _refuse_invalid_text(_written_texts(ops), argument="ops")
     source_bytes = _read_source_bytes(source)
-    import io, zipfile
 
     header_part: str | None = None
-    with zipfile.ZipFile(io.BytesIO(source_bytes)) as z:
-        guard_zip_file(z)
-        sections = {
-            n: read_member(z, n).decode("utf-8")
-            for n in z.namelist()
-            if re.search(r"section\d+\.xml$", n)
-        }
-        header_part = next((n for n in z.namelist() if n.endswith("header.xml")), None)
-        header_xml = read_member(z, header_part).decode("utf-8") if header_part else ""
+    with ArchiveReader(source_bytes) as z:
+        names = list(dict.fromkeys(z.zipfile.namelist()))
+        section_names = [n for n in names if re.search(r"section\d+\.xml$", n)]
+        header_part = next((n for n in names if n.endswith("header.xml")), None)
+        wanted = section_names + ([header_part] if header_part else [])
+        raw_parts = z.read_all(wanted)
+        sections = {n: raw_parts[n].decode("utf-8") for n in section_names if n in raw_parts}
+        header_xml = raw_parts[header_part].decode("utf-8") if header_part and header_part in raw_parts else ""
 
     ctx: dict[str, Any] = {"header": header_xml, "header_changed": False, "charpr_cache": {}}
     skipped: list[dict[str, Any]] = []
     transcript: list[dict[str, Any]] = []
     changed: set[str] = set()
+    pair_state: dict[str, frozenset[tuple[str, str, str]]] = {}
 
     for op in ops:
         name = str(op.get("op"))
@@ -820,6 +738,16 @@ def apply_body_ops(
             skipped.append(dict(entry))
             transcript.append(entry)
             continue
+        if new_xml != xml:
+            # A field or tracked change running over paragraphs stays begin-then-end whatever the op.
+            before = pair_state[sp] if sp in pair_state else xt.broken_pairs(xml)
+            after = xt.broken_pairs(new_xml)
+            if after - before:
+                entry["status"] = "refused: " + xt.describe_broken_pairs(after - before)
+                skipped.append(dict(entry))
+                transcript.append(entry)
+                continue
+            pair_state[sp] = after
         sections[sp] = new_xml
         changed.add(sp)
         entry.update(detail)
@@ -843,6 +771,7 @@ def apply_body_ops(
         payload = {sp: sections[sp].encode("utf-8") for sp in changed}
         if ctx["header_changed"] and header_part:
             payload[header_part] = ctx["header"].encode("utf-8")
+            changed.add(header_part)
         try:
             intermediate = _patch_zip_entries(source_bytes, payload)
         except ValueError:

@@ -35,6 +35,7 @@ COLOR_RED = 0
 COLOR_BLACK = 1
 
 MAX_DIRECTORY_ENTRIES = 65536
+MAX_STORAGE_DEPTH = 64
 MAX_STREAM_BYTES = 256 * 1024 * 1024
 #: What all the streams read from one file may come to, and what they may inflate to in all: each the
 #: size the file itself may have, and the total an HWPX archive may inflate to. A directory can name one
@@ -139,12 +140,22 @@ class CompoundFile:
     def _read_fat(
         self, data: bytes, fat_sector_count: int, first_difat: int, difat_count: int
     ) -> list[int]:
+        if fat_sector_count > self._sector_count:
+            raise damaged(
+                "compound file declares more FAT sectors than the file contains",
+                declared=fat_sector_count,
+                sectors=self._sector_count,
+            )
         difat = list(struct.unpack_from(f"<{_DIFAT_IN_HEADER}I", data, 0x4C))
         sector = first_difat
         steps = 0
+        seen_difat: set[int] = set()
         while sector not in (ENDOFCHAIN, FREESECT) and steps < difat_count:
             if sector >= self._sector_count:
                 raise damaged("DIFAT chain points outside the file", sector=sector)
+            if sector in seen_difat:
+                raise damaged("DIFAT chain loops", sector=sector)
+            seen_difat.add(sector)
             chunk = self._sector(sector)
             if len(chunk) < self.sector_size:
                 raise damaged("DIFAT sector is cut short", sector=sector)
@@ -162,7 +173,11 @@ class CompoundFile:
                 found=len(fat_sectors),
             )
         fat: list[int] = []
+        seen_fat: set[int] = set()
         for sector in fat_sectors:
+            if sector in seen_fat:
+                raise damaged("compound file lists a FAT sector more than once", sector=sector)
+            seen_fat.add(sector)
             chunk = self._sector(sector)
             if sector >= self._sector_count or len(chunk) < self.sector_size:
                 raise damaged("FAT sector lies outside the file", sector=sector)
@@ -216,7 +231,13 @@ class CompoundFile:
         return chain
 
     def _read_directory(self, first_sector: int) -> list[DirectoryEntry]:
-        raw = b"".join(self._sector(s) for s in self._chain(first_sector, "directory"))
+        chunks: list[bytes | memoryview] = []
+        for s in self._chain(first_sector, "directory"):
+            chunk = self._sector(s)
+            if len(chunk) < self.sector_size:
+                raise damaged("directory sector is cut short", sector=s)
+            chunks.append(chunk)
+        raw = b"".join(chunks)
         count = len(raw) // _DIRENT_SIZE
         if count == 0:
             raise damaged("compound file has no directory entries")
@@ -245,6 +266,8 @@ class CompoundFile:
                 if name_len < 2 or name_len > 64 or name_len % 2:
                     raise damaged("directory entry has an invalid name length", sid=sid)
                 name = raw_name[: name_len - 2].decode("utf-16-le", errors="replace")
+                if "/" in name or "\x00" in name:
+                    raise damaged("directory entry name contains a forbidden character", sid=sid)
             else:
                 name = ""
             entries.append(
@@ -258,10 +281,16 @@ class CompoundFile:
         if first_sector == ENDOFCHAIN or count == 0:
             return []
         chain = self._chain(first_sector, "mini FAT")
+        chunks: list[bytes | memoryview] = []
+        for s in chain:
+            chunk = self._sector(s)
+            if len(chunk) < self.sector_size:
+                raise damaged("mini FAT sector is cut short", sector=s)
+            chunks.append(chunk)
         return list(
             struct.unpack(
                 f"<{len(chain) * self._per_sector}I",
-                b"".join(self._sector(s) for s in chain),
+                b"".join(chunks),
             )
         )
 
@@ -291,9 +320,9 @@ class CompoundFile:
     def _walk_tree(self) -> dict[str, DirectoryEntry]:
         paths: dict[str, DirectoryEntry] = {}
         seen: set[int] = {0}
-        stack: list[tuple[int, str]] = [(self.entries[0].child, "")]
+        stack: list[tuple[int, str, int]] = [(self.entries[0].child, "", 0)]
         while stack:
-            current, prefix = stack.pop()
+            current, prefix, depth = stack.pop()
             if current == NOSTREAM:
                 continue
             if current >= len(self.entries) or current in seen:
@@ -304,10 +333,16 @@ class CompoundFile:
                 raise damaged("directory tree reaches an unused entry", sid=current)
             path = f"{prefix}{entry.name}"
             paths[path] = entry
-            stack.append((entry.left, prefix))
-            stack.append((entry.right, prefix))
-            if entry.kind == TYPE_STORAGE:
-                stack.append((entry.child, path + "/"))
+            stack.append((entry.left, prefix, depth))
+            stack.append((entry.right, prefix, depth))
+            if entry.kind == TYPE_STORAGE and entry.child != NOSTREAM:
+                next_depth = depth + 1
+                if next_depth > MAX_STORAGE_DEPTH:
+                    raise limit_exceeded(
+                        "compound file storage nesting exceeds depth limit",
+                        depth=next_depth,
+                    )
+                stack.append((entry.child, path + "/", next_depth))
         return paths
 
     # -- public reading API --------------------------------------------------

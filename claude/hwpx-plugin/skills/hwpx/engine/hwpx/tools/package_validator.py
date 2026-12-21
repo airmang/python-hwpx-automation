@@ -4,6 +4,7 @@ from __future__ import annotations
 import argparse
 import re
 import xml.etree.ElementTree as ET
+import zlib
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from collections.abc import Iterator
@@ -13,11 +14,24 @@ from zipfile import ZIP_STORED, BadZipFile, ZipFile, ZipInfo
 from lxml import etree as LET  # type: ignore[reportMissingImports]
 
 from ..oxml.field_marks import FIELD_TYPE_CONTROL_IDS
-from ..oxml.namespaces import HWPML_COMPAT_ROOT_NAMESPACES
+from ..oxml.definition_order import misplaced_definitions
+from ..oxml.namespaces import HC, HWPML_COMPAT_ROOT_NAMESPACES
 from ..oxml.objects import _REQUIRED_SHAPE_CHILD_NAMES
-from ..oxml.utils import hancom_text_length, line_seg_past_text
+from ..oxml.utils import hancom_text_length, holds_tracked_deletion_mark, line_seg_past_text
 from ..opc.security import _duplicate_entry_notice, note_well_formed, open_archive
-from ..opc.security import HwpxSecurityError, MAX_ZIP_MEMBER_BYTES, MAX_ZIP_MIMETYPE_BYTES, MAX_ZIP_SMALL_PART_BYTES, read_member
+from ..opc.security import (
+    _DEFAULT_PACKAGE_DOCUMENT_PATH,
+    _ODF_MANIFEST_PATH,
+    _encrypted_part_names,
+    _protection_kind,
+)
+from ..opc.security import (
+    ArchiveReader,
+    HwpxSecurityError,
+    MAX_ZIP_MEMBER_BYTES,
+    MAX_ZIP_MIMETYPE_BYTES,
+    MAX_ZIP_SMALL_PART_BYTES,
+)
 from ..opc.relationships import (
     MAIN_ROOTFILE_MEDIA_TYPE,
     ManifestRelationships,
@@ -31,8 +45,6 @@ from ..opc.relationships import (
 )
 from ..opc.security import (
     guard_xml_bytes,
-    guard_xml_depth,
-    guard_zip_file,
     parse_xml_stdlib,
 )
 
@@ -46,11 +58,21 @@ RECOMMENDED_HANCOM_TARGET = "HWP201X"
 # Both markers appear in real Hancom output across versions/filters: HWP2018 in
 # some converted corpora, HWP201X in current Hancom-saved files and our captured
 # Skeleton.hwpx (the from-scratch template every new document clones). Accept
-# either so our own canonical output does not trip a false warning.
-ACCEPTED_HANCOM_TARGETS = frozenset({"HWP2018", "HWP201X"})
+# either so our own canonical output does not trip a false warning. MS_WORD is
+# what Hancom writes for a document that came from Word, and Hancom 2024 keeps it
+# on re-save (10 of 5,757 documents it saved).
+ACCEPTED_HANCOM_TARGETS = frozenset({"HWP2018", "HWP201X", "MS_WORD"})
 # hh:head version: 1.4 was the original measured baseline; current Hancom emits
-# 1.5 (our Skeleton.hwpx is 1.5). Accept both measured baselines.
-ACCEPTED_HEAD_VERSIONS = frozenset({"1.4", "1.5"})
+# 1.5 (our Skeleton.hwpx is 1.5). 1.1 and 1.2 are what Hancom 2014 to 2022 wrote
+# (version.xml appVersion 9.6, 10.0, 11.0): 100 of 3,595 public documents agencies
+# posted in 2025-2026, all of which Hancom 2024 opens. Counted over 11,470 documents Hancom
+# wrote: 1.0 (2), 1.1 (80), 1.2 (20), 1.31 (39), 1.4 (1,577), 1.5 (9,752).
+# A separate public HWPX from korea.kr (newsId=156790977, fileId=198597126)
+# has 1.3 in both hh:head and version.xml (Hangul 10.0.0.10846, Windows).
+# Like 1.2 it lacks hwpunitchar. Mac Hangul 12.30 exported both the original
+# and a two-cell edit to four-page PDFs.
+# Up to 1.2 the roots carry no ``hwpunitchar`` declaration, from 1.31 on they all do.
+ACCEPTED_HEAD_VERSIONS = frozenset({"1.0", "1.1", "1.2", "1.3", "1.31", "1.4", "1.5"})
 
 _XML_DECLARATION_RE = re.compile(rb"^<\?xml\s+([^?]*?)\?>", re.IGNORECASE)
 _STANDALONE_YES_RE = re.compile(rb"\bstandalone\s*=\s*(['\"])yes\1", re.IGNORECASE)
@@ -68,10 +90,10 @@ __all__ = [
     "main",
 ]
 
-#: The error for a section whose ``hp:secPr`` sits in a later paragraph than its first one.
+#: The warning for a section whose ``hp:secPr`` sits in a later paragraph than its first one.
 SECTION_PROPERTIES_NOT_FIRST_MESSAGE = (
-    "hp:secPr is not in the section's first paragraph (section-properties-not-first): Hancom reads "
-    "a section's settings only from its first paragraph and gives the section default paper and margins"
+    "hp:secPr is not in the section's first paragraph (section-properties-not-first): Hancom starts a "
+    "new section at the paragraph that holds it, and the paragraphs before it get default paper and margins"
 )
 
 #: The error for a section whose first paragraph holds its ``hp:secPr`` but no column definition.
@@ -80,6 +102,29 @@ SECTION_COLUMNS_MISSING_MESSAGE = (
     "(section-columns-missing): Hancom opens the section with default paper and margins; "
     "`hwpx-repair` writes the one-column definition Hancom writes"
 )
+
+#: The error for a picture whose ``hp:imgRect`` lacks a corner point.
+PICTURE_RECT_MISSING_MESSAGE = (
+    "hp:pic missing an hp:imgRect corner point (hc:pt0..pt3) (picture-rect-missing): Hancom opens "
+    "the document and draws the picture nowhere"
+)
+
+#: The error for a picture whose ``hp:imgRect`` corner points span no width or no height.
+PICTURE_RECT_EMPTY_MESSAGE = (
+    "hp:pic has an hp:imgRect whose corner points (hc:pt0..pt3) span no area (picture-rect-empty): Hancom "
+    "opens the document and draws the picture nowhere"
+)
+
+#: The error for a picture whose ``hp:imgRect`` starts so far from 0,0 that the image falls outside it.
+PICTURE_RECT_OFF_IMAGE_MESSAGE = (
+    "hp:pic has an hp:imgRect whose left or top side (hc:pt0 and hc:pt3, hc:pt0 and hc:pt1) is as far from 0 "
+    "as the points are wide or high (picture-rect-off-image): Hancom moves the image by that much again, out "
+    "of the points, and draws the picture nowhere; Hancom writes pt0 at 0,0 and the points clockwise from it"
+)
+
+#: Errors that fail ``validate_editor_open_safety`` and do not refuse a save: Hancom opens the document and
+#: draws the object nowhere, so a document read that way can still be edited and saved.
+_DRAWN_NOWHERE_ERROR_MARKERS = ("(picture-rect-missing)", "(picture-rect-empty)", "(picture-rect-off-image)")
 
 EDITOR_OPEN_ADVISORY_ERROR_MARKERS = (
     "(section-columns-missing)",  # reported, not refused on saving: a document read that way still saves
@@ -96,6 +141,9 @@ class PackageValidationIssue:
     part_name: str
     message: str
     level: IssueLevel = "error"
+    #: A name for the kind of problem that stays the same when the message is reworded, such as
+    #: ``table-row-count``; ``None`` for a kind that has no name yet.
+    code: str | None = None
 
     @property
     def is_error(self) -> bool:
@@ -220,6 +268,24 @@ class EditorOpenSafetyReport:
         }
 
 
+def _refuses_save(report: Any) -> bool:
+    """Whether a save or a pack must be refused for *report*: it is not ``ok``, leaving out a report whose
+    only failures are errors Hancom opens the document with (``_DRAWN_NOWHERE_ERROR_MARKERS``)."""
+
+    if report.ok:
+        return False
+    blocking = getattr(report, "blocking_package_errors", ())
+    document = getattr(report, "validate_document", None)
+    return not (
+        blocking
+        and getattr(report, "reopen_ok", False)
+        and getattr(report, "document_validation_error", None) is None
+        and document is not None
+        and bool(getattr(document, "ok", False))
+        and all(any(marker in issue.message for marker in _DRAWN_NOWHERE_ERROR_MARKERS) for issue in blocking)
+    )
+
+
 def validate_editor_open_safety(source: str | Path | bytes) -> EditorOpenSafetyReport:
     """Return package/document/reopen evidence for editor-open-safe handoff."""
 
@@ -278,12 +344,32 @@ def _parse_xml(payload: bytes) -> ET.Element:
     return parse_xml_stdlib(payload)
 
 
+_ROOT_TAG_READ_STEP = 64 * 1024
+
+
 def _root_declared_namespaces(payload: bytes) -> dict[str, str]:
+    """The namespace declarations on the root element of *payload*.
+
+    Only the bytes up to the root's start tag are read (audit EFF-08): the declarations sit on
+    that tag, and the caller has already parsed the whole part, so it is well-formed. Reading the
+    rest again only repeated that parse.
+    """
     try:
         guard_xml_bytes(payload)
-        parser = LET.XMLParser(resolve_entities=False, no_network=True, huge_tree=False)
-        root = LET.fromstring(payload, parser=parser)
-        guard_xml_depth(root)
+        parser = LET.XMLPullParser(
+            events=("start",), resolve_entities=False, no_network=True, huge_tree=False
+        )
+        root = None
+        for offset in range(0, len(payload), _ROOT_TAG_READ_STEP):
+            parser.feed(payload[offset : offset + _ROOT_TAG_READ_STEP])
+            for _event, element in parser.read_events():
+                root = element
+                break
+            if root is not None:
+                break
+        if root is None:
+            parser.close()  # an empty or broken payload raises here
+            return {}
     except (LET.XMLSyntaxError, ValueError):
         return {}
     return {
@@ -299,6 +385,12 @@ def _has_standalone_yes_declaration(payload: bytes) -> bool:
         stripped = stripped[3:]
     match = _XML_DECLARATION_RE.match(stripped)
     return bool(match and _STANDALONE_YES_RE.search(match.group(1)))
+
+
+#: Root declarations a Hancom release before the namespace existed does not write.  Agencies still post
+#: documents saved that way and Hancom 2024 opens them (100 of 3,595 public documents collected
+#: 2026-12 lack ``hwpunitchar`` only), so leaving one out is not reported; binding it to another URI is.
+_ROOT_NAMESPACES_OLDER_HANCOM_LEAVES_OUT = frozenset({"hwpunitchar"})
 
 
 def _check_hwpml_compat_root(
@@ -326,6 +418,7 @@ def _check_hwpml_compat_root(
         prefix
         for prefix, uri in HWPML_COMPAT_ROOT_NAMESPACES.items()
         if declared.get(prefix) != uri
+        and not (prefix in _ROOT_NAMESPACES_OLDER_HANCOM_LEAVES_OUT and prefix not in declared)
     ]
     if missing:
         _error(
@@ -388,6 +481,8 @@ def _simple_paragraph_text(paragraph: ET.Element) -> str | None:
         for run_child in child:
             run_child_name = _local_name(run_child).lower()
             if run_child_name == "t":
+                if holds_tracked_deletion_mark(run_child):
+                    return None
                 pieces.append("".join(run_child.itertext()))
             elif run_child_name in {"tab", "linebreak", "hyphen", "nbspace"}:
                 pieces.append(" ")
@@ -440,6 +535,10 @@ def _check_line_seg_tail_coverage(
     :func:`narrowed_char_shapes`), so a valid cache of small glyphs is kept.
     """
 
+    # A cache of any number of lines is judged.  Hancom 2024 for Windows was seen to trust only a
+    # cache of one line (108 of 108) and to lay a longer one out again (418 of 418), but Hancom for
+    # macOS 12.30 draws from a cache of two or more lines as well (64 of 64 documents whose header
+    # says trackchageConfig flags="56", the value Hancom's own documents carry).
     last: tuple[int, int, int] | None = None
     for seg in line_segs:
         try:
@@ -455,8 +554,12 @@ def _check_line_seg_tail_coverage(
     last_pos, horzsize, textheight = last
     if horzsize <= 0 or textheight <= 0 or not 0 <= last_pos <= len(text):
         return
-    tail = text[last_pos:]
-    if len(tail) < _STALE_TAIL_MIN_CHARS:
+    # Spaces at a line's end hang past it and take no room, and a run of one mark (a dotted
+    # leader) is far narrower than letters: Hancom 2024 keeps such tails on the cached line and
+    # writes the same cache again on re-save (the only 3 of 661,107 paragraphs it saved that
+    # measured past the factor).  So the tail is judged by its letters and digits.
+    tail = text[last_pos:].rstrip()
+    if sum(1 for char in tail if char.isalnum()) < _STALE_TAIL_MIN_CHARS:
         return
     from hwpx.form_fit.measure import estimate_text_width
 
@@ -488,8 +591,8 @@ def squeezed_paragraph_shapes(header_root: ET.Element | None) -> frozenset[str]:
 
 def narrowed_char_shapes(header_root: ET.Element | None) -> dict[str, float]:
     """The character shapes whose glyphs Hancom lays out narrower than their size, by id: the smallest share
-    of the size over their scripts, 상대 크기 (``hh:relSz``) times 장평 (``hh:ratio``); shapes at full width
-    or wider are left out."""
+    of the size over their scripts, 상대 크기 (``hh:relSz``) times 장평 (``hh:ratio``) less a 자간
+    (``hh:spacing``) below 0; shapes at full width or wider are left out."""
 
     if header_root is None:
         return {}
@@ -499,14 +602,17 @@ def narrowed_char_shapes(header_root: ET.Element | None) -> dict[str, float]:
             continue
         sizes = next((node for node in shape if _local_name(node) == "relSz"), None)
         ratios = next((node for node in shape if _local_name(node) == "ratio"), None)
+        spacings = next((node for node in shape if _local_name(node) == "spacing"), None)
         share = 1.0
         for script in ("hangul", "latin", "hanja", "japanese", "other", "symbol", "user"):
             try:
                 size = int(sizes.get(script, 100)) if sizes is not None else 100
                 ratio = int(ratios.get(script, 100)) if ratios is not None else 100
+                # 자간 below 0 draws each glyph that share of its size closer to the next
+                spacing = min(int(spacings.get(script, 0)), 0) if spacings is not None else 0
             except ValueError:
                 continue
-            share = min(share, size * ratio / 10000)
+            share = min(share, size * ratio / 10000 + spacing / 100)
         if share < 1.0:
             shares[shape.get("id") or ""] = max(share, 0.01)
     return shares
@@ -711,11 +817,13 @@ def _check_section_properties_location(
         for run in _children_by_local(paragraph, "run")
     )
     if in_later_paragraph:
-        # Hancom reads a section's settings only from its first paragraph: Hangul 2024 opens such a
-        # part with default paper and margins and saves a default hp:secPr in the first paragraph
-        # (out/move8/sync/check/secpr_second_paragraph*.hwpx). None of 1,717 sections with a hp:secPr
-        # in tests/fixtures, the rhwp/kordoc samples and 250 Hangul 2024 conversions has it there.
-        _error(issues, part_name, SECTION_PROPERTIES_NOT_FIRST_MESSAGE)
+        # Hancom opens such a part and reads the paragraph that holds hp:secPr as the start of a new
+        # section: the paragraphs before it get default paper and margins, and that paragraph opens a
+        # new page with its settings. Saving it, Hancom splits the part into two sections, a default
+        # hp:secPr in the first (#912). A shape Hancom reads this plainly is not refused (7.0.0 refused
+        # to save it; 7.0.2 through 7.1.x moved the settings, which changed the pages Hancom shows).
+        # None of the 1,271 sections of tests/fixtures/hancom_saved has it.
+        _warning(issues, part_name, SECTION_PROPERTIES_NOT_FIRST_MESSAGE)
         return
     if (
         first_run is None
@@ -775,6 +883,24 @@ def _check_header_editor_acceptance(
             part_name,
             f"hh:head version is {version!r}; expected one of "
             f"{sorted(ACCEPTED_HEAD_VERSIONS)} (measured compatibility baselines)",
+        )
+
+
+def _check_header_definition_order(issues: list[PackageValidationIssue], part_name: str, root: ET.Element) -> None:
+    """Warn about each definition list whose ids are not its places (the warning a save gives, for a file
+    the engine did not change)."""
+
+    if part_name != HEADER_PATH or _local_name(root) != "head":
+        return
+    for entry in misplaced_definitions(root):
+        place = entry.first_misplaced
+        _warning(
+            issues,
+            part_name,
+            f"the {entry.kind} list holds id {entry.ids[place]!r} at place {place} (from 0), where Hancom reads "
+            f"it as id {entry.first + place} (header-definition-ids-not-places): Hancom finds a {entry.kind} by "
+            "its place in the list, not by its id, so it shows other formats than the ids name; "
+            "doc.styles.put_definitions_in_id_order() sorts the list",
         )
 
 
@@ -958,6 +1084,108 @@ def _check_required_table_structure(
     rows = _children_by_local(table, "tr")
     if not rows or any(not _children_by_local(row, "tc") for row in rows):
         _error(issues, part_name, "hp:tbl has a missing hp:tr or hp:tc; Hancom refuses to open the document")
+        return
+    problem = _table_grid_problem(table, rows)
+    if problem is not None:
+        _error(issues, part_name, problem)
+
+
+def _whole_number(value: str | None) -> int | None:
+    if value is None:
+        return None
+    try:
+        return int(value)
+    except ValueError:
+        return None
+
+
+def _table_grid_problem(table: ET.Element, rows: list[ET.Element]) -> str | None:
+    """Return what in the table's grid Hancom does not open, or ``None``.
+
+    Measured on Hancom 2024 with one value changed in tables Hancom wrote (2026-12-10, 40 documents
+    each): a ``rowCnt`` that is not the number of rows is refused on open; a ``colCnt`` that is not
+    the number of columns the cells reach, a cell whose span runs past the grid and two cells at one
+    address open and then fail or never finish laying the table out.  One message for one table: the first one found.
+    """
+
+    row_count = _whole_number(table.get("rowCnt"))
+    column_count = _whole_number(table.get("colCnt"))
+    if row_count is None or column_count is None:
+        return None  # a missing count is reported above; a count that is no number, by the schema
+    if row_count != len(rows):
+        return (
+            f"hp:tbl rowCnt is {row_count} and the table has {len(rows)} hp:tr (table-row-count); "
+            "Hancom refuses to open the document"
+        )
+    taken: set[tuple[int, int]] = set()
+    reach = 0
+    for row in rows:
+        for cell in _children_by_local(row, "tc"):
+            address = _first_child_by_local(cell, "cellAddr")
+            span = _first_child_by_local(cell, "cellSpan")
+            if address is None or span is None:
+                continue  # reported by the checks for the cell's parts
+            column = _whole_number(address.get("colAddr"))
+            row_index = _whole_number(address.get("rowAddr"))
+            if column is None or row_index is None or column < 0 or row_index < 0:
+                continue
+            across = max(_whole_number(span.get("colSpan")) or 1, 1)
+            down = max(_whole_number(span.get("rowSpan")) or 1, 1)
+            if column + across > column_count or row_index + down > row_count:
+                return (
+                    f"hp:tc at row {row_index}, column {column} spans {down} by {across} cells, past the "
+                    f"table's {row_count} rows and {column_count} columns (table-cell-outside-grid); "
+                    "Hancom fails or never finishes laying out the table"
+                )
+            if (row_index, column) in taken:
+                return (
+                    f"two hp:tc have the address row {row_index}, column {column} (table-cell-address-twice); "
+                    "Hancom never finishes laying out the table"
+                )
+            taken.add((row_index, column))
+            reach = max(reach, column + across)
+    if taken and reach != column_count:
+        return (
+            f"hp:tbl colCnt is {column_count} and its cells reach {reach} columns (table-column-count); "
+            "Hancom fails or never finishes laying out the table"
+        )
+    return None
+
+
+def _picture_rect_problem(picture: Any) -> str | None:
+    """The message for an ``hp:pic`` whose ``hp:imgRect`` makes Hancom draw it nowhere, or ``None``.
+
+    Hancom 2022 opens the document and draws the picture 0 by 0, on screen and in its PDF, when a corner
+    point is missing (#936), when the points are not in the core namespace (``hp:pt0`` for ``hc:pt0``) and
+    when they span no area (all four at one place; #943).
+
+    Hancom 2024 draws the image upright whatever the order of the points, cut to their outline, and as far
+    right of the outline's left edge as the left side (the smaller x of ``pt0`` and ``pt3``) is from 0, and
+    as far below its top edge as the top side (the smaller y of ``pt0`` and ``pt1``) is from 0 (34 point
+    sets, #956). With either as large as the outline is wide or high nothing is left inside: the points
+    Hancom writes turned half round or mirrored, or moved by their own width.
+    """
+
+    image_rect = next((child for child in picture if _local_name(child) == "imgRect"), None)
+    corners = [] if image_rect is None else [image_rect.find(f"{HC}{pt}") for pt in _RECT_CORNERS]
+    if not corners or any(corner is None for corner in corners):
+        return PICTURE_RECT_MISSING_MESSAGE
+    try:
+        xs = [int(corner.get("x", "")) for corner in corners]
+        ys = [int(corner.get("y", "")) for corner in corners]
+    except ValueError:
+        return None
+    width, height = max(xs) - min(xs), max(ys) - min(ys)
+    if not width or not height:
+        # A picture sized 1 by 1 was never to be seen: Hancom 2024 writes its points at one place
+        # itself, and its PDF is the same with the picture taken out.
+        size = next((child for child in picture if _local_name(child) == "sz"), None)
+        if size is not None and size.get("width") in ("0", "1") and size.get("height") in ("0", "1"):
+            return None
+        return PICTURE_RECT_EMPTY_MESSAGE
+    if abs(min(xs[0], xs[3])) >= width or abs(min(ys[0], ys[1])) >= height:
+        return PICTURE_RECT_OFF_IMAGE_MESSAGE
+    return None
 
 
 def _check_required_drawing_structure(
@@ -975,6 +1203,10 @@ def _check_required_drawing_structure(
                 _error(issues, part_name, f"hp:{name} missing hp:renderingInfo matrices; Hancom crashes on the document")
             if name == "pic" and _first_child_by_local(element, "img") is None:
                 _error(issues, part_name, "hp:pic missing hc:img; Hancom refuses to open the document")
+        if name == "pic":
+            problem = _picture_rect_problem(element)
+            if problem is not None:
+                _error(issues, part_name, problem)
         if name == "connectLine":
             original = _first_child_by_local(element, "orgSz")
             if original is not None and "0" in (original.get("width"), original.get("height")):
@@ -1038,6 +1270,7 @@ def _check_field_end_pairs(
                 end = element[0][0]
                 if _local_name(end) == "fieldEnd" and end.get("beginIDRef") is not None:
                     ends.append((path, root, end))
+    _check_pair_order(xml_roots, section_paths, issues)
     for path, root, end in ends:
         begin_ref = end.get("beginIDRef") or ""
         if begin_ref not in begins:
@@ -1047,6 +1280,45 @@ def _check_field_end_pairs(
                 f"hp:fieldEnd beginIDRef={begin_ref!r} names no hp:fieldBegin and starts its run; "
                 "Hancom refuses to open the document. " + _unpaired_field_end_hint(root, end),
             )
+
+
+def _check_pair_order(
+    xml_roots: dict[str, ET.Element], section_paths: list[str], issues: list[PackageValidationIssue]
+) -> None:
+    """A field or tracked-change end before its begin. Hancom writes every pair begin first, also across
+    paragraphs (none of the 1,352 corpus documents has it otherwise); an edit that moved part of a range
+    leaves it so. The pairs are :data:`hwpx._xml_text.PAIR_MARKS`, as the byte editors check them."""
+
+    from .._xml_text import PAIR_MARKS
+
+    for path in section_paths:
+        root = xml_roots.get(path)
+        if root is None:
+            continue
+        opened: set[tuple[str, str]] = set()
+        reported: set[tuple[str, str]] = set()
+        ends: set[tuple[str, str]] = set()
+        for element in root.iter():
+            mark = PAIR_MARKS.get(_local_name(element))
+            if mark is None:
+                continue
+            kind, key_name, opens = mark
+            key = element.get(key_name)
+            if key is None:
+                continue
+            pair = (kind, key)
+            if opens:
+                opened.add(pair)
+                if pair in ends and pair not in reported:
+                    reported.add(pair)
+                    _warning(
+                        issues,
+                        path,
+                        f"the end of {kind} {key!r} comes before its begin; Hancom never writes a range so. "
+                        "Move the paragraphs from its begin to its end together",
+                    )
+            elif pair not in opened:
+                ends.add(pair)
 
 
 #: The field type of each ``fieldid`` Hancom writes for a type (``hp:fieldEnd/@fieldid``).
@@ -1084,22 +1356,48 @@ def _unpaired_field_end_hint(root: ET.Element, end: ET.Element) -> str:
     )
 
 
+_CODE_IN_MESSAGE = re.compile(r"\(([a-z][a-z0-9]*(?:-[a-z0-9]+)+)\)")
+
+#: The codes of messages that do not carry theirs in brackets, by the words that begin or mark them.
+_CODES_BY_WORDS: tuple[tuple[str, str], ...] = (
+    ("stale lineseg textpos", "line-cache-out-of-range"),
+    ("lineseg cache lacks lines", "line-cache-stale"),
+    ("does not resolve any section parts", "section-not-listed"),
+    ("no section parts found", "section-not-listed"),
+    ("malformed XML", "unreadable"),
+    ("root namespace declarations", "package-form"),
+    ('standalone="yes"', "package-form"),
+    ("must be the first ZIP entry", "package-form"),
+    ("must use ZIP_STORED", "package-form"),
+    ("manifest href missing from archive", "manifest-part-missing"),
+    ("missing Hancom-required hp:sz", "table-size-missing"),
+    ("a master page the package does not have", "master-page-missing"),
+)
+
+
+def _issue_code(message: str) -> str | None:
+    named = _CODE_IN_MESSAGE.search(message)
+    if named is not None:
+        return named.group(1)
+    return next((code for words, code in _CODES_BY_WORDS if words in message), None)
+
+
 def _error(issues: list[PackageValidationIssue], part_name: str, message: str) -> None:
-    issues.append(PackageValidationIssue(part_name, message, "error"))
+    issues.append(PackageValidationIssue(part_name, message, "error", _issue_code(message)))
 
 
 def _warning(
     issues: list[PackageValidationIssue], part_name: str, message: str
 ) -> None:
-    issues.append(PackageValidationIssue(part_name, message, "warning"))
+    issues.append(PackageValidationIssue(part_name, message, "warning", _issue_code(message)))
 
 
 def _safe_read(
-    zf: ZipFile, part_name: str, *, limit: int = MAX_ZIP_MEMBER_BYTES
+    reader: ArchiveReader, part_name: str, *, limit: int = MAX_ZIP_MEMBER_BYTES
 ) -> bytes | None:
     try:
-        return read_member(zf, part_name, limit=limit)
-    except (BadZipFile, KeyError, OSError, HwpxSecurityError):
+        return reader.read(part_name, limit=limit)
+    except (BadZipFile, KeyError, OSError, HwpxSecurityError, zlib.error, EOFError):
         return None
 
 
@@ -1118,7 +1416,7 @@ def _fallback_named_parts(
 
 
 def _check_mimetype(
-    zf: ZipFile,
+    reader: ArchiveReader,
     infos: list[ZipInfo],
     name_set: set[str],
     issues: list[PackageValidationIssue],
@@ -1126,7 +1424,7 @@ def _check_mimetype(
     if MIMETYPE_PATH not in name_set:
         _error(issues, MIMETYPE_PATH, "missing required file")
         return
-    mimetype_bytes = _safe_read(zf, MIMETYPE_PATH, limit=MAX_ZIP_MIMETYPE_BYTES)
+    mimetype_bytes = _safe_read(reader, MIMETYPE_PATH, limit=MAX_ZIP_MIMETYPE_BYTES)
     if mimetype_bytes is None:
         _error(
             issues,
@@ -1144,10 +1442,12 @@ def _check_mimetype(
             MIMETYPE_PATH,
             f"expected {EXPECTED_MIMETYPE!r}, got {mimetype!r}",
         )
+    # Hancom opens and itself saves files whose mimetype is compressed or not first, and a save keeps
+    # the entry as it was read, so these are reported, not refused; `hwpx-repair` writes it first and stored.
     if infos[0].filename != MIMETYPE_PATH:
-        _error(issues, MIMETYPE_PATH, "must be the first ZIP entry")
-    if zf.getinfo(MIMETYPE_PATH).compress_type != ZIP_STORED:
-        _error(issues, MIMETYPE_PATH, "must use ZIP_STORED")
+        _warning(issues, MIMETYPE_PATH, "must be the first ZIP entry (Hancom opens it; `hwpx-repair` moves it)")
+    if reader.info(MIMETYPE_PATH).compress_type != ZIP_STORED:
+        _warning(issues, MIMETYPE_PATH, "must use ZIP_STORED (Hancom opens it; `hwpx-repair` stores it)")
 
 
 def _check_required_presence(
@@ -1164,7 +1464,7 @@ def _check_required_presence(
 
 
 def _check_preview_text(
-    zf: ZipFile, name_set: set[str], issues: list[PackageValidationIssue]
+    reader: ArchiveReader, name_set: set[str], issues: list[PackageValidationIssue]
 ) -> None:
     if PREVIEW_TEXT_PATH not in name_set:
         _warning(
@@ -1173,7 +1473,7 @@ def _check_preview_text(
             "missing Preview/PrvText.txt; macOS Hancom compatibility may require it",
         )
         return
-    preview_bytes = _safe_read(zf, PREVIEW_TEXT_PATH, limit=MAX_ZIP_SMALL_PART_BYTES)
+    preview_bytes = _safe_read(reader, PREVIEW_TEXT_PATH, limit=MAX_ZIP_SMALL_PART_BYTES)
     if preview_bytes is None:
         _error(issues, PREVIEW_TEXT_PATH, "unable to read preview text entry")
     elif len(preview_bytes) > 1024 * 1024:
@@ -1192,18 +1492,33 @@ def _parse_all_xml(
     narrowed: dict[str, float] = {}
     header_payload: bytes | None = None
     header_root: ET.Element | None = None
-    if HEADER_PATH in names:
-        header_payload = _safe_read(zf, HEADER_PATH)
+    unique_names = list(dict.fromkeys(names))
+    # This pass reads every XML part once, under one budget of its own.
+    reader = ArchiveReader(zf)
+    max_total = reader.limits.max_total_uncompressed_bytes
+    encrypted, protection = _declared_protection(reader, unique_names)
+    if HEADER_PATH in unique_names:
+        header_payload = _safe_read(reader, HEADER_PATH)
         try:
             header_root = _parse_xml(header_payload) if header_payload else None
             squeezed = squeezed_paragraph_shapes(header_root)
             narrowed = narrowed_char_shapes(header_root)
         except ValueError:
             header_root = None  # reported when the header is parsed below
-    for name in names:
+    for name in unique_names:
         if not (name.endswith(".xml") or name.endswith(".hpf")):
             continue
-        payload = _safe_read(zf, name)
+        if name == HEADER_PATH and header_payload is not None:
+            payload: bytes | None = header_payload
+        else:
+            if reader.bytes_read >= max_total:
+                _error(
+                    issues,
+                    name,
+                    f"ZIP archive exceeds total uncompressed size limit: >{max_total}",
+                )
+                break
+            payload = _safe_read(reader, name)
         if payload is None:
             _error(issues, name, "unable to read entry for XML parsing")
             continue
@@ -1221,10 +1536,64 @@ def _parse_all_xml(
             _check_section_properties_location(issues, name, root)
             _check_header_editor_acceptance(issues, name, root)
             _check_bold_fontref_axis(issues, name, root)
+            _check_header_definition_order(issues, name, root)
             _check_hancom_required_structure(issues, name, root)
         except ValueError as exc:
-            _error(issues, name, str(exc))
+            if name in encrypted and getattr(exc, "code", None) == "package-xml-invalid":
+                # Ciphertext, not damage: say so, and that nothing in the part was judged.
+                _error(issues, name, _ENCRYPTED_PART_MESSAGES[protection or "password"])
+            else:
+                _error(issues, name, str(exc))
     return xml_roots
+
+
+#: What ``validate_package`` says for a part the ODF manifest declares encrypted. The text up to the
+#: colon is fixed, so a caller can tell "encrypted, not judged" from a damaged part.
+_ENCRYPTED_PART_MESSAGE_PREFIX = "encrypted part"
+_ENCRYPTED_PART_MESSAGES = {
+    "password": (
+        f"{_ENCRYPTED_PART_MESSAGE_PREFIX}: the document is password-protected (ODF package "
+        "encryption), so this part was not validated; open it with HwpxDocument.open(path, "
+        "password=...) and validate its to_bytes(), or remove the password in Hancom Office and "
+        "save again"
+    ),
+    "distribution": (
+        f"{_ENCRYPTED_PART_MESSAGE_PREFIX}: the document is a distribution (배포용) document, so "
+        "this part was not validated; remove the distribution protection in Hancom Office and "
+        "save again"
+    ),
+}
+
+
+def _declared_protection(
+    reader: ArchiveReader, names: Sequence[str]
+) -> tuple[frozenset[str], str | None]:
+    """The parts the ODF manifest declares encrypted and the kind of protection, if any."""
+
+    if _ODF_MANIFEST_PATH not in names:
+        return frozenset(), None
+    manifest = _safe_read(reader, _ODF_MANIFEST_PATH, limit=MAX_ZIP_SMALL_PART_BYTES)
+    encrypted = _encrypted_part_names(manifest)
+    if not encrypted:
+        return frozenset(), None
+    package_document = None
+    preferred = _DEFAULT_PACKAGE_DOCUMENT_PATH
+    if CONTAINER_PATH in names and CONTAINER_PATH not in encrypted:
+        container = _safe_read(reader, CONTAINER_PATH, limit=MAX_ZIP_SMALL_PART_BYTES)
+        if container:
+            try:
+                root = parse_xml_stdlib(container, part_name=CONTAINER_PATH)
+                selected, _ = select_main_rootfile(parse_container_rootfiles(root))
+            except ValueError:
+                pass  # The ordinary XML check reports an unreadable container.
+            else:
+                if selected is not None and selected.media_type == MAIN_ROOTFILE_MEDIA_TYPE:
+                    preferred = selected.full_path
+    for name in (preferred, _DEFAULT_PACKAGE_DOCUMENT_PATH, *(n for n in names if n.endswith(".hpf"))):
+        if name in names and name not in encrypted:
+            package_document = _safe_read(reader, name, limit=MAX_ZIP_SMALL_PART_BYTES)
+            break
+    return encrypted, _protection_kind(manifest, package_document)
 
 
 def _check_rootfile_parts(
@@ -1324,12 +1693,24 @@ def _resolve_section_paths(
         ]
         if fallback_sections:
             resolved_section_paths = fallback_sections
-            _warning(
-                issues,
-                selected_rootfile.full_path,
-                "manifest spine does not resolve any section parts; engine will fall back "
-                "to filename-based section discovery",
-            )
+            # Measured on Hancom 2024 (2026-12-10, 40 documents with the section's manifest item
+            # removed): none opens.  This reader still finds the sections by their file names.
+            # A manifest this reader finds no item in at all (another namespace spelling) was
+            # not measured, and stays the warning it was.
+            if relationships.items:
+                _error(
+                    issues,
+                    selected_rootfile.full_path,
+                    "manifest spine does not resolve any section parts; engine will fall back "
+                    "to filename-based section discovery, and Hancom refuses to open the document",
+                )
+            else:
+                _warning(
+                    issues,
+                    selected_rootfile.full_path,
+                    "manifest spine does not resolve any section parts; engine will fall back "
+                    "to filename-based section discovery",
+                )
         else:
             resolved_section_paths = []
             _error(
@@ -1530,7 +1911,30 @@ def _check_version_part(
         )
 
 
+def _verify_zip_crc_bounded(zf: ZipFile) -> str | None:
+    """The first member whose CRC or stream does not check, read under the archive's limits.
+
+    Every entry is read, earlier entries of a repeated name included: each one is checked."""
+
+    reader = ArchiveReader(zf)
+    for info in zf.infolist():
+        if info.is_dir():
+            continue
+        try:
+            reader.verify(info)
+        except HwpxSecurityError:
+            raise
+        except (BadZipFile, zlib.error, RuntimeError, EOFError):
+            return info.filename
+    return None
+
+
 def validate_package(source: str | Path | bytes | BinaryIO) -> PackageValidationReport:
+    """Check an HWPX file as a package, without opening it as a document: the ZIP archive itself (integrity, safety
+    limits) and the parts a package must have. Returns a :class:`PackageValidationReport` (``ok``, ``issues``,
+    ``errors``, ``warnings``, ``checked_parts``); a file that is not a ZIP gives a report with an error, not an
+    exception. *source* is a path, bytes or a binary stream."""
+
     checked_parts: list[str] = []
     issues: list[PackageValidationIssue] = []
 
@@ -1539,7 +1943,7 @@ def validate_package(source: str | Path | bytes | BinaryIO) -> PackageValidation
     except BadZipFile:
         return PackageValidationReport(
             checked_parts=(),
-            issues=(PackageValidationIssue("archive", "not a valid ZIP archive"),),
+            issues=(PackageValidationIssue("archive", "not a valid ZIP archive", "error", "unreadable"),),
         )
 
     with archive as zf:
@@ -1551,7 +1955,7 @@ def validate_package(source: str | Path | bytes | BinaryIO) -> PackageValidation
         if duplicates is not None:
             _warning(issues, "archive", duplicates)
         try:
-            guard_zip_file(zf)
+            reader = ArchiveReader(zf)
         except HwpxSecurityError as exc:
             _error(issues, "archive", str(exc))
             return PackageValidationReport(tuple(checked_parts), tuple(issues))
@@ -1560,13 +1964,17 @@ def validate_package(source: str | Path | bytes | BinaryIO) -> PackageValidation
             _error(issues, "archive", "empty archive")
             return PackageValidationReport(tuple(checked_parts), tuple(issues))
 
-        bad_entry = zf.testzip()
+        try:
+            bad_entry = _verify_zip_crc_bounded(zf)
+        except HwpxSecurityError as exc:
+            _error(issues, "archive", str(exc))
+            return PackageValidationReport(tuple(checked_parts), tuple(issues))
         if bad_entry is not None:
             _error(issues, bad_entry, "ZIP CRC/integrity check failed")
 
-        _check_mimetype(zf, infos, name_set, issues)
+        _check_mimetype(reader, infos, name_set, issues)
         _check_required_presence(name_set, issues)
-        _check_preview_text(zf, name_set, issues)
+        _check_preview_text(reader, name_set, issues)
 
         xml_roots = _parse_all_xml(zf, names, issues)
 

@@ -17,6 +17,18 @@
 - **deprecated** — 대체 경로로 이전하세요. 접근 시 `DeprecationWarning`이 나고 경고
   메시지에 대체 경로가 포함됩니다. **다음 major에서 제거**될 예정입니다.
 
+### 7.x 버전 정책
+
+7.x 안에서는 **더하기만** 한다.
+
+- **기존 코드는 깨지지 않는다.** 공개 이름을 지우거나, 이름·서명을 바꾸거나, 기존 호출의 결과를 바꾸는 변경은 7.x에 넣지
+  않고 8.0까지 모은다([#935](https://github.com/airmang/python-hwpx/issues/935)). 공개 표면 잠금이 이를 테스트로 막는다.
+- **새 기능은 minor로 더한다.** 새 이름, 새 인자(기본값은 전과 같은 동작), 새 경고는 7.5, 7.6처럼 minor 릴리스에 넣는다.
+- **minor는 묶어서 낸다.** 기능이 생길 때마다 내지 않고 정해진 주기로 모아 낸다. 결함 수정은 기다리지 않고 patch로 먼저
+  낼 수 있다.
+- **확신이 없는 기능은 시험 자리에 먼저 둔다.** 계약이 굳지 않은 기능은 `hwpx.experimental`에 넣는다. 그 자리의 이름은
+  minor에서 바뀔 수 있다. 써 보고 굳으면 stable로 올린다.
+
 ### 최소 deprecation window
 
 이름을 제거하려면 **먼저 한 번의 major에서 `DeprecationWarning`을 낸 뒤** 그다음
@@ -132,10 +144,10 @@ python-docx 의 `paragraph._p`·`run._r`와 같은 자리다. 이름에 밑줄�
 | 최상위 `hwpx.__all__` | 이름(함수는 서명까지) | 29 |
 | 루트 `HwpxDocument` | 공개 멤버와 지원 dunder 4개의 서명 | 35 |
 | 묶음 11개(`doc.styles` …) | 멤버의 서명(꺼내기·세기 dunder 포함) | 205 |
-| `hwpx.model` 22개 클래스 — 계약 | 멤버의 서명 | 424 |
+| `hwpx.model` 22개 클래스 — 계약 | 멤버의 서명 | 427 |
 | `hwpx.model` — 계약 밖 | 이름만(구현 세부, minor에서 바뀔 수 있다) | 184 |
-| `hwpx.objects` 88개 값 형식 | 필드 435 · 멤버 218 · enum 값 10 | 663 |
-| 모듈 수준 stable 이름(13개 모듈) | 서명(클래스는 멤버까지) | 70 |
+| `hwpx.objects` 88개 값 형식 | 필드 435 · 멤버 220 · enum 값 10 | 665 |
+| 모듈 수준 stable 이름(49개 모듈) | 서명(클래스는 멤버까지) | 195 |
 <!-- public-surface-lock:end -->
 
 공개 이름을 바꾸면 잠금을 손으로 고치지 않고 다시 만든다. 바뀐 것마다
@@ -310,7 +322,7 @@ major 경계에서만 깨지는 이름들입니다. 7.0에서 7개(`HwpxMarkdown
 - **편집 계획 실행기**(5.6.0 신규, `hwpx.plan`): `apply_edit_plan`,
   `validate_edit_plan`, `EditPlan`, `PlanReport`, `PlanValidationError`
 - **기계가독 자기서술**(5.6.0 신규, `hwpx.capabilities`):
-  `describe_capabilities`, `contract_document`, `contract_json_schema`
+  `describe_capabilities`, `contract_document`, `contract_json_schema`, `find_names`
 
 ## 7.0: 엔진의 공개 읽기 (모듈 경로로 import)
 
@@ -343,7 +355,7 @@ major 경계에서만 깨지는 이름들입니다. 7.0에서 7개(`HwpxMarkdown
 | `LINE_WIDTH_UNITS_PER_MM`, `line_width_units(line_width_mm) -> int`, `line_width_mm_for_units(units) -> float` | `hwpx.oxml.shape_position` | 그림·도형 선 굵기의 mm ↔ `hp:lineShape/@width`(HWPUNIT): 283/mm로 세어 자른다. `line_width_mm_for_units(n)`는 `line_width_units`가 정확히 `n`으로 되돌리는 mm |
 | `InlineObject.section`·`Shape.section`·`Table.section -> Section \| None` | `hwpx.model` | 개체(표 칸·글상자·머리말·각주 안의 개체 포함)가 든 구역. 번호는 `doc.sections.index(obj.section)`. 바탕쪽의 개체는 `None` |
 | `HP`·`HH`·`HC`·`HS`·`qn`·`tag_local_name` 등 | `hwpx.oxml.namespaces` | OWPML 이름공간과 태그 도우미 |
-| `__all__`의 이름(`guard_zip_file`, `read_member`, `read_zip_members`, `parse_xml_stdlib`, `guard_xml_bytes`, `guard_xml_depth`, `ZipGuardLimits`, `HwpxSecurityError`, `MAX_*`) | `hwpx.opc.security` | HWPX 바이트를 엔진과 같은 상한으로 여는 입력 방어. 상한 값(`MAX_*`)은 보안을 위해 minor에서 좁아질 수 있다 |
+| `__all__`의 이름(`ArchiveReader`, `guard_zip_file`, `read_member`, `read_zip_members`, `parse_xml_stdlib`, `guard_xml_bytes`, `guard_xml_depth`, `ZipGuardLimits`, `HwpxSecurityError`, `MAX_*`) | `hwpx.opc.security` | HWPX 바이트를 엔진과 같은 상한으로 여는 입력 방어. 상한 값(`MAX_*`)은 보안을 위해 minor에서 좁아질 수 있다 |
 
 XML 요소를 받는 함수(`text_element_content`, `paragraph_heading`, `hyperlink_target`,
 `cell_margins_of` …)는 lxml과 표준 `ElementTree` 요소를 모두 받는다. `ListLabels`·
@@ -363,6 +375,20 @@ XML 요소를 받는 함수(`text_element_content`, `paragraph_heading`, `hyperl
 | 이름 | 모듈 | 하는 일 |
 |---|---|---|
 | `input_file_problem(path, *, tool, accepts_hwp=False) -> str \| None` | `hwpx.tools.archive_cli` | 명령줄 도구가 그 경로를 읽을 수 없는 까닭 한 줄(없는 파일, 폴더, HWP 3, HWP 5를 HWPX만 읽는 도구에) |
+
+### 응용 계층이 모듈 경로로 쓰는 이름
+
+`python-hwpx-automation` 은 최상위 `hwpx` 에 없는 이름도 모듈 경로로 가져다 쓴다(`hwpx.table_patch.fill_cells`,
+`hwpx.tools.template_analyzer.analyze_template`, `hwpx.form_fit.measure.measure` 등). 그 이름들이 core 의 minor 에서
+바뀌면 automation 이 깨지므로, **실제로 쓰이는 이름 92개**를 공개 표면 잠금의 `module` 층에 올렸다. 서명(클래스는
+멤버까지)은 7.x 동안 바뀌지 않는다.
+
+- 잠긴 것은 이름이지 모듈이 아니다. 같은 모듈의 다른 이름(예: `hwpx.table_patch` 의 나머지)은 계약이 아니다.
+- 목록은 `scripts/public_surface_lock.py` 의 `MODULE_NAMES` 와 [API 참조](api_reference.md)의 「하위 모듈」에 있다.
+- `hwpx.experimental` 의 이름과 위 표의 experimental 이름(`input_file_problem`)은 올리지 않았다. minor 에서 바뀔 수 있다.
+- 공개 이름을 구현 모듈 경로로 가져오는 길 29개(`hwpx.document.HwpxDocument`, `hwpx.oxml.HwpxOxmlParagraph`,
+  `hwpx.quality.SavePipeline` 등)도 잠갔다. 약속은 "그 경로로 가져와도 공개 이름과 같은 객체"까지다. 멤버와 서명은 공개
+  경로(`hwpx.HwpxDocument`, `hwpx.model.Paragraph`) 쪽이 잠근다. 새 코드는 공개 경로를 쓴다.
 
 ## 5.0에서 제거된 deprecated 표면 (4)
 
@@ -390,7 +416,8 @@ MCP `analyze_form_fill`/`apply_form_fill`/`verify_form_fill`).
 |---|---|---|
 | ZIP이 아님·잘린 파일·빈 파일 | `HwpxArchiveError` | `zipfile.BadZipFile` |
 | 압축 데이터 손상 | `HwpxCompressedDataError` | `zlib.error` |
-| 깨진 XML 파트, 암호가 걸린 HWPX | `HwpxXmlSyntaxError`(`part_name`) | `lxml.etree.XMLSyntaxError` |
+| 깨진 XML 파트, 암호 없이 연 암호·배포용 HWPX | `HwpxXmlSyntaxError`(`part_name`) | `lxml.etree.XMLSyntaxError` |
+| `password=`로 열지 못한 암호 HWPX(틀린 암호 `open-password-wrong`, `cryptography` 없음 `open-crypto-missing`, 읽지 못하는 암호화 방식 `open-encryption-unsupported`) | `hwpx.errors.HwpxEncryptionError` | `ValueError` |
 | `mimetype`·`container.xml`·rootfile 없음 | `HwpxStructureError` | — |
 
 7.0부터 `HwpxPackageError`(그 아래 `HwpxStructureError` 계열 모두)도 `HwpxError`를 상속해
@@ -423,7 +450,7 @@ MCP `analyze_form_fill`/`apply_form_fill`/`verify_form_fill`).
 | `hwpx.errors.SaveError` | `save-failed`(기본), `document-validation-failed`·`open-safety-failed`·`quality-gate-failed` | `HwpxError`, `ValueError` | 대표 저장 경로의 사전검증·open-safety·품질 게이트 실패 |
 | `hwpx.table_patch.TableStructureError` | `table-structure` | `HwpxError`, `ValueError` | 표 구조 편집 거부(fail-closed)·미지원 |
 | `hwpx.table_patch.RenderCheckRequired` | `render-check-required` | `HwpxError`, `RuntimeError` | `verify_fill(require=True)`인데 실한컴 오라클 미렌더 |
-| `Hwp5Error` | `hwp5-damaged`(기본)·`hwp5-password`·`hwp5-distribution`·`hwp5-drm`·`hwp5-not-hwp5`·`hwp5-version-unsupported`·`hwp5-limit-exceeded`·`hwp5-write-unsupported`·`hwp5-overwrite-source`·`hwp5-overwrite-existing`·`hwp5-write-lossy-source` | `HwpxError`, `ValueError` | `.hwp` 열기(`HwpxDocument.open`)와 HWP 5.0 쓰기(`save("x.hwp")`, `format="hwp"`) |
+| `Hwp5Error` | `hwp5-damaged`(기본)·`hwp5-password`·`hwp5-distribution`·`hwp5-drm`·`hwp5-not-hwp5`·`hwp5-version-unsupported`·`hwp5-limit-exceeded`·`hwp5-write-unsupported`·`hwp5-overwrite-source`·`hwp5-overwrite-existing`·`hwp5-write-lossy-source`·`hwp5-conversion-loss` | `HwpxError`, `ValueError` | `.hwp` 열기(`HwpxDocument.open`)와 HWP 5.0 쓰기(`save("x.hwp")`, `format="hwp"`) |
 | `hwpx.equation.EquationConversionError` | `equation-conversion` | `HwpxError`, `ValueError` | 한글 수식 스크립트 ↔ LaTeX 변환 실패 |
 | `hwpx.equation.authoring.UnsupportedLatexError` | `equation-latex-unsupported` | `EquationConversionError` | 검증된 집합 밖의 LaTeX 명령 |
 | `hwpx.tools.recover.RecoverError` | `recover-unsafe` | `HwpxError`, `ValueError` | 로컬 헤더 항목을 안전하게 복구할 수 없음 |
@@ -433,8 +460,10 @@ MCP `analyze_form_fill`/`apply_form_fill`/`verify_form_fill`).
 
 `HwpxDocument.open`은 `.hwp`(HWP 5.0)도 열어 같은 문서 모델로 바꿉니다. 옮기지 못한
 내용은 읽기 전용 `document.conversion_report`(`unconverted`·`dropped` 개수)에 남고,
-`unconverted`가 있으면 `Hwp5ConversionWarning`을 한 번 냅니다. `.hwpx`로 연 문서에서는
-`conversion_report`가 `None`입니다. `save("x.hwp")`, `save(stream, format="hwp")`,
+`unconverted`가 있으면 `Hwp5ConversionWarning`을 한 번 냅니다(`dropped`는 경고가 없습니다). `.hwpx`로 연 문서에서는
+`conversion_report`가 `None`입니다. 저장의 검사는 변환된 문서를 기준으로 하므로 `save(mode="patch")`가 성공해도 `.hwp`
+원본이 다 옮겨졌다는 뜻이 아닙니다: `conversion_report.has_loss`나 저장 결과의 `has_conversion_loss`를 보세요.
+`open(source, on_conversion_loss="error")`는 누락이나 손상 흔적이 있으면 열지 않고 `Hwp5Error`(`hwp5-conversion-loss`)를 냅니다. `save("x.hwp")`, `save(stream, format="hwp")`,
 `to_bytes(format="hwp")`는 HWP 5.0으로 씁니다(실험). 쓸 수 없는 내용이 있으면 아무것도 쓰기 전에
 `Hwp5Error`(`hwp5-write-unsupported`)로 거부합니다(메모 답글·참고 문헌의 출처·문서 이력처럼 `.hwp`에 쓰지 않는 부품도 여기에 들며, `context["unsupported"]`가 종류와 개수를 알려 줍니다). 문서를 연 원본 `.hwp` 경로에는 어느 형식으로도 쓰지 않고
 (`hwp5-overwrite-source`, `format="hwpx"`를 줘도 같습니다), `conversion_report`가 비어 있지 않은 문서도 `.hwp`로 쓰지
@@ -598,6 +627,23 @@ OLE·수식 등, 뒤집고 돌린 높이 0 선을 다시 뒤집기, 비스듬한
 묶음 구성원 하나만 돌리거나 뒤집는 것은 `shape-group-member-unsupported`로 거부합니다(묶음 전체를 다룬다). 각도 0으로
 되돌리는 것은 언제나 됩니다.
 
+그림을 넣을 때 `doc.add_picture(data, "jpg", width=8000, keep_aspect=True)`나
+`paragraph.add_picture(item_id, height=2000, keep_aspect=True)`로 원본 픽셀 비율을 지킵니다.
+400×100 픽셀 그림이라면 두 호출 모두 8000×2000 HWPUNIT로 넣습니다. PNG·JPEG·GIF·BMP·TIFF의
+픽셀 크기를 쓰며 EXIF 회전은 적용하지 않습니다. 문서에서는 `width_mm`이나 `height_mm`도 쓸 수 있습니다.
+두 경로 모두 `width`나 `height`에 `None`을 주면 해당 치수를 생략한 것으로 봅니다.
+두 치수를 생략하면 너비 14400을 기준으로 삼습니다. 다음 경우에는 `HwpxValueError`(`media-picture-aspect`)를
+내며, `context["reason"]`으로 원인을 구분할 수 있습니다.
+
+- `"zero-size"`는 입력한 너비나 높이가 0일 때입니다. mm를 HWPUNIT로 환산해 반올림한 값이 0인 경우도 포함합니다.
+- `"both-sizes"`는 너비와 높이를 모두 지정했을 때입니다.
+- `"unreadable"`은 원본 픽셀 크기를 읽을 수 없을 때입니다.
+
+기본값 `keep_aspect=False`에서 높이를 생략하면 `doc.add_picture`는 PNG의 비율을 따르고, PNG 크기를
+읽지 못하면 너비를 높이로 쓰면서 `UserWarning`을 냅니다. `Paragraph.add_picture`는 기본 높이 14400을
+쓰고, 원본 크기를 읽을 수 있고 비율이 달라질 때만 경고합니다. 너비나 높이 중 한쪽이라도
+원본 비율로 계산해 반올림한 값과 일치하면 경고하지 않습니다.
+
 `InlineObject.width`/`height`/`resize(width=None, height=None)`와 `Shape.resize`는 하나만 주면
 가로세로 비율을 지킵니다. `width`·`height`는 `resize`가 받는 것과 같은 개체 자신의(돌리기 전) 크기라
 `obj.resize(obj.width, obj.height)`는 어떤 개체에서도 아무것도 바꾸지 않습니다(돈 개체는 `curSz`, 0인 축은 `orgSz`;
@@ -632,6 +678,22 @@ OLE·수식 등, 뒤집고 돌린 높이 0 선을 다시 뒤집기, 비스듬한
 `flags`(한/글의 줄 비트 값 그대로). 새 문단, 그리고 저장 뒤 글·크기·배치를 고쳐 캐시가 지워진 문단은
 `()`입니다. 값은 저장된 문서를 말하며 그 뒤의 편집을 따라가지 않습니다. 줄 배치를 쓰는 것은 실험 기능
 `hwpx.layout.line_cache.write_line_caches`의 몫입니다.
+
+### 문단 나누기와 합치기
+
+`right = paragraph.split_at(offset)`은 `paragraph.text`에서 센 글자 위치에 새 문단을 넣고
+오른쪽 문단을 돌려줍니다. 0과 글 끝에서도 나눌 수 있습니다. 왼쪽 문단의 ID와 구역 설정은
+유지하고 오른쪽 문단은 새 ID와 원래 문단의 문단 모양·스타일을 받습니다. 글자 서식은 글을 따라갑니다.
+
+`paragraph.merge_with_next()`는 같은 본문이나 같은 셀 등에서 바로 뒤 문단의 글을 공백 없이
+붙이고 앞 문단을 돌려줍니다. 문단 모양은 앞 문단을 따르고 뒤 문단 객체는 문서에서 빠집니다.
+다음 문단이 없거나 다음 문단에 명시적인 쪽·단 나눔이 있으면 거부합니다.
+
+- 메모 선택 구간 안에서 나누면 한 메모가 두 문단에 걸칩니다. 시작점에서 나누면 오른쪽,
+  끝점에서 나누면 왼쪽 문단에 남습니다. 경계에 있는 점 책갈피는 오른쪽으로 갑니다.
+- 하이퍼링크와 누름틀은 경계에서 나눌 수 있습니다. 그 안에서 나누면
+  `paragraph-range-splits-field` 오류를 냅니다. 표나 그림을 직접 담은 문단,
+  변경 추적 표시나 형광펜 구간 등 안전하게 나눌 수 없는 구조도 거부합니다.
 
 ### 개체·표·문단·메모 옮기기와 복사 (7.0)
 
@@ -669,6 +731,35 @@ run, 붙어 있던 연결선은 연결을 놓음). 복사본은 개체·표·문
 구역 첫 문단 앞에 놓이면 구역 설정을 넘겨받습니다. 다른 구역으로 가면 그 문단에 걸린 메모가 새 구역의
 메모 묶음으로 따라갑니다. 칸·머리말의 마지막 문단은 `paragraph-remove-last`, 자기 칸 안으로는
 `paragraph-move-into-itself`, 메모의 문단은 `paragraph-move-place-unsupported`로 거부합니다.
+
+문단을 하나씩 지우거나 `section.remove_paragraphs(...)`로 한 번에 지울 때 같은 규칙을 적용합니다.
+여러 문단에 걸친 누름틀의 시작을 지우면 남은 끝 표시도 지우고 글은 남깁니다. 끝만 지우거나
+여러 문단에 걸친 메모의 시작과 끝 중 하나만 지우면 `ref-text-range-unsupported`로 거부합니다.
+양쪽 문단을 함께 지우려면 한 번에 지정합니다. 그림 파일은 마지막 참조가 사라질 때 정리합니다.
+
+`move_before`·`move_after`로 여러 문단에 걸친 메모·누름틀·하이퍼링크·상호참조의 경계를 옮기거나
+그 범위 안팎으로 문단을 옮기면 같은 코드로 거부합니다. 범위 안쪽 문단끼리는 순서를 바꿀 수 있습니다.
+한 문단 안에 시작과 끝이 모두 있으면 문단과 함께 이동합니다.
+
+`Bookmark.rename`은 내부 링크와 책갈피 상호참조를 함께 바꾸고 링크의 도움말과 열기 옵션을
+유지합니다. 같은 이름이 겹치면 `ref-bookmark-name-conflict`, 연결된 필드에 새 이름을 표현할 수
+없으면 `ref-bookmark-name-unsupported`로 거부합니다. 책갈피나 표를 명시적으로 지워도
+그곳을 가리키던 링크는 남습니다. `hwpx.tools.check.check`는 목적지가 없는 책갈피·개요 링크와
+책갈피·표·개요 상호참조를 `reference-target-missing`으로 보고합니다. 수준은 `note`입니다.
+
+다른 문서의 문단을 `Paragraph.copy_to`로 복사하거나 `hwpx.tools.document_merge`의
+`append_document`·`insert_document`로 가져올 때는 원본의 스타일·문단 모양·글자 모양과
+언어별 글꼴 정의를 따라갑니다. 참조한 정의가 원본에 없거나, 여러 문단에 걸친 필드의 한쪽 끝만
+가져오거나, 원본의 책갈피를 빼고 그 링크만 복사하면 `document-merge-unsupported-reference`로
+거부하고 받는 문서를 유지합니다.
+
+이름이 겹친 책갈피에는 `_1`, `_2` 같은 접미사를 붙이고 함께 온 링크와 상호참조의 목적지를
+바꿉니다. 표 상호참조는 복사한 표의 새 ID를 따릅니다. 기존 메모의 번호를 지키고 가져온 메모는
+기존 최댓값 뒤부터 번호를 매깁니다. 원본의 메모에 선택 끝이 없으면 끝을 추정해 넣지 않습니다.
+
+본문에서 이미 쓰는 그림·OLE와 형식, 저장 속성, 내용이 같은 경우 파일 데이터를 공유합니다.
+미리 등록만 해 둔 그림은 따로 유지합니다. 같은 그림을 두 번 가져오면 그림 개체는 두 개입니다.
+용지 기준으로 같은 자리에 놓인 그림은 겹쳐 보일 수 있습니다.
 
 `Memo.move_to(section, *, index=None)`는 메모를 그 구역의 메모 묶음 `index` 번째로 옮기고(묶음이
 없으면 만들고, 비게 된 묶음은 지움), `copy_to(section, *, index=None)`는 새 id의 고리 없는 복사본을
@@ -716,6 +807,11 @@ top=..., bottom=...)`는 주지 않은 면을 지금 여백으로 채워 셀 여
 편집 전에 얻은 셀 객체(과 그 문단)는 편집 뒤에도 표의 칸이라 거기에 쓴 글이 저장됩니다(7.1. 그 전에는
 다시 얻어야 했습니다). 지운 행·열의 칸과 행 객체는 표에 속하지 않습니다. 지운 칸만 가리키던 이미지는
 `table.remove()`처럼 함께 지웁니다.
+
+`split_cell`과 `split_merged_cell`은 원래 문단과 셀 필드 이름을 첫 칸에만 둡니다.
+`merge_cells`는 내용이 있는 칸의 문단을 읽는 순서로 옮깁니다. 합칠 칸에 필드 이름이
+하나뿐이면 왼쪽 위 칸이 그 이름을 이어받습니다. 서로 다른 이름이 있으면
+`table-cell-name-conflict` 오류로 거부합니다. 이름을 변경하거나 지운 뒤 합칠 수 있습니다.
 
 표의 모양과 크기는 7.0 에서 한 줄로 읽고 쓴다. 값 하나는 속성으로 읽고 쓴다(N2):
 `TableCell.vertical_alignment = "CENTER"`(칸 세로 정렬), `Table.alignment = "CENTER"`(`Alignment`;

@@ -25,6 +25,9 @@ from typing import Any
 from hwpx.document import HwpxDocument
 from hwpx.oxml.namespaces import tag_local_name
 
+from ...masking import masked_cut
+from ..school_terms import FORM_INSTRUCTION_PATTERN as _SCHOOL_FORM_INSTRUCTION
+
 __all__ = [
     "Candidate",
     "CellLoc",
@@ -60,12 +63,15 @@ _CONDITIONAL_CHOICE = re.compile(
 # 검정(무색) 안내 문단 판정용 지시-문구 렉시콘. "유의)"·"※" 같은 *모호한* 마커는
 # 정상 유의사항 본문에도 쓰이므로 일부러 제외한다(over-삭제 방지) — 색으로 표시된
 # 지시는 body_patch.strip_runs_by_color가 별도로 지운다.
+# 학교 양식에서 나온 문구("교과별로 수정" 등)는 office.school_terms 에 있고, 기본값이 내는
+# 결과가 바뀌지 않도록 여기서 더한다. 학교 문구를 더할 때는 그 모듈에 적는다.
 _FORM_INSTRUCTION = re.compile(
     r"삭제\s*바랍니다|삭제합니다|삭제!!|문의\s*주세요|"
     r"작성해\s*주세요|작성해주세요|수정해\s*주세요|수정해주세요|맞추어\s*작성|"
-    r"교과별로\s*수정|교과별\s*특성이\s*드러나게|재구성하여\s*작성|이하는\s*작성|"
-    r"해당하는\s*것만\s*남기|추정분할점수|"
-    r"(검정|검은|빨간|빨강|파란|파랑)\s*(색\s*)?글씨|(빨간|파란)\s*글자"
+    r"재구성하여\s*작성|이하는\s*작성|"
+    r"해당하는\s*것만\s*남기|"
+    r"(검정|검은|빨간|빨강|파란|파랑)\s*(색\s*)?글씨|(빨간|파란)\s*글자|"
+    + _SCHOOL_FORM_INSTRUCTION
 )
 
 
@@ -419,7 +425,7 @@ def _parse_legend(paragraphs: list[ScannedParagraph]) -> list[LegendBinding]:
 
 def _preview(text: str, limit: int = 80) -> str:
     flat = re.sub(r"\s+", " ", text).strip()
-    return flat[: limit - 1] + "…" if len(flat) > limit else flat
+    return masked_cut(flat, limit - 1) + "…" if len(flat) > limit else flat
 
 
 def _format_context(para: ScannedParagraph, chars: Mapping[str, Any]) -> str:

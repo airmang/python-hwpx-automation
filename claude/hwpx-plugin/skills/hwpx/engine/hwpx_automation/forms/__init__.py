@@ -45,6 +45,7 @@ from .labels import (
     TableLabelSearchResult,
     fill_by_path,
     find_cell_by_label,
+    find_cell_by_label_occurrence,
     form_slots,
 )
 
@@ -70,6 +71,7 @@ __all__ = [
     "choose",
     "fill_by_path",
     "find_cell_by_label",
+    "find_cell_by_label_occurrence",
     "form_choices",
     "form_slots",
 ]
