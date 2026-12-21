@@ -15,9 +15,9 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from ._local_chat import LocalChat
 from ._local_input import (
     Model,
+    ProfiledModel,
     Record,
     Rows,
     Stop,
@@ -363,7 +363,7 @@ class LocalTask:
         validated answer if the two differ. Every answer still needs review.
         """
         if profile is None:
-            if isinstance(model, LocalChat):
+            if isinstance(model, ProfiledModel):
                 memo_strategy, header_strategy = model.profiles
                 profile = memo_strategy if isinstance(data, str) else header_strategy
                 if header_profile is None:
@@ -437,6 +437,11 @@ class LocalTask:
             if comparison is not None:
                 details["comparison"] = comparison
                 details["reviewDifferences"] = differences
+            info = model.calibration_info() if isinstance(model, ProfiledModel) else None
+            if info:
+                details["autoModel"] = info
+                if note is not None and info["memoMatches"] == 1:
+                    details["autoWarning"] = "시험 메모 2건 중 1건만 정확했습니다. 빠진 값과 칸의 의미를 확인하세요."
             save = self._prepare(values, records, details)
         except Stop as exc:
             return LocalDraft(json.dumps(_failure(exc.code, str(exc))), None)

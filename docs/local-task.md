@@ -281,3 +281,27 @@ print(draft.preview())
 신뢰할 수 있는 `writer(values, tables, staged_path)`는 임시 경로에만 쓰고 **실제 대상 위치의 값과 표 순서를 확인한 뒤**
 `{"ok": True}`를 반환해야 합니다. 공통 저장 단계에서 열기 안전성을 다시 검사합니다.
 완성한 문서는 한글에서 머리말, 줄바꿈, 긴 표와 쪽 나눔을 최종 확인하세요.
+
+## 설치한 모델 찾기와 자동 설정
+
+패키지를 설치하거나 가져오는 것만으로는 서버를 검색하지 않습니다. 사용자가 자동 설정을 선택했을 때 다음 코드를 실행하세요.
+
+```python
+from hwpx_automation.office.compact import LocalChat, LocalTask
+
+for candidate in LocalChat.discover():
+    print(candidate.api, candidate.model)
+
+chat = LocalChat.auto()
+print(chat.model, chat.profiles, chat.memo_matches, chat.calibration)
+job = LocalTask(("제목", "장소"), title="연습", required=("제목", "장소"))
+print(job.propose("제목은 ‘가을 독서회’, 장소는 ‘푸른홀’입니다.", model=chat).preview())
+```
+
+- 검색은 127.0.0.1의 Strata 8090과 Ollama 11434에서 목록과 모델 정보만 읽습니다. 서버에 접속할 수 없거나 확인할 수 없는 항목은 생략합니다. 신뢰할 수 있는 로컬 백엔드를 사용하세요. 프록시 뒤에서 모델이 어디에서 실행되는지까지 확인하지 않습니다.
+- 모델을 지정하지 않으면 실행 중인 Strata를 먼저 보고, 그다음 Ollama의 로컬 생성 모델을 크기가 작은 순서로 고릅니다. 같은 순위에서는 이름순입니다. Ollama에서는 CPU를 사용합니다. 선택한 모델을 처음 호출할 때 서버가 가중치를 메모리에 올릴 수 있습니다. 모델은 다운로드하지 않습니다.
+- `LocalChat.auto("gemma4:e4b", api="ollama")`처럼 목록에 표시된 정확한 이름을 지정할 수 있습니다. 같은 이름이 두 서버에 있으면 서버도 지정하세요. 지정한 모델을 찾지 못하거나 시험에 실패하면 예외를 반환합니다. 다른 모델로 바꾸지 않습니다.
+- 선택한 모델 하나에서 `lite`, `standard`, `compare`를 비교합니다. 메모 2건, 바꾼 열 이름 1건, 무관한 열 1건으로 합성 자료만 사용합니다. 맞는 초안은 임시 HWPX 사본을 만들어 다시 검사한 뒤 삭제합니다. 기본 작업 폴더에 쓸 수 없다면 허용된 폴더를 `workdir`로 지정하세요.
+- 메모와 열의 설정은 따로 선택합니다. 메모는 정확한 결과가 많은 순, 오답이 적은 순, 소요 시간이 짧은 순입니다. 열은 올바른 이름을 연결하고 무관한 이름을 거절해야 합니다. 둘 중 하나라도 사용할 설정이 없으면 중단합니다. 메모를 한 건만 맞히면 `memo_matches == 1`이고 메모 초안에 `autoWarning`이 표시됩니다. 이 시험은 복합 표나 실제 문서의 정확도를 보증하지 않습니다.
+- 처음에는 수십 초 이상 걸릴 수 있습니다. `~/.cache/hwpx-automation`에 모델과 서버의 식별 정보로 구분한 두 설정 이름과 성공 건수만 최대 7일간 재사용합니다. 식별 정보는 Ollama digest 또는 Strata created 값입니다. 같은 식별자로 가중치나 서버 설정이 바뀌었다면 `refresh=True`로 다시 시험하세요. `cache=False`면 읽고 쓰지 않습니다.
+- 자동 설정 후에도 사용자 문서의 저장은 별도 승인 단계입니다. 기존처럼 직접 설정하려면 `LocalChat.preset(...)`을 사용하세요.

@@ -15,6 +15,20 @@ Layout = dict[str, tuple[str, ...]]
 _STRING = {"type": "string"}
 
 
+class ProfiledModel:
+    """Settings shared by the input pipeline and local model clients."""
+
+    def __call__(self, prompt: str, schema: dict[str, Any]) -> str:
+        raise NotImplementedError
+
+    @property
+    def profiles(self) -> tuple[str, str]:
+        raise NotImplementedError
+
+    def calibration_info(self) -> dict[str, Any] | None:
+        return None
+
+
 class Stop(ValueError):
     """An expected refusal. Never return the usable subset of a bad response."""
 
@@ -102,7 +116,9 @@ def _pick(key: str, choices: list[str], model: Model) -> str:
     )
     schema = _object({"선택": {"type": "string", "enum": [*choices, marker]}}, require_all=True)
     reply = _question(model, prompt, schema)
-    if set(reply) != {"선택"} or reply["선택"] not in choices:
+    if set(reply) != {"선택"} or reply["선택"] not in [*choices, marker]:
+        raise Stop("INVALID_REPLY", "열 선택 응답을 확인하세요.")
+    if reply["선택"] == marker:
         raise Stop("UNRESOLVED", "연결할 수 없는 이름입니다. 원본 이름을 확인해 주세요.")
     return reply["선택"]
 
