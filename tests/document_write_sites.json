@@ -498,6 +498,14 @@
       "count": 1,
       "class": "staging",
       "reason": "each candidate is saved into a temporary directory to be re-checked; the chosen one goes through publish_document_file"
+    },
+    {
+      "file": "src/hwpx_automation/office/compact/_local_chat.py",
+      "function": "_remember",
+      "call": ".replace",
+      "count": 1,
+      "class": "not-document",
+      "reason": "LocalChat.auto cache of the two chosen strategy names under ~/.cache/hwpx-automation; no document bytes"
     }
   ]
 }
