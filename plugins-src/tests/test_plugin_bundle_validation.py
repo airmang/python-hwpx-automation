@@ -240,6 +240,9 @@ def test_hermes_plugin_runs_the_locked_runtime_in_the_session_workspace() -> Non
     assert not (out / "scripts").exists()  # no self-updating launcher in the catalogue package
     skill = (out / "skills/hwpx/SKILL.md").read_text(encoding="utf-8")
     assert "hermes plugins update hwpx-plugin" in skill
+    # The catalogue entry promises no network calls after install, and its pin moves only by pull request.
+    config = json.loads((out / "mcp.json").read_text(encoding="utf-8"))
+    assert config["mcpServers"]["hwpx"]["env"]["HWPX_NO_UPDATE_CHECK"] == "1"
 
 
 def test_hermes_plugin_validator_rejects_an_ephemeral_or_redirected_server() -> None:
