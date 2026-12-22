@@ -3358,10 +3358,11 @@ def _member_box(member: ET.Element) -> tuple[int, int, int, int] | None:
             return None
     except ValueError:
         return None
-    if abs(drawn[1] * height) > 1 or abs(drawn[3] * width) > 1 or drawn[0] < 0 or drawn[4] < 0:
+    if abs(drawn[1] * height) > 1 or abs(drawn[3] * width) > 1:
         return None
-    left, top = round(drawn[2]), round(drawn[5])
-    return left, top, round(drawn[2] + drawn[0] * width) - left, round(drawn[5] + drawn[4] * height) - top
+    left, right = sorted((drawn[2], drawn[2] + drawn[0] * width))  # a scale may be negative without a flip
+    top, bottom = sorted((drawn[5], drawn[5] + drawn[4] * height))
+    return round(left), round(top), round(right) - round(left), round(bottom) - round(top)
 
 
 def _placed_members(
