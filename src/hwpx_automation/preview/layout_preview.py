@@ -3365,6 +3365,15 @@ def _member_box(member: ET.Element) -> tuple[int, int, int, int] | None:
     return round(left), round(top), round(right) - round(left), round(bottom) - round(top)
 
 
+def _members_inside(group: ET.Element) -> Iterator[ET.Element]:
+    """The members of a group and of the groups in it, not what a member's text box holds."""
+    for member in group:
+        if member.tag in _OBJECT_TAGS:
+            yield member
+            if member.tag == _GROUP_TAG:
+                yield from _members_inside(member)
+
+
 def _placed_members(
     group: ET.Element, box: tuple[int, int, int, int], objects: Mapping[Any, Any],
 ) -> Mapping[Any, Any]:
@@ -3372,14 +3381,11 @@ def _placed_members(
     draws it in the group (:func:`_member_box`): a group the engine sizes but does not place across its line still
     holds its members at their places."""
     placed_here = {}
-    for member in group.iterdescendants():
-        placed = objects.get(member) if member.tag in _OBJECT_TAGS else None
+    for member in _members_inside(group):
+        placed = objects.get(member)
         if placed is None or _object_rect(placed) is not None:
             continue
-        parent = member.getparent()
-        while parent is not group and parent is not None and parent.tag == _GROUP_TAG:
-            parent = parent.getparent()
-        own = _member_box(member) if parent is group else None  # not an object in a text box
+        own = _member_box(member)
         if own is not None and own[2] + own[3] > 0:
             placed_here[member] = replace(
                 placed, page=placed.page if placed.page is not None else 0, x=box[0] + own[0], top=box[1] + own[1],
