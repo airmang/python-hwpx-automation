@@ -23,6 +23,16 @@ APPROVED_SUPPORT_SCRIPTS = frozenset(
     }
 )
 
+# A host's own backend entry point, where the host only loads a Python file at a
+# fixed path. It may hand a document to the installed engine; it may not edit one.
+APPROVED_HOST_ADAPTERS = frozenset({("hermes-plugin", "dashboard", "plugin_api.py")})
+
+
+def _is_host_adapter(parts: tuple[str, ...]) -> bool:
+    """``plugins/<host>/<plugin>/<dir>/<file>`` for an approved (host, dir, file)."""
+
+    return len(parts) == 5 and (parts[1], parts[3], parts[4]) in APPROVED_HOST_ADAPTERS
+
 
 # The Claude bundle's MCP launcher: it starts the published engines and edits no document.
 # Only a byte-identical copy of the template is exempt.
@@ -87,7 +97,8 @@ def _approved_script_paths(root: Path) -> list[Path]:
     paths += [
         path
         for path in sorted((root / "plugins").rglob("*.py"))
-        if "scripts" in path.relative_to(root).parts and path.name in APPROVED_SUPPORT_SCRIPTS
+        if ("scripts" in path.relative_to(root).parts and path.name in APPROVED_SUPPORT_SCRIPTS)
+        or _is_host_adapter(path.relative_to(root).parts)
     ]
     return [path for path in paths if path.is_file()]
 
@@ -102,6 +113,8 @@ def evaluate(root: Path) -> dict[str, Any]:
         if "examples" in parts or path.resolve() in vendored:
             continue
         if "scripts" in parts and path.name in APPROVED_SUPPORT_SCRIPTS:
+            continue
+        if _is_host_adapter(parts):
             continue
         if "scripts" in parts and path.name == BUNDLE_LAUNCHER.name and _is_bundle_launcher(root, path):
             continue
