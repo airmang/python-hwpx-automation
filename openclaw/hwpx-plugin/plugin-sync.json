@@ -19,9 +19,9 @@
     },
     {
       "source": "CHANGELOG.md",
-      "sourceSha256": "0ba4e7ec88bdf42968e29a5f4bd854ccebd8a2ab0fd972b8b0bfc86cec4698f0",
+      "sourceSha256": "e68632a3f4cc8471cbf5a695019010222b4e29ecca088b27664142174126916e",
       "dest": "plugins/openclaw/hwpx-plugin/skills/hwpx/CHANGELOG.md",
-      "destSha256": "0ba4e7ec88bdf42968e29a5f4bd854ccebd8a2ab0fd972b8b0bfc86cec4698f0",
+      "destSha256": "e68632a3f4cc8471cbf5a695019010222b4e29ecca088b27664142174126916e",
       "transformed": false
     },
     {

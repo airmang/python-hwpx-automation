@@ -26,9 +26,9 @@
     },
     {
       "source": "CHANGELOG.md",
-      "sourceSha256": "0ba4e7ec88bdf42968e29a5f4bd854ccebd8a2ab0fd972b8b0bfc86cec4698f0",
+      "sourceSha256": "e68632a3f4cc8471cbf5a695019010222b4e29ecca088b27664142174126916e",
       "dest": "plugins/hermes-plugin/hwpx-plugin/skills/hwpx/CHANGELOG.md",
-      "destSha256": "0ba4e7ec88bdf42968e29a5f4bd854ccebd8a2ab0fd972b8b0bfc86cec4698f0",
+      "destSha256": "e68632a3f4cc8471cbf5a695019010222b4e29ecca088b27664142174126916e",
       "transformed": false
     },
     {
@@ -481,9 +481,9 @@
     },
     {
       "source": "packaging/templates/hermes-plugin.mcp.json",
-      "sourceSha256": "846b725581ad73c79119de6c1acf4d095b6972f41d4c74b779ffc57d2bf98ed3",
+      "sourceSha256": "553cf2e9cfdd94615c09ac42cc1f999400fc1510b62511b15a4b501e306b0202",
       "dest": "plugins/hermes-plugin/hwpx-plugin/mcp.json",
-      "destSha256": "846b725581ad73c79119de6c1acf4d095b6972f41d4c74b779ffc57d2bf98ed3",
+      "destSha256": "553cf2e9cfdd94615c09ac42cc1f999400fc1510b62511b15a4b501e306b0202",
       "transformed": false
     }
   ]
