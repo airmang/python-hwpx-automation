@@ -597,6 +597,22 @@ def _delegated_command(arguments: list[str], stdout: TextIO, stderr: TextIO) -> 
         from ...page_fit import main as page_fit_main
 
         return page_fit_main(arguments, prog="hwpx", stdout=stdout, stderr=stderr)
+    if arguments[:1] == ["check-numbers"]:
+        from ...number_check import main as number_check_main
+
+        return number_check_main(arguments, prog="hwpx", stdout=stdout, stderr=stderr)
+    if arguments[:1] == ["check-wording"]:
+        from ...wording_check import main as wording_check_main
+
+        return wording_check_main(arguments, prog="hwpx", stdout=stdout, stderr=stderr)
+    if arguments[:1] == ["check-print"]:
+        from ...print_check import main as print_check_main
+
+        return print_check_main(arguments, prog="hwpx", stdout=stdout, stderr=stderr)
+    if arguments[:1] == ["fit-new-document"]:
+        from ...page_fit_candidates import main as fit_main
+
+        return fit_main(arguments, prog="hwpx", stdout=stdout, stderr=stderr)
     if arguments[:1] == ["render-template"]:
         from ...template import main as template_main
 

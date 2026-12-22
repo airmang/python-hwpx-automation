@@ -100,6 +100,14 @@
       "reason": "a masked call's reader reads a masked copy of the package, saved into a BytesIO and never written to disk"
     },
     {
+      "file": "src/hwpx_automation/mcp_cli.py",
+      "function": "_write_update_entry",
+      "call": "os.replace",
+      "count": 1,
+      "class": "not-document",
+      "reason": "the update check's cache (update-check.json in the user's cache folder): which release PyPI had and when it was asked; never a document"
+    },
+    {
       "file": "src/hwpx_automation/office/agent/blueprint/bundle.py",
       "function": "build_blueprint_bundle",
       "call": "zipfile.ZipFile",
@@ -482,6 +490,22 @@
       "count": 1,
       "class": "not-document",
       "reason": "workflow store key file"
+    },
+    {
+      "file": "src/hwpx_automation/page_fit_candidates.py",
+      "function": "_make_candidate",
+      "call": ".save",
+      "count": 1,
+      "class": "staging",
+      "reason": "each candidate is saved into a temporary directory to be re-checked; the chosen one goes through publish_document_file"
+    },
+    {
+      "file": "src/hwpx_automation/office/compact/_local_chat.py",
+      "function": "_remember",
+      "call": ".replace",
+      "count": 1,
+      "class": "not-document",
+      "reason": "LocalChat.auto cache of the two chosen strategy names under ~/.cache/hwpx-automation; no document bytes"
     }
   ]
 }

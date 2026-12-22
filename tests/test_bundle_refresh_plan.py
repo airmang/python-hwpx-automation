@@ -86,6 +86,18 @@ def test_current_bundle_is_left_alone_and_never_moves_back_or_across_a_major() -
     assert (result["stale"], result["tag"]) == ("false", "v8.1.0")
 
 
+def test_reexport_of_the_same_tag_keeps_the_source_of_the_current_bundle() -> None:
+    record = f'{{"source": "{NEW_SHA}", "tag": "v8.3.2"}}\n'
+    assert refresh.source_ref(record, "v8.3.2") == NEW_SHA
+    # A new automation release is built from its own tag again.
+    assert refresh.source_ref(record, "v8.4.0") == ""
+
+
+@pytest.mark.parametrize("record", ["", "[]", '{"tag": "v8.3.2"}', '{"source": "main", "tag": "v8.3.2"}'])
+def test_an_unreadable_export_record_falls_back_to_the_tag(record: str) -> None:
+    assert refresh.source_ref(record, "v8.3.2") == ""
+
+
 def test_a_bundle_without_both_pins_is_an_error_not_a_quiet_pass() -> None:
     with pytest.raises(refresh.PlanError):
         refresh.read_pins('"python-hwpx[preview]==7.1.0",\n')
@@ -138,6 +150,8 @@ def test_refresh_workflow_exports_only_a_stale_bundle_and_only_through_the_expor
     assert "\npermissions:\n  contents: read\n" in text
     assert "if: needs.plan.outputs.stale == 'true'" in text
     assert "uses: ./.github/workflows/plugins-dist.yml" in text
+    assert "source_ref: ${{ steps.plan.outputs.source_ref }}" in text
+    assert "source_ref: ${{ needs.plan.outputs.source_ref }}" in text
     assert "git push" not in text
 
 

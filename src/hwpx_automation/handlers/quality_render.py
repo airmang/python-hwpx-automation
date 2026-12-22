@@ -7,6 +7,7 @@ import difflib
 import hashlib
 import json
 import os
+import re
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Annotated, Any
@@ -389,17 +390,63 @@ def describe_capabilities(domain: str | None = None) -> dict:
 _STACK_UPDATE_STATE_SCHEMA = "hwpx.stack-update-state.v1"
 
 
+_BUNDLE_UPDATE_HINT = (
+    "Claude Code: claude plugin marketplace update hwpx && claude plugin update hwpx-plugin@hwpx | "
+    "Codex: codex plugin marketplace upgrade | "
+    "Antigravity: agy plugin install <the address it was installed from> | "
+    "Hermes: hermes plugins update hwpx-plugin"
+)
+_RELEASE_PREFIX = re.compile(r"(\d+)\.(\d+)(?:\.\d+)*")
+
+
+def _bundle_behind() -> dict[str, str] | None:
+    """The plugin bundle (skill text, launcher) when it is a minor line behind this engine.
+
+    The engines move by themselves (launcher refresh, ``uvx ...@latest``); the bundle moves
+    only when the host updates the plugin, and Claude Code and the Antigravity CLI do not do
+    that by themselves. HWPX_SKILL_VERSION is the bundle's version, which follows the
+    automation release train, so an older minor line means the skill text predates this
+    engine. Patch differences are not reported: the bundle export trails a release by a day.
+    """
+    bundle = os.environ.get("HWPX_SKILL_VERSION", "")
+    engine = _package_version("python-hwpx-automation")
+    found, running = _RELEASE_PREFIX.match(bundle), _RELEASE_PREFIX.fullmatch(str(engine))
+    if found is None or running is None:
+        return None
+    if tuple(map(int, found.groups())) >= tuple(map(int, running.groups())):
+        return None
+    return {"bundle": bundle, "engine": str(engine), "update": _BUNDLE_UPDATE_HINT}
+
+
 def _stack_update_block() -> dict[str, Any]:
+    """The runtime update state, plus ``bundleBehind`` when the plugin bundle trails the engine."""
+    block = _stack_update_state_block()
+    behind = _bundle_behind()
+    if behind is not None:
+        block["bundleBehind"] = behind
+    return block
+
+
+def _stack_update_state_block() -> dict[str, Any]:
     """Launcher-managed runtime update state (hwpx-plugins Feature 066).
 
     The bundled launcher writes update-state.json and passes its path as
     HWPX_STACK_UPDATE_STATE. Without it the runtime is not launcher-managed
     (pip install, editable checkout, plain uvx) and the block says so; it
-    never guesses.
+    never guesses. Such a runtime adds ``updateAvailable`` when the daily
+    PyPI check knows a release newer than the installed one.
     """
     path = os.environ.get("HWPX_STACK_UPDATE_STATE")
     if not path:
-        return {"available": False, "reason": "NOT_MANAGED"}
+        block: dict[str, Any] = {"available": False, "reason": "NOT_MANAGED"}
+        # Nothing upgrades this runtime by itself. When the daily PyPI check
+        # (mcp_cli) knows a newer release, say so where the agent can read it.
+        from ..mcp_cli import update_available
+
+        news = update_available()
+        if news is not None:
+            block["updateAvailable"] = {"python-hwpx-automation": news}
+        return block
     try:
         with open(path, encoding="utf-8") as handle:
             state = json.load(handle)

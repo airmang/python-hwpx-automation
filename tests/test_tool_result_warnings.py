@@ -13,6 +13,7 @@ Synthetic documents only.
 from __future__ import annotations
 
 import asyncio
+import inspect
 import re
 import warnings
 from pathlib import Path
@@ -47,6 +48,8 @@ CORE_WARNING_SITES: dict[str, tuple[int, str]] = {
     "__init__.py": (1, "a removed public name (DeprecationWarning, not forwarded)"),
 }
 
+
+CORE_PICTURE_ASPECT = "keep_aspect" in inspect.signature(HwpxDocument.add_picture).parameters
 
 #: Whether the running python-hwpx reports the damage an .hwp reader read past (7.1:
 #: ``conversion_report.damaged`` and its warning). The released 7.0.3 does not.
@@ -92,6 +95,16 @@ def test_every_python_hwpx_warning_is_listed_with_the_tool_that_reaches_it() -> 
     if "ref-text-range-unsupported" in ERROR_CODES:
         # set_table_cell_text and paragraph writes can replace or empty a memo selection.
         expected["oxml/_reference_text.py"] = 1
+    if CORE_PICTURE_ASPECT:  # python-hwpx#995 added both picture warnings
+        # insert_picture forwards omitted dimensions to doc.add_picture.
+        expected["_document/media.py"] = 1
+        # Only direct paragraph.add_picture with omitted height can reach this.
+        # Both the blueprint and the seal provide explicit dimensions.
+        expected["oxml/objects.py"] = 1
+    if hasattr(hwpx.errors, "UnknownNameWarning"):
+        # A misspelled Python object attribute is assigned directly. Tools use
+        # known attributes and never bind user-supplied Python attribute names.
+        expected["oxml/utils.py"] = 1
     assert _core_warning_counts() == expected
 
 
@@ -261,3 +274,17 @@ def test_text_mirror_keeps_omitted_nulls_and_independent_blocks() -> None:
     assert json.loads(updated.content[0].text) == {**json.loads(blocks[0]), "warnings": ["review"]}
     assert [item.text for item in updated.content[1:]] == blocks[1:]
     assert updated.structuredContent == {**structured, "warnings": ["review"]}
+
+
+def test_insert_picture_reports_the_square_fallback(tmp_path: Path) -> None:
+    path = tmp_path / "image.hwpx"
+    with HwpxDocument.new() as document:
+        document.save(path)
+    # A synthetic 2-by-1 GIF. With height omitted the default size is square.
+    result = _structured("insert_picture", {
+        "filename": str(path),
+        "image_format": "gif",
+        "image_base64": "R0lGODdhAgABAIAAAAAAAAAAACwAAAAAAgABAAAIBQABAAgIADs=",
+    })
+    reported = any("using the width as height" in line for line in result.get("warnings", []))
+    assert reported == CORE_PICTURE_ASPECT

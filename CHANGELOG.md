@@ -2,8 +2,102 @@
 
 ## [Unreleased]
 
+## [8.3.3] - 2026-12-22
+
+### Fixed
+
+- 미리보기: 크기를 늘린 묶음의 구성원(제목 상자의 그림과 글)이 제 크기와 자리를 못 얻어 본문을 덮던 것을 고쳤다. 엔진이 구성원의
+  자리를 주지 않으면 파일의 행렬을 차례로 곱해 묶음 상자 안의 자리에 놓는다. 줄보다 넓어 엔진이 가로 자리를 주지 않는 묶음도 같다.
+  돌리거나 뒤집은 구성원은 전처럼 근사로 그리고 한계에 센다.
+- 미리보기: 그림의 형식을 확장자가 아니라 앞 바이트로 정한다. 이름은 `.png`인데 내용이 JPEG인 그림이 `⟦그림 N⟧`으로 나오지 않는다.
+- 미리보기: 세로 배치가 근사인 쪽에서 묶음이 종이 좌표만큼 더 밀려 본문을 덮지 않는다. 세로는 흐름대로, 가로는 단에서 떨어진 만큼 놓인다.
+- 미리보기: 양쪽 정렬 문단에서 강제 줄바꿈으로 끝난 줄을 벌리지 않는다. 한/글 2024에서 쟀다(배분·나눔 정렬은 벌어진다).
+
+### Documentation
+
+- README 맨 위 소개에 8.3.2에서 새로 생긴 기능(양식 템플릿, 쪽 맞춤·숫자·문구·인쇄 점검, 사진 위치 정보, 디자인 보고서 블록, 로컬 모델 초안, 새 버전 안내)을 묶은 절을 더했다.
+
+## [8.3.2] - 2026-12-21
+
 ### Added
 
+- `hwpx_automation.office.compact`에 로컬 모델용 파이썬 API `LocalTask`·`LocalDraft`·`LocalChat`과 `LocalEdit`·`LocalFields`·
+  `LocalSlotEdit`·`edit_intent`·`edit_requested`를 더했다. 호스트가 정한 칸과 표에만 값을 넣고, 메모에서 뽑은 값은 메모에 글자
+  그대로 있는 것만 받는다. 초안은 `preview()`로 검토한 뒤 `save_copy(새경로, review_id=...)`로 새 사본에만 저장하고 기존 파일은
+  덮어쓰지 않는다. 이름이 같은 칸과 CSV는 모델을 부르지 않는다. `LocalChat`은 127.0.0.1의 Ollama(`api="ollama"`)와 OpenAI 호환 서버(`api="openai"`, 기본 포트 8080)에만 연결하며
+  모델이나 서버를 설치하지 않는다. MCP 도구 목록은 그대로다. 검토 번호는 같은 초안인지 확인할 뿐이고 사람의 승인은 호출하는
+  쪽이 받아야 한다. 프리셋은 Ollama의 `e2b`·`e4b`뿐이다. `LocalChat.discover()`는 그 두 서버에 설치된 모델 목록만 읽고, `LocalChat.auto()`는 고른 모델 하나를 합성
+  자료로 시험해 메모용·열 연결용 설정을 정한 뒤 설정 이름만 `~/.cache/hwpx-automation`에 7일까지 둔다. 둘 다 부를 때만
+  동작한다. 쓰는 법과 한계는 `docs/local-task.md`.
+- 문서: 로컬 모델 초안 기능을 모델 4종으로 잰 결과와 사례별 기록을 더했다. 표의 행을 메모에 섞지 않고 따로 주면 Gemma 4 E4B의
+  복합 문서 일치가 34건 가운데 5건에서 30건으로 오른다는 것과 권하는 입력 방식을 적었다. [docs/local-task-results.md](https://github.com/airmang/python-hwpx-automation/blob/main/docs/local-task-results.md).
+- 디자인 보고서 표(`design`이 있는 v1의 `table` 블록)에 `"widths_mm": "auto"`를 줄 수 있다(#361). 머리글과 본문 글에 맞춰 열
+  너비를 정한다. 숫자·금액·날짜만 든 열은 값이 한 줄에 들어가는 너비를 받고, 글이 든 열이 남은 너비를 나눠 가진다. 열마다
+  12mm 이상, 합계 170mm다. `widths_mm`를 생략하면 전처럼 균등하게 나누고, 직접 준 너비는 그대로 쓴다. 너비는 글자 폭 추정이며
+  한/글에서 잰 값이 아니다.
+
+- 디자인 보고서에 사진과 캡션을 넣을 수 있다(#366). `design`이 있는 v1에 `image`(한 장)와 `image_grid`(1~12장, 한 줄에 1~3장)
+  블록이 더해진다. 요약 → 사진과 캡션 → 예산표를 한 요청에 담을 수 있다. 작업 폴더 정책·20MiB 한도·그림 검사는 다른 생성 경로의
+  것을 그대로 쓰고, 없는 파일이나 그림이 아닌 파일은 검증에서 자리(`blocks[2].images[1].path`)와 함께 알린다. 사진은 비율을
+  지키고, 사진과 캡션은 쪽에서 나뉘지 않는 표의 한 칸에 함께 들어간다. `build_image_grid`의 결과를 그대로 넣을 수 있다. v2의
+  `image_grid`는 그대로다.
+- 디자인 보고서에 2×2 행렬과 SWOT 블록이 더해진다(#370). `matrix`(영역 네 개의 제목·항목, 선택 축 이름)와 그 구성을 다시 쓰는
+  `swot`. 모든 글은 표 칸의 문단이라 한/글에서 바로 고칠 수 있고, 영역은 테두리 선으로 나뉜다. 한 쪽에 들어가지 않는 영역은
+  검증에서 이름과 함께 알린다.
+- 숫자 대조(#362): 저장된 문서에 이미 적힌 합계와 인원·비율을 읽기만 하고 검산한다. `hwpx_automation.number_check.check_numbers(문서)`와
+  명령 `hwpx check-numbers report.hwpx --json`(종료 코드 0 맞음, 1 맞지 않음, 2 입력 오류, 3 판정 보류). 표의 `합계`·`소계`·`총계`
+  행과 `계` 열을 병합을 반영한 실제 칸 자리로 다시 더하고, 글의 "20명 중 15명(75%)"을 다시 계산해 표·칸 또는 문단 위치, 기재값,
+  계산값, 더한 칸을 돌려준다. 소계는 총계에 두 번 더하지 않고, 집행률 같은 독립 비율은 더하지 않는다. 단위가 섞였거나 범위를 알 수
+  없거나 분모가 없으면 틀렸다고 하지 않고 사유와 함께 보류한다. 파일은 바꾸지 않으며 `table_compute`의 동작은 그대로다. MCP 도구
+  계약은 그대로다(도구 추가 없음). 공개 모듈 220 → 221. [docs/number-check.md](docs/number-check.md).
+
+- 문구 점검(#369): 확정 문구가 그대로인지와 같은 말을 섞어 썼는지를 위치와 함께 알린다.
+  `hwpx_automation.wording_check.check_wording(문서, locked=…, term_groups=…)`와 명령
+  `hwpx check-wording plan.hwpx --rules rules.json --json`(종료 코드 0 알릴 것 없음, 1 바뀜·없음·혼용, 2 입력 오류). 확정
+  문구는 `preserved`·`changed_suspected`·`missing`으로 나누고, 공백·줄바꿈만 다른 경우(`whitespaceOnly`)와 숫자가 달라진
+  경우(`numbersChanged`)를 구별해 찾은 글과 달라진 조각(`150` → `100`)을 돌려준다. 용어는 사용자가 지정한 묶음만 보며 따옴표
+  안의 인용과 `exclude`로 준 구절은 세지 않는다. 심사 항목별 필수어는 나온 위치만 돌려주고 충족 여부를 판정하지 않는다. 파일은
+  바꾸지 않는다. MCP 도구 추가 없음. [docs/wording-check.md](docs/wording-check.md).
+
+- 인쇄 점검(#368): 저장된 문서가 종이에서 읽히는지와 그림이 선명하게 나오는지를 한/글 없이 서식만으로 본다.
+  `hwpx_automation.print_check.check_print(문서, policy=…)`와 명령 `hwpx check-print notice.hwpx --json`(종료 코드 0 알릴 것
+  없음, 1 있음, 2 입력 오류, 3 측정하지 못한 자리만 있음). 실제 글이 든 런의 글자색·바탕색·크기로 명도 대비가 낮은 글과 작은
+  글을, 한 표 안에서 흑백으로 구별하기 어려운 채우기 쌍을, 허용 목록 밖의 글꼴(목록을 줬을 때)을, 놓인 크기 기준 해상도가 낮은
+  그림과 가로세로 비율이 달라진 그림을 따로 알린다. 빈 문단은 보지 않고, 자른 그림은 보이는 화소만 세며 회전은 비율 변경으로
+  보지 않는다. 바탕을 확정할 수 없는 글(글상자 안, 그러데이션 칸)과 화소 수를 읽지 못한 그림은 통과시키지 않고 `unmeasured`로
+  돌려준다. 기준은 `PrintPolicy`(글자 8pt, 명도 대비 3.0, 그림 150dpi)로 바꾼다. 파일은 바꾸지 않는다. MCP 도구 추가 없음.
+  [docs/print-check.md](docs/print-check.md).
+
+- 새로 만든 문서의 쪽 맞춤 후보 비교(#367). `hwpx_automation.page_fit_candidates.fit_new_document(원본, 출력, max_pages=…,
+  line_spacing_floor=…, paragraph_spacing_floor=…)`와 명령 `hwpx fit-new-document plan.hwpx --out fitted.hwpx --max-pages 2
+  --line-spacing-floor 150 --json`(종료 코드 0 맞춤·이미 맞음, 1 원본 유지, 2 입력 오류, 3 판정 불가). 사용자가 허용한 줄
+  간격·문단 간격의 아래 한도까지를 유한한 단계(기본 4, 최대 8)로 줄인 후보를 만들어 다시 점검하고, 쪽 수 초과와 마지막 쪽
+  짜투리가 사라지고 새 문제가 없는 가장 덜 줄인 후보만 따로 쓴다. 원본 파일, 글·숫자, 일부러 넣은 쪽 나눔은 바꾸지 않는다.
+  후보마다 쪽 수, 마지막 쪽 채움, 남은 제목, 새로 생긴 문제, 측정 방식을 돌려주며, 추정끼리 비교한 결과에는 한/글 실측 표시를
+  하지 않는다(`hancomMeasured: false`). 풀리지 않거나 판정할 수 없으면 원본을 그대로 둔다. 어떤 저장 경로에도 자동으로 걸지
+  않았다(받은 양식·패치 저장은 그대로). 문단 꼬리 줄은 `find_short_tail_lines`가 따로 알린다(짧은 제목·목록·일부러 바꾼 줄
+  제외). MCP 도구 추가 없음. 공개 모듈 222 → 225(문구 점검, 인쇄 점검 포함).
+  [docs/page-fit-candidates.md](docs/page-fit-candidates.md).
+
+- 개인정보 검사가 넣은 사진의 위치(GPS) 메타데이터를 확인한다(#363). `scan_personal_info(filename)` 결과에 `imageMetadata`가
+  더해진다: 위치 태그가 남은 사진 수(`withLocation`, 문서에 쓰인 것 `withLocationInUse`와 패키지에만 남은 것
+  `withLocationUnused`), 그 사진의 식별자(`imagesWithLocation`), 확인하지 못한 사진(`imagesNotChecked`). 태그가 있는지만 알리고
+  위치 값은 읽지도, 결과·로그·오류문에 넣지도 않는다. JPEG(EXIF·XMP), PNG, WebP, TIFF, GIF를 디코더 없이 읽고, 지원하지 않는
+  형식·깨진 파일·크기 한도(64MB) 초과·암호화된 사진은 깨끗하다고 하지 않고 `notScanned`에 사유와 함께 싣는다. 원본은 바꾸지
+  않는다. `total`과 기존 키는 그대로이고 도구 계약(인자·설명)도 그대로다. Python에서는
+  `hwpx_automation.image_metadata.scan_image_location_metadata(path)`. 사진 속 얼굴·글자 인식과 메타데이터 제거는 하지
+  않는다. 공개 모듈 221 → 222.
+
+- `mcp_server_health`의 `stackUpdate`에 `bundleBehind`(`bundle`·`engine`·`update`)가 더해진다. 플러그인 번들의 버전
+  (`HWPX_SKILL_VERSION`)이 실행 중인 python-hwpx-automation보다 마이너 줄 이상 뒤처졌을 때만 나오고, 호스트별 갱신 명령을
+  담는다. 엔진은 런처가 올리지만 번들(작업 안내)은 호스트가 갱신해야 하기 때문이다. 뒤처지지 않았으면 결과는 전과 같다.
+- 새 버전 안내: `hwpx-automation-mcp`가 시작할 때 설치된 python-hwpx-automation이 PyPI 최신 버전보다 뒤처졌는지 확인한다.
+  뒤처졌으면 표준 오류에 한 줄을 쓰고, `mcp_server_health`의 `stackUpdate`(런처가 관리하지 않는 런타임, `NOT_MANAGED`)에
+  `updateAvailable`(`installed`·`latest`·`upgrade`)을 더한다. 뒤처지지 않았으면 결과는 전과 같다. 서버 시작을 늦추지 않고,
+  PyPI 공개 JSON을 하루에 한 번만 읽으며, 오프라인이면 조용하다. `HWPX_NO_UPDATE_CHECK=1`로 끄고, `CI`·개발 설치·플러그인
+  런처가 관리하는 런타임에서는 스스로 꺼진다. MCP 도구 계약은 그대로다.
+- README와 use-cases의 MCP 설정 예시가 `python-hwpx-automation[mcp]==8.0.2` 고정 대신 `python-hwpx-automation[mcp]@latest`를
+  쓴다. 예시를 그대로 쓴 사람이 서버를 띄울 때마다 최신 버전을 받는다(오프라인이면 받아 둔 버전).
 - 쪽 맞춤 점검(#339, 1단계): 만든 문서가 의도한 쪽 수 안에 들어오는지, 마지막 쪽에 짜투리 줄만 넘어갔는지, 표·그림이 쪽 경계에서
   어색하게 잘리거나 본문 폭을 넘는지를 한/글 없이 조판 추정으로 판정한다. `hwpx_automation.page_fit.check_page_fit(문서,
   max_pages=N)`과 명령 `hwpx check-page-fit out.hwpx --max-pages N --json`(종료 코드 0 맞음, 1 안 맞음, 2 입력 오류, 3 확인 못 함).
@@ -46,7 +140,6 @@
   `hwpx render-template 양식.hwpx 명단.csv --output-dir out`(행마다 한 개), `--inspect`(양식의 변수·조건·구간·문제). 종료 코드는
   0 다 됨, 1 만들지 않았거나 살펴볼 것이 있음, 2 사용법·입력 오류다.
 
-
 ### Changed
 
 - 플러그인 번들이 PyPI를 따라간다. `plugins-dist-refresh` 워크플로가 발행 직후와 매일, `plugins-dist`가 고정한 python-hwpx·
@@ -68,6 +161,9 @@
   기본값이 내는 결과는 전과 같다. 공개 모듈 219 → 220.
 - 배포되는 `application_form` 디자인 프로필의 `source_basename`에 적혀 있던 실제 학교 문서 파일명을 중립 이름으로 바꿨다. 이 값은
   읽는 코드가 없다.
+- `hwpx_automation.tool_bindings`와 `handlers.quality_render`를 MCP SDK 없이 import할 수 있다(공개 모듈 목록에서 MCP 어댑터 6개 →
+  4개, 기본 공개 모듈 215 → 217). 브라우저(Pyodide)처럼 mcp가 없는 곳에서도 도구 목록(`TOOL_SPECS`)과 도구 실행 바인딩을 읽는다.
+  `render_preview` 도구만은 MCP 콘텐츠 블록을 돌려주므로 mcp가 없으면 설치 안내와 함께 거절한다.
 
 ### Removed
 
@@ -76,6 +172,10 @@
   쓰는 `create_quality_document_fallback`·`inspect_quality_fallback`은 그대로다.
 
 ### Fixed
+
+- 디자인 보고서 표의 머리행이 머리글 길이와 상관없이 8mm였다(#361). 이제 머리글이 그 열에서 여러 줄로 넘어가면 줄 수만큼
+  높아지고, 사전 검증(`validate_document_plan`)과 출력이 같은 치수를 쓴다. 한 줄 머리글의 표는 전과 같다. 한 쪽에 들어가지
+  않는 행은 오류 문구가 행과 열(`rows[1], column 2 '설명'`)을 짚는다.
 
 - 읽기 결과 가림(`mask_read_result`와 그 도우미)을 `hwpx_automation.masking`으로 옮겼다. 8.2.0부터 `agent_document`와
   `minimal_profile`이 이 함수들을 MCP 서버 층(`handlers._shared`)에서 가져왔는데, Claude 번들에 싣는 엔진은 서버 층을 빼고
@@ -103,17 +203,6 @@
 - Windows MCP 서버: 긴 경로 지원이 꺼진 PC에서 설치 폴더가 깊으면(플러그인 루트 152자 이상) Python import 단계에서 안내 없이
   죽었다(#266). 259자를 넘는 파일이 있는 import 폴더를 확장 경로(`\\?\`)로 읽어 플러그인 루트 200자까지 시작하고(전에는 151자까지), 그래도
   import가 실패하면 경로 제한과 해결 방법을 알려 준다.
-
-## [8.3.2] - 2026-12-09
-
-### Changed
-
-- `hwpx_automation.tool_bindings`와 `handlers.quality_render`를 MCP SDK 없이 import할 수 있다(공개 모듈 목록에서 MCP 어댑터 6개 →
-  4개, 기본 공개 모듈 215 → 217). 브라우저(Pyodide)처럼 mcp가 없는 곳에서도 도구 목록(`TOOL_SPECS`)과 도구 실행 바인딩을 읽는다.
-  `render_preview` 도구만은 MCP 콘텐츠 블록을 돌려주므로 mcp가 없으면 설치 안내와 함께 거절한다.
-
-### Fixed
-
 - 레이아웃 미리보기: 빈칸 밑줄(`_`)을 그 글자의 영문 글꼴에서 한/글이 쓰는 폭(python-hwpx 글자 폭 표, 장평·자간 반영)으로 그린다.
   한컴 글꼴이 없는 맥·크롬북에서도 빈칸 길이가 한/글과 같다(학습지 견본을 한컴오피스 한글 macOS PDF와 대조: 줄 27/27, 1mm 안 85%).
 - 디자인 예제(`examples/design_showcase`): 결과보고서의 예산 카드·본문이 합계를 따로 적지 않고 `budget.items`에서 계산한 값을

@@ -6,9 +6,12 @@ counted, and a page flows only for an object that may take room the engine's lin
 Every test also runs the checks of ``preview_text_cover`` (all text shown, no overlap drawn wrongly).
 """
 
+import copy
+import io
 import re
 from base64 import b64decode
 from dataclasses import replace
+from zipfile import ZipFile
 
 import pytest
 from hwpx import HwpxDocument, experimental
@@ -27,6 +30,7 @@ pytestmark = pytest.mark.skipif(
 
 PIXEL = b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/qFUAAAAASUVORK5CYII=")
 MM = 7200 / 25.4
+_HP = "{http://www.hancom.co.kr/hwpml/2011/paragraph}"
 
 
 def _limitations(preview) -> dict[tuple[str, str], int]:
@@ -152,6 +156,8 @@ def test_a_group_member_without_a_place_stands_at_the_group_corner_and_is_counte
         ContainerMember.rect(0, 0, 8000, 4000), ContainerMember.text_box(9000, 0, 9000, 4000, "자리 없는 부재"),
     ], paragraph=document.add_paragraph("묶음 문단 "), treat_as_char=False)
     group.element.set("textWrap", "TOP_AND_BOTTOM")
+    turned = group.element.findall(f"{_HP}rect")[1]
+    turned.find(f"{_HP}rotationInfo").set("angle", "30")  # a turned member: the file's matrices are not followed
     payload = document.to_bytes()
     layout = experimental.estimate_layout(payload)
     outer, first, second = layout.objects
@@ -163,6 +169,91 @@ def test_a_group_member_without_a_place_stands_at_the_group_corner_and_is_counte
     member, = html.fromstring(preview.page_fragments[0]).xpath(".//div[@data-approx='place']")
     assert "자리 없는 부재" in member.text_content()
     assert _limitations(preview)["shape", "a member of a group without a place is drawn at the group's top left"] == 1
+
+
+def _stretched(group) -> None:
+    """*group* (10000 x 5000) drawn 1.5 x 2 its size, with the matrices of a group Hancom resized: the group's scale
+    takes a member's move back and the member's own matrix carries its place."""
+    group.resize(15000, 10000)
+    for member in group.element.findall(f"{_HP}rect"):
+        move, scale, turn = rendering = member.find(f"{_HP}renderingInfo")
+        own = [copy.deepcopy(scale), copy.deepcopy(turn)]
+        for key, value in {"e1": "1", "e3": move.get("e3"), "e5": "1", "e6": move.get("e6")}.items():
+            own[0].set(key, value)
+        scale.set("e3", str(-float(move.get("e3"))))
+        scale.set("e6", str(-float(move.get("e6"))))
+        rendering.extend(own)
+
+
+@pytest.mark.parametrize("across", (True, False))
+def test_members_the_engine_does_not_place_stand_where_the_file_draws_them_in_the_group(monkeypatch, across) -> None:
+    # Hancom 2024 draws the second 9000 x 6000 at (6000, 2000) of the group. Not *across*: the engine does not say
+    # where the group stands on its line (a group wider than a centred line, in cores up to 7.4.0).
+    document = HwpxDocument.new()
+    group = document.shapes.add_container([
+        ContainerMember.rect(0, 0, 3000, 5000), ContainerMember.rect(4000, 1000, 6000, 3000),
+    ], paragraph=document.add_paragraph(""))
+    _stretched(group)
+    payload = document.to_bytes()
+    layout = experimental.estimate_layout(payload)
+    outer, *members = layout.objects
+    unplaced = [replace(member, page=None, x=None, top=None, width=None, height=None,
+                        unavailable=("a member of a group: test",)) for member in members]
+    if not across:
+        outer = replace(outer, x=None)
+
+    preview = _preview_with(monkeypatch, payload, replace(layout, objects=(outer, *unplaced)))
+
+    page = html.fromstring(preview.page_fragments[0])
+    box, = page.xpath(".//div[contains(@class, 'hwpx-group')]")
+    drawn = box.xpath("./div[contains(@class, 'hwpx-placed-object')]")
+    places = [tuple(_mm(item, name) for name in ("left", "top", "width", "height")) for item in drawn]
+    assert places == [pytest.approx([value / MM for value in place], abs=0.006)
+                      for place in ((0, 0, 4500, 10000), (6000, 2000, 9000, 6000))]
+    assert not page.xpath(".//*[contains(@class, 'hwpx-group-member-approx')]")
+
+
+def test_a_group_on_a_flow_page_is_not_moved_by_its_place_on_the_paper(monkeypatch) -> None:
+    document = HwpxDocument.new()
+    paragraph = document.add_paragraph("")
+    paragraph.alignment = "CENTER"
+    document.shapes.add_container([ContainerMember.rect(0, 0, 10000, 5000)], paragraph=paragraph)
+    document.shapes.add_rectangle(5000, 3000, paragraph=document.add_paragraph("흐르는 쪽"), treat_as_char=True)
+    payload = document.to_bytes()
+    layout = experimental.estimate_layout(payload)
+    group, member, other = layout.objects
+    lost = replace(other, width=None, height=None, x=None, top=None, unavailable=("object size not measured",))
+
+    preview = _preview_with(monkeypatch, payload, replace(layout, objects=(group, member, lost)))
+
+    assert _modes(preview) == ["flow"]
+    box, = html.fromstring(preview.page_fragments[0]).xpath(".//div[contains(@class, 'hwpx-group')]")
+    inside = float(re.search(r"--hwpx-flow-left: ([\d.]+)mm", box.get("style")).group(1))
+    assert inside == pytest.approx((group.x - layout.pages[0].body[0]) / MM, abs=0.006)
+    # The page's style sheet takes the place on the paper back; what is over or under the text keeps it.
+    assert re.search(r"\.hwpx-engine-flow-page [^{]*> \.hwpx-group:not\(\[data-overlay\]\) "
+                     r"\{ left: var\(--hwpx-flow-left, 0mm\) !important; top: 0 !important; \}", preview.html)
+
+
+def test_a_pictures_bytes_not_its_name_say_what_it_is() -> None:
+    from PIL import Image
+
+    stored = io.BytesIO()
+    Image.new("RGB", (4, 4), "red").save(stored, "JPEG")
+    document = HwpxDocument.new()
+    document.add_paragraph("").add_picture(document.media.add_image(PIXEL, "png"), width=5000, height=5000)
+    # Hancom keeps a JPEG under a .png name; python-hwpx refuses to add one, so the file's bytes are changed here.
+    payload = io.BytesIO()
+    with ZipFile(io.BytesIO(document.to_bytes())) as source_zip, ZipFile(payload, "w") as changed:
+        for item in source_zip.infolist():
+            data = source_zip.read(item)
+            changed.writestr(item, stored.getvalue() if data == PIXEL else data)
+
+    preview = render_layout_preview(payload.getvalue())
+
+    source, = html.fromstring(preview.page_fragments[0]).xpath(".//img/@src")
+    assert source.startswith("data:image/jpeg;base64,")
+    assert not any("missing or unsupported" in reason for _, reason in _limitations(preview))
 
 
 def _first_page_objects(layout, **changes):

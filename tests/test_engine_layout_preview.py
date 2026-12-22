@@ -434,6 +434,21 @@ def test_broken_lines_of_a_justified_paragraph_spread_but_its_last_line_does_not
     assert ["text-align-last: justify" in line.get("style") for line in lines] == [True] * (len(lines) - 1) + [False]
 
 
+@pytest.mark.parametrize("align, spread", (("JUSTIFY", False), ("DISTRIBUTE", True), ("DISTRIBUTE_SPACE", True)))
+def test_a_line_ended_by_a_forced_break_is_spread_only_in_a_distributed_paragraph(align, spread) -> None:
+    # Measured in Hancom 2024: set justified, such a line stands as set left.
+    if not hasattr(experimental, "estimate_layout"):
+        pytest.skip("needs the core placement API")
+    document = HwpxDocument.new()
+    document.add_paragraph("짧은 줄\n" + "한글이 나눈 줄은 벌어집니다. " * 6).alignment = align
+
+    preview = render_layout_preview(document.to_bytes())
+
+    lines = html.fromstring(preview.page_fragments[0]).xpath("//div[@data-text-start]")
+    drawn = ["text-align-last: justify" in line.get("style") for line in lines if line.text_content().strip()]
+    assert len(drawn) > 2 and drawn == [spread] + [True] * (len(drawn) - 2) + [False]
+
+
 def test_spaces_and_form_symbols_take_hancoms_advances_and_spacing_its_share_of_the_em() -> None:
     if not hasattr(experimental, "estimate_layout"):
         pytest.skip("needs the core placement API")

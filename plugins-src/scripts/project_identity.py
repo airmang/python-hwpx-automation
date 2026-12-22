@@ -178,6 +178,7 @@ def _claude_version(c: dict[str, Any]) -> str:
 JSON_TEMPLATES: list[tuple[str, str, Callable[[dict[str, Any]], str]]] = [
     ("claude.plugin.json", "/version", _claude_version),
     ("claude.mcp.json", "/mcpServers/hwpx/env/HWPX_SKILL_VERSION", lambda c: c["plugin"]),
+    ("claude-directory.mcp.json", "/mcpServers/hwpx/env/HWPX_SKILL_VERSION", lambda c: c["plugin"]),
     ("codex.mcp.json", "/mcpServers/hwpx/env/HWPX_SKILL_VERSION", lambda c: c["plugin"]),
     ("codex.plugin.json", "/version", lambda c: c["plugin"]),
     ("codex.marketplace.json", "/plugins/0/version", lambda c: c["plugin"]),

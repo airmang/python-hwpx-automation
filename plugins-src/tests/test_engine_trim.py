@@ -30,9 +30,15 @@ def test_server_layer_and_entry_points_are_left_out() -> None:
         "hwpx_automation/server.py",
         "hwpx_automation/integrations/langchain.py",
         "hwpx/tools/text_extract_cli.py",
+        "hwpx_automation/minimal_profile.py",
+        "hwpx_automation/core/plan.py",
+        "hwpx_automation/office/compact/_local_chat.py",
+        "hwpx_automation/visual_qa.py",
+        "hwpx/_pyinstaller/__init__.py",
     ):
         assert vendor.is_excluded(member), member
-    for member in ("hwpx/__init__.py", "hwpx_automation/api.py", "hwpx_automation/tool_contract.py"):
+    for member in ("hwpx/__init__.py", "hwpx_automation/api.py", "hwpx_automation/tool_contract.py",
+                   "hwpx_automation/core/document.py", "hwpx_automation/preview_output_models.py"):
         assert not vendor.is_excluded(member), member
 
 
@@ -47,10 +53,10 @@ def test_guard_refuses_a_kept_module_that_imports_a_left_out_one(tmp_path: Path)
 def test_guard_sees_imports_outside_the_chat_entry_points(tmp_path: Path) -> None:
     _write(tmp_path, "hwpx/__init__.py")
     _write(tmp_path, "hwpx_automation/__init__.py")
-    _write(tmp_path, "hwpx_automation/visual_qa.py", "import hwpx_automation.handlers.workflow\n")
+    _write(tmp_path, "hwpx_automation/print_check.py", "import hwpx_automation.handlers.workflow\n")
     assert vendor.excluded_imports(tmp_path) == [
-        "hwpx_automation.visual_qa imports hwpx_automation.handlers, which the engine leaves out",
-        "hwpx_automation.visual_qa imports hwpx_automation.handlers.workflow, which the engine leaves out",
+        "hwpx_automation.print_check imports hwpx_automation.handlers, which the engine leaves out",
+        "hwpx_automation.print_check imports hwpx_automation.handlers.workflow, which the engine leaves out",
     ]
 
 

@@ -58,6 +58,19 @@ Claude Code·Codex는 명령 두 줄, claude.ai·ChatGPT는 플러그인 추가 
 에이전트는 원본 대신 사본에서 작업하고, raw XML을 직접 만지는 대신 검증된 MCP 도구만 호출하며, 저장할 때마다 python-hwpx의 안전 게이트를 통과합니다.
 설치 방법과 바로 시켜 볼 요청 예시는 [아래](#설치)에 있습니다.
 
+### 8.3.2에서 새로 생긴 기능
+
+- **양식 템플릿** — 한/글 양식에 `{{이름}}`, `{{학생.점수}}`처럼 적어 두면 dict·JSON·pandas 데이터로 채웁니다. 표 줄 반복, 값 서식, 조건, 문단 구간 반복까지 됩니다. 명령은 `hwpx render-template` ([안내](https://github.com/airmang/python-hwpx-automation/blob/main/docs/template.md)).
+- **다 만든 문서 점검** — 파일은 바꾸지 않고 읽기만 합니다.
+  - 쪽 맞춤: 정한 쪽 수를 넘는지, 마지막 쪽에 몇 줄만 넘어갔는지, 표·그림이 쪽 경계에서 잘리는지, 쪽 끝에 제목만 남는지 알립니다. 한/글이 닿으면 실제 렌더로 쪽 수를 잽니다(`hwpx check-page-fit`, [안내](https://github.com/airmang/python-hwpx-automation/blob/main/docs/page-fit.md)). 넘친 문서는 허용한 줄 간격 한도 안에서 줄인 후보를 비교해 새 사본으로 씁니다(`hwpx fit-new-document`, [안내](https://github.com/airmang/python-hwpx-automation/blob/main/docs/page-fit-candidates.md)).
+  - 숫자 검산: 표의 합계·소계·`계`와 "20명 중 15명(75%)" 같은 비율을 다시 계산합니다(`hwpx check-numbers`, [안내](https://github.com/airmang/python-hwpx-automation/blob/main/docs/number-check.md)).
+  - 문구 점검: 확정 문구가 그대로인지, 같은 말을 섞어 썼는지 위치와 함께 알립니다(`hwpx check-wording`, [안내](https://github.com/airmang/python-hwpx-automation/blob/main/docs/wording-check.md)).
+  - 인쇄 점검: 흐리거나 작은 글, 흑백에서 구별 안 되는 채우기, 해상도가 낮거나 비율이 틀어진 그림을 찾습니다(`hwpx check-print`, [안내](https://github.com/airmang/python-hwpx-automation/blob/main/docs/print-check.md)).
+  - 사진 위치 정보: 개인정보 검사(`scan_personal_info`)가 문서에 넣은 사진에 GPS 위치 태그가 남았는지도 알립니다.
+- **디자인 보고서 블록 추가** — `design` 스펙에 사진 한 장(`image`)과 사진 묶음(`image_grid`, 캡션 포함), 2×2 행렬(`matrix`)·SWOT(`swot`)이 더해졌고, 표 열 너비를 내용에 맞추는 `"widths_mm": "auto"`가 생겼습니다([블록 입력 가이드](https://github.com/airmang/python-hwpx-automation/blob/main/docs/design-presets.md)).
+- **로컬 모델로 초안 쓰기** — 내 컴퓨터의 Ollama·OpenAI 호환 서버에 있는 작은 모델로 메모에서 값을 뽑아 양식을 채우고, 검토한 뒤 새 사본으로만 저장합니다(`LocalTask`, [안내](https://github.com/airmang/python-hwpx-automation/blob/main/docs/local-task.md)).
+- **새 버전 안내** — MCP 서버가 시작할 때 설치된 버전이 뒤처졌으면 알려 줍니다. 설정 예시는 `@latest`를 씁니다([새 버전 안내](#새-버전-안내)).
+
 ### 표준 엔진 위에 서 있습니다
 
 [python-hwpx](https://github.com/airmang/python-hwpx)가 HWPX 공개 표준(OWPML, KS X 6101)에 맞춰 문서를 읽고 쓰는 엔진이라면,
@@ -101,6 +114,12 @@ codex plugin add hwpx-plugin@hwpx
 플러그인은 새 세션부터 쓰입니다. 예전 주소 `airmang/hwpx-plugins`로 설치한 플러그인도 같은 번들을 받으므로
 그대로 업데이트됩니다.
 
+**엔진은 늘 최신입니다.** 플러그인은 시작할 때 python-hwpx와 이 패키지를 같은 메이저 안의 최신으로 쓰고, 하루에 한 번
+뒤에서 새 버전을 받아 둡니다. 따로 올릴 필요가 없습니다. 작업 안내(스킬)는 플러그인을 갱신해야 새로 받습니다.
+`claude plugin marketplace update hwpx && claude plugin update hwpx-plugin@hwpx`(Claude Code. `/plugin` → Marketplaces →
+`hwpx`에서 자동 업데이트를 켜 두면 이것도 필요 없습니다) 또는 `codex plugin marketplace upgrade`(Codex)입니다.
+8.3.2 이전에 설치한 Claude Code 플러그인은 엔진이 설치한 날의 버전에 잠겨 있으므로 이 명령을 한 번 실행해야 합니다.
+
 ### 웹 채팅과 Antigravity
 
 - **claude.ai**: 플러그인 → 추가 → 마켓플레이스 추가 → 저장소에서 추가에 `airmang/python-hwpx-automation`을 넣고
@@ -113,6 +132,9 @@ codex plugin add hwpx-plugin@hwpx
   ```bash
   agy plugin install https://github.com/airmang/python-hwpx-automation/tree/plugins-dist/claude/hwpx-plugin
   ```
+
+  Antigravity CLI에는 플러그인 갱신 명령이 없습니다. 엔진은 플러그인이 스스로 최신으로 받지만, 작업 안내(스킬)를
+  새로 받으려면 같은 명령으로 다시 설치합니다.
 
 ### 설치하고 바로 시켜 보기
 
@@ -226,6 +248,10 @@ python-hwpx 7.0에서 이 패키지로 옮겨 온 기능은 아래에 있습니�
 | 미리보기(HTML·PNG), 수식 그림 | `hwpx_automation.preview` |
 | 서식 규칙 검사(명령 `hwpx-check-format`) | `hwpx_automation.format_rules` |
 | 쪽 맞춤 점검(명령 `hwpx check-page-fit`, [안내](https://github.com/airmang/python-hwpx-automation/blob/main/docs/page-fit.md)) | `hwpx_automation.page_fit` |
+| 새로 만든 문서의 쪽 맞춤 후보 비교(명령 `hwpx fit-new-document`, [안내](https://github.com/airmang/python-hwpx-automation/blob/main/docs/page-fit-candidates.md)) | `hwpx_automation.page_fit_candidates` |
+| 적힌 합계와 인원·비율 검산(명령 `hwpx check-numbers`, [안내](https://github.com/airmang/python-hwpx-automation/blob/main/docs/number-check.md)) | `hwpx_automation.number_check` |
+| 확정 문구 보존과 용어 혼용 점검(명령 `hwpx check-wording`, [안내](https://github.com/airmang/python-hwpx-automation/blob/main/docs/wording-check.md)) | `hwpx_automation.wording_check` |
+| 인쇄 가독성과 그림 품질 점검(명령 `hwpx check-print`, [안내](https://github.com/airmang/python-hwpx-automation/blob/main/docs/print-check.md)) | `hwpx_automation.print_check` |
 | 다른 형식 가져오기, LangChain·LlamaIndex | `hwpx_automation.ingest`, `hwpx_automation.integrations` |
 | 표 정리·보고서 수치, 공문 표기·개인정보 검사 | `hwpx_automation.office.utilities`, `hwpx_automation.office.compliance` |
 
@@ -249,7 +275,7 @@ Cursor·Windsurf는 각 에디터의 MCP 설정 파일입니다.
       "command": "uvx",
       "args": [
         "--from",
-        "python-hwpx-automation[mcp]==8.0.2",
+        "python-hwpx-automation[mcp]@latest",
         "hwpx-automation-mcp"
       ],
       "env": {
@@ -259,6 +285,11 @@ Cursor·Windsurf는 각 에디터의 MCP 설정 파일입니다.
   }
 }
 ```
+
+`@latest`는 서버를 띄울 때마다 PyPI의 최신 버전을 쓰게 합니다(오프라인이면 받아 둔 버전으로 뜹니다). 그래서 새 버전이
+나와도 설정을 고칠 필요가 없습니다. 버전을 고정해야 하면 `python-hwpx-automation[mcp]==X.Y.Z`로 적으세요. `pip`나
+`uv tool`로 설치한 서버는 스스로 올라가지 않으므로, 뒤처지면 서버가 시작할 때 표준 오류에 한 줄로 알리고
+`mcp_server_health`의 `stackUpdate.updateAvailable`에도 싣습니다([새 버전 안내](#새-버전-안내)).
 
 `HWPX_AUTOMATION_WORKSPACE_ROOTS`에는 문서가 있는 폴더(절대 경로나 `~`)를 적으세요. Windows는 `"[\"C:\\\\hwpx\"]"`처럼
 씁니다. 비워 두면 GUI 클라이언트가 서버를 시스템 폴더에서 띄우는 바람에 모든 문서 경로가 막히므로, 처음부터 적어 두기를
@@ -271,6 +302,59 @@ Cursor·Windsurf는 각 에디터의 MCP 설정 파일입니다.
 [호환 표면](https://github.com/airmang/python-hwpx-automation/blob/main/docs/compatibility-6x.md)에 있습니다.
 
 ### 작은 로컬 모델용 프로필
+
+새 문서와 기존 문서 모두 `LocalTask` 공통 API에서 입력하고 검토한 뒤 새 사본으로 저장할 수 있습니다.
+소스에 포함된 `docs/local-task.md`에서 입력과 승인 예제를 확인하세요.
+`LocalChat.preset("e2b")`, `LocalChat.preset("e4b")`는 Ollama의 Gemma를 고릅니다. 다른 모델은 `LocalChat("서버의 모델 이름", api="openai")`처럼 직접 지정합니다.
+설치된 후보는 `LocalChat.discover()`로 확인합니다. `LocalChat.auto()`는 모델 하나를 선택하고 합성 문서로 메모와 열 연결 설정을 따로 시험합니다. [선택 순서와 캐시 안내](https://github.com/airmang/python-hwpx-automation/blob/main/docs/local-task.md#설치한-모델-찾기와-자동-설정)를 확인하세요.
+
+이름이 일치하는 칸과 CSV는 모델을 부르지 않습니다. 이름이 다르면 열 이름만 모델에 보내 연결할 수 있습니다.
+자유 메모는 메모 전체가 모델에 전달됩니다. 저장 전에 값, 빠진 칸과 명단 순서를 확인하세요.
+
+개발 중 Gemma 4 E4B로 같은 복합 문서 34건을 만들었습니다. 메모만 주면 5건, 표를 따로 주고 메모를 줄이면 30건이 저장 후 정답과 일치했습니다. 표를 분리해도 4건은 오답 초안이 나왔습니다.
+[모델 4종의 작업별 결과와 측정 조건](https://github.com/airmang/python-hwpx-automation/blob/main/docs/local-task-results.md)을 확인하세요.
+
+```python
+from hwpx_automation.office.compact import LocalTask
+
+job = LocalTask(("행사명", "장소"), title="행사 준비표", required=("장소",))
+draft = job.propose({"행사명": "도서 교환", "장소": "자료실"})
+print(draft.preview())
+```
+
+애플리케이션에서 문서 칸을 고정하고 모델이 바뀔 값만 고르게 할 때는
+`hwpx_automation.office.compact`의 파이썬 API를 쓸 수 있습니다. 모델이나 서버를 설치하는 기능은 없으며
+이 API를 사용해도 MCP 도구 목록은 그대로입니다.
+
+- `LocalEdit`는 호스트가 선택한 문단·표 칸만 수정합니다. `lite`는 짧은 번호를, `standard`는 문서 ID를 씁니다.
+- `LocalFields`는 허용한 이름과 메모에 실제로 있는 문자열만 받습니다. 쓸 값이 들어갈 칸까지 맞는지는 사람이 검토합니다.
+- `LocalSlotEdit`는 신뢰하는 같은 양식의 표시본을 받아 여러 칸이 한 문단에 있는 경우와 반복 칸을 다룹니다.
+  구분이 어려우면 멈춥니다. 호스트가 전에 확인한 값을 `previous`로 제공하면 문단 전체를 대조해 경계를 확인합니다.
+
+```python
+from hwpx_automation.office.compact import LocalFields
+
+fields = LocalFields(("담당자", "장소"))
+memo = "장소만 북관으로 옮겨 주세요."
+prompt = fields.prompt(memo)  # 로컬 모델에는 이 문자열만 전달합니다.
+proposal = fields.parse('{"장소":"북관"}', memo)
+assert proposal["ok"] and proposal["values"] == {"장소": "북관"}
+```
+
+수정을 취소하거나 질문만 한 경우에도 모델이 메모에서 값을 뽑을 수 있습니다.
+먼저 `edit_intent(메모)`가 반환하는 프롬프트와 JSON 스키마로 수정 의도만 물을 수 있습니다.
+응답이 도중에 끊겼거나 `edit_requested(응답)`이 거짓이면 수정안 작성을 멈추세요.
+참이어도 아래 미리보기를 직접 확인하고 승인하는 단계가 필요합니다.
+
+기존 서식을 수정할 때는 표시본의 칸 이름과 서로 겹치지 않는 고유 표식을
+`LocalSlotEdit(원본경로, 표시본경로, 표식사전)`에 전달합니다.
+`preview(응답, 메모)`는 이전 값과 새 값, 검토 식별자 `reviewId`를 반환합니다.
+이전 값은 로컬 검토 화면에서만 보여 주세요. 검토를 마친 후 같은 객체의
+`apply(응답, 메모, output=새경로, review_id=검토식별자)`를 호출하면
+검토한 제안과 파일이 그대로인지 확인하고 새 이름에만 저장합니다.
+검토 식별자는 같은 제안인지 확인하는 용도입니다. 승인 절차는 호스트가 맡습니다.
+서식과 줄 넘침은 한/글에서 별도로 확인해 주세요.
+
 
 Ollama·Open WebUI의 27B급 모델처럼 도구가 많으면 길을 잃는 환경에서는
 `hwpx-automation-mcp --profile minimal`(또는 `HWPX_AUTOMATION_PROFILE=minimal`)로
@@ -350,6 +434,7 @@ handshake는 core/automation/plugin 버전+해시 skew를 fail-closed로 차단�
 | `HWPX_AUTOMATION_QUALITY` | 전역 기본 저장 게이트 정책(`transparent`/`strict`). 도구별 `quality`가 우선 | `transparent` |
 | `HWPX_AUTOMATION_REQUIRE_CAPABILITY` | `0`이면 capability skew fail-closed를 끔(진단/전문가용) | `1` |
 | `HWPX_AUTOMATION_WORKFLOW_STORE` | durable workflow SQLite 경로. 기존 `HWPX_WORKFLOW_STORE`보다 우선 | 기존 6.x 상태 경로 |
+| `HWPX_NO_UPDATE_CHECK` | `1`이면 새 버전 안내와 하루 한 번의 PyPI 조회를 끔. python-hwpx와 같은 변수 | unset |
 | `LOG_LEVEL` | 로그 레벨 | `INFO` |
 
 동일 suffix의 기존 `HWPX_MCP_*` 키는 fallback으로 유지되며, 두 키가
@@ -360,11 +445,27 @@ handshake는 core/automation/plugin 버전+해시 skew를 fail-closed로 차단�
 경로는 기본적으로 workspace 밖 traversal과 symlink escape를 거부하고, URL 입력은 HTTPS·공개 IP만
 허용합니다. 원자 rename을 제공하지 않는 호스트의 동시성 주의사항은 [하드닝 가이드](https://github.com/airmang/python-hwpx-automation/blob/main/docs/hardening_guide_ko.md)를 보세요.
 
+## 새 버전 안내
+
+이미 깔린 서버는 스스로 올라가지 않아서, AI 에이전트가 옛 버전으로 계속 일하기 쉽습니다. 그래서 `hwpx-automation-mcp`는
+시작할 때 설치된 버전이 PyPI 최신 버전보다 뒤처졌는지 확인합니다.
+
+- 뒤처졌으면 표준 오류에 `[python-hwpx-automation] 새 버전이 있습니다: X (설치된 버전 Y). 올리기: ...` 한 줄을 씁니다.
+  에이전트는 서버의 표준 오류를 보지 못하므로 `mcp_server_health`의 `stackUpdate.updateAvailable`에도 설치된 버전, 최신
+  버전, 올리는 방법을 싣습니다. 뒤처지지 않았으면 이 키는 없습니다.
+- 서버 시작을 늦추지 않습니다. PyPI 공개 JSON을 하루에 한 번만 읽고, 그 밖에는 아무것도 보내지 않습니다. 오프라인이면
+  조용히 넘어갑니다. 결과는 python-hwpx와 같은 캐시 파일(`~/.cache/python-hwpx/update-check.json`, Windows는
+  `%LOCALAPPDATA%\python-hwpx`)에 둡니다.
+- `HWPX_NO_UPDATE_CHECK=1`로 끕니다. `CI`가 설정된 곳, 개발 설치, 플러그인 런처가 런타임을 직접 올리는 곳
+  (`HWPX_STACK_UPDATE_STATE`)에서는 스스로 꺼집니다.
+- 올리는 방법: `uvx` 설정은 위처럼 `python-hwpx-automation[mcp]@latest`로, `pip`는
+  `pip install -U "python-hwpx-automation[mcp]"`, `uv tool`은 `uv tool upgrade python-hwpx-automation`.
+
 ## 릴리스 상태
 
 <!-- release-state: release-approved -->
 > [!NOTE]
-> 발행이 승인된 8.3.2 후보 (release-approved; 원격 발행 대기): `python-hwpx 7.3.1 → python-hwpx-automation 8.3.2 → hwpx-plugin 8.3.2` (`4e596c1766fce332`). 이 좌표는 `src/hwpx_automation/identity.json`의 `releaseState.candidate`와 같아야 합니다(`tests/test_audit_identity_docs.py`). 도구 계약 변경은 `docs/tool-contract-delta-8.1.0.json`에 있습니다.
+> 발행이 승인된 8.3.3 후보 (release-approved; 원격 발행 대기): `python-hwpx 7.3.1 → python-hwpx-automation 8.3.3 → hwpx-plugin 8.3.3` (`4e596c1766fce332`). 이 좌표는 `src/hwpx_automation/identity.json`의 `releaseState.candidate`와 같아야 합니다(`tests/test_audit_identity_docs.py`). 도구 계약 변경은 `docs/tool-contract-delta-8.1.0.json`에 있습니다.
 > 공개 트레인: `python-hwpx 7.0.3 → python-hwpx-automation 8.0.2 → hwpx-plugin 8.0.2` (`c895883d5f4350ae`). 출력 의미 변화는 `docs/tool-contract-delta-8.0.2.json`에 있습니다.
 > 이 조합은 실제 설치까지 확인한 마지막 조합이며 최신 판이 아닐 수 있습니다. 최신 판은 PyPI의 [python-hwpx](https://pypi.org/project/python-hwpx/)와 [python-hwpx-automation](https://pypi.org/project/python-hwpx-automation/)에서 확인하세요.
 > [발행·설치 영수증](https://github.com/airmang/python-hwpx-automation/blob/main/docs/releases/2026-11-29-layout-preview.md)

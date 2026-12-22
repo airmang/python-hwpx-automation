@@ -14,6 +14,12 @@ the automation tag to export from:
   (``plugins-src/scripts/refresh_claude_runtime.py``), so a core-only release
   is picked up by exporting the same automation tag again.
 
+* ``source_ref`` — the commit the current bundle was built from, when it was
+  built from the same automation tag; otherwise empty (build from the tag).
+  A bundle fix that landed after the tag is exported once by hand with
+  ``source_ref``; without this a later core-only release would go back to the
+  tag's own ``plugins-src`` and lose the fix.
+
 It publishes nothing.  ``.github/workflows/plugins-dist-refresh.yml`` runs it
 and starts the export only when ``stale`` is ``true``.
 
@@ -37,6 +43,7 @@ ROOT = Path(__file__).resolve().parents[1]
 PINS_PATH = "claude/hwpx-plugin/server/pyproject.toml"
 CORE = "python-hwpx"
 AUTOMATION = "python-hwpx-automation"
+SOURCE_PATH = "DIST-SOURCE.json"
 PYPI_JSON = "https://pypi.org/pypi/{name}/json"
 _PIN = re.compile(r'"(python-hwpx(?:-automation)?)(?:\[[^\]]*\])?==([^"]+)"')
 _FINAL = re.compile(r"^(\d+)\.(\d+)\.(\d+)$")
@@ -84,6 +91,26 @@ def plan(pins: dict[str, str], served: dict[str, list[str]]) -> dict[str, str]:
     }
 
 
+def source_ref(dist_source: str, tag: str) -> str:
+    """The commit recorded in DIST-SOURCE.json when that export was made from *tag*, else ``""``."""
+
+    try:
+        record = json.loads(dist_source)
+    except ValueError:
+        return ""
+    if not isinstance(record, dict) or record.get("tag") != tag:
+        return ""
+    source = record.get("source")
+    return source if isinstance(source, str) and re.fullmatch(r"[0-9a-f]{40}", source) else ""
+
+
+def _show(ref: str, path: str, *, check: bool) -> str:
+    return subprocess.run(
+        ["git", "-C", str(ROOT), "show", f"{ref}:{path}"],
+        capture_output=True, text=True, encoding="utf-8", check=check,
+    ).stdout
+
+
 def pypi_releases(name: str) -> list[str]:
     with urllib.request.urlopen(PYPI_JSON.format(name=name), timeout=60) as response:
         data = json.load(response)
@@ -98,16 +125,14 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--dist-ref", default="origin/plugins-dist", help="git ref of the exported bundles")
     args = parser.parse_args(argv)
-    text = subprocess.run(
-        ["git", "-C", str(ROOT), "show", f"{args.dist_ref}:{PINS_PATH}"],
-        capture_output=True, text=True, encoding="utf-8", check=True,
-    ).stdout
+    text = _show(args.dist_ref, PINS_PATH, check=True)
     result = plan(read_pins(text), {name: pypi_releases(name) for name in (CORE, AUTOMATION)})
+    result["source_ref"] = source_ref(_show(args.dist_ref, SOURCE_PATH, check=False), result["tag"])
     print(json.dumps(result, ensure_ascii=False))
     output = os.environ.get("GITHUB_OUTPUT")
     if output:
         with open(output, "a", encoding="utf-8") as handle:
-            for key in ("stale", "tag"):
+            for key in ("stale", "tag", "source_ref"):
                 handle.write(f"{key}={result[key]}\n")
     return 0
 
