@@ -14,6 +14,7 @@ from __future__ import annotations
 import base64
 import html
 import io
+import math
 import re
 from collections import Counter
 from collections.abc import Iterator, Mapping
@@ -553,6 +554,7 @@ def _parse_para_style(node: ET.Element) -> dict[str, Any]:
         spacing_kind = "UNKNOWN"  # a length in character units: not read here
     return {
         "align": _TEXT_ALIGN.get(horizontal.lower(), "left"),
+        "distributed": horizontal.lower() in ("distribute", "distribute_space"),
         "line_spacing_percent": spacing_value,
         # (type, value) as written: PERCENT of the line height, or a length in HWPUNIT.
         "line_spacing": (spacing_kind, spacing_value),
@@ -784,8 +786,8 @@ def _render_shape(shape: ET.Element, *, captions: bool = True) -> str:
 #: approximate way (a header or footer drawn whole, a paragraph without engine lines): a picture there shows
 #: its own image, as Hancom does, instead of a marker.
 _PICTURES: ContextVar[Mapping[str, tuple[str, bytes]] | None] = ContextVar("_PICTURES", default=None)
-#: The engine's body lines (by ``id``) another line of the same paragraph follows: the lines Hancom broke. In a
-#: justified paragraph Hancom spreads such a line across its width; each is its own box here, which a browser
+#: The engine's body lines (by ``id``) another line of the same paragraph follows: the lines Hancom broke,
+#: or a forced break ended. In a justified paragraph Hancom spreads the former across its width (:func:`_spreads`); each is its own box here, which a browser
 #: treats as a last line, so it is spread with ``text-align-last``.
 _BROKEN: ContextVar[frozenset[int]] = ContextVar("_BROKEN", default=frozenset())
 _FLOATING_WRAPS = frozenset({"IN_FRONT_OF_TEXT", "BEHIND_TEXT"})
@@ -1881,7 +1883,7 @@ def _cell_line_markup(
         "color": char.get("color", "#000000"),
         "white-space": "pre",
         "text-align": align if align != "left" and not tabbed else None,
-        "text-align-last": "justify" if broken and align == "justify" and not tabbed else None,
+        "text-align-last": "justify" if broken and _spreads(line, para_style) and not tabbed else None,
         "margin-left": _fmt_mm(left) if left > 0 else None,
         "margin-right": _fmt_mm(right) if right > 0 else None,
     })
@@ -2083,7 +2085,11 @@ def _base_css(mode: str) -> str:
         ".hwpx-placed-object.hwpx-shape-outline { border: 1px solid #646e79; }\n"
         # A group's members and a text box's lines stand at their places in the object's box.
         ".hwpx-group { position: relative; }\n"
-        ".hwpx-group > .hwpx-placed-object { position: absolute; }\n"
+        ".hwpx-group .hwpx-placed-object { position: absolute; }\n"
+        # In a flow page a group stands down the page where the flow puts it, as any other object does, and across it
+        # at its distance from its column: its place on the paper is measured from another corner.
+        ".hwpx-engine-flow-page :not(.hwpx-group, .hwpx-group-member-approx) > .hwpx-group:not([data-overlay]) "
+        "{ left: var(--hwpx-flow-left, 0mm) !important; top: 0 !important; }\n"
         ".hwpx-placed-object > .hwpx-engine-cell-line { position: absolute; z-index: 2; margin: 0; "
         "white-space: pre; overflow: visible; }\n"
         # A flat line (no height or no width) keeps a box the browser draws.
@@ -2510,6 +2516,13 @@ def _line_advance(line: Any, following: Any) -> int | None:
     return following.top - line.top
 
 
+def _spreads(line: Any, para_style: Mapping[str, Any]) -> bool:
+    """Whether Hancom spreads *line*, which another line of its paragraph follows, across its room: set justified,
+    only a line it broke itself, not one a forced break ends; set distributed, that one too (Hancom 2024)."""
+    return para_style.get("align") == "justify" and (
+        bool(para_style.get("distributed")) or not (line.text or "").endswith("\n"))
+
+
 def _engine_line(
     line: Any, paragraph: Any, styles: Mapping[str, Any], page: Any, *, area_line: bool = False,
     advance: int | None = None, hosted: str = "", in_column: bool = False,
@@ -2539,7 +2552,7 @@ def _engine_line(
         "font-size": None if hosted else _fmt_pt(char.get("font_size_pt", 10.0)),
         "color": None if hosted else char.get("color", "#000000"),
         "text-align": None if hosted else "left" if tabbed else align,
-        "text-align-last": "justify" if align == "justify" and not hosted and not tabbed
+        "text-align-last": "justify" if _spreads(line, para_style) and not hosted and not tabbed
         and id(line) in _BROKEN.get() else None,
     })
     css_class = "hwpx-engine-area-line" if area_line else "hwpx-engine-line"
@@ -3036,22 +3049,29 @@ def _positioned_cell_line(
     )
 
 
+#: The pictures a browser shows, by the bytes their files begin with.
+_PICTURE_SIGNATURES = (
+    (b"\x89PNG\r\n\x1a\n", "image/png"), (b"\xff\xd8\xff", "image/jpeg"),
+    (b"GIF87a", "image/gif"), (b"GIF89a", "image/gif"), (b"BM", "image/bmp"),
+)
+
+
+def _picture_type(data: bytes) -> str | None:
+    """The MIME type of a picture file a browser shows, read from its first bytes; ``None`` for any other."""
+    if data.startswith(b"RIFF") and data[8:12] == b"WEBP":
+        return "image/webp"
+    return next((kind for signature, kind in _PICTURE_SIGNATURES if data.startswith(signature)), None)
+
+
 def _picture_sources(document: HwpxDocument, parts: Mapping[str, bytes]) -> dict[str, tuple[str, bytes]]:
-    supported = {
-        "png": ("image/png", (b"\x89PNG\r\n\x1a\n",)),
-        "jpg": ("image/jpeg", (b"\xff\xd8\xff",)),
-        "jpeg": ("image/jpeg", (b"\xff\xd8\xff",)),
-        "gif": ("image/gif", (b"GIF87a", b"GIF89a")),
-        "bmp": ("image/bmp", (b"BM",)),
-        "webp": ("image/webp", (b"RIFF",)),
-    }
+    """The document's pictures a browser shows. A file's name does not say what it holds: Hancom keeps, and shows,
+    a JPEG named ``.png``, so only the bytes decide."""
     result = {}
     for item in document.media.images:
         data = parts.get(item.href)
-        found = supported.get(item.format.lower())
-        if data is not None and found is not None and data.startswith(found[1]):
-            if found[0] != "image/webp" or data[8:12] == b"WEBP":
-                result[item.item_id] = (found[0], data)
+        kind = _picture_type(data) if data is not None else None
+        if data is not None and kind is not None:
+            result[item.item_id] = (kind, data)
     return result
 
 
@@ -3261,9 +3281,10 @@ def _laid_box_text(holder: ET.Element, paragraphs: list[ET.Element], styles: Map
 def _object_box(
     element: ET.Element, placed: Any, box: tuple[int, int, int, int], images: Mapping[str, tuple[str, bytes]],
     issues: Counter[tuple[str, str]], counter: _ObjectCounter, styles: Mapping[str, Any], objects: Mapping[Any, Any],
-    *, origin: tuple[int, int] = (0, 0), attrs: str = "",
+    *, origin: tuple[int, int] = (0, 0), attrs: str = "", flow_left: int | None = None,
 ) -> str:
-    """An object drawn in its *box* (paper x, top, width, height; *origin* is where its holder stands).
+    """An object drawn in its *box* (paper x, top, width, height; *origin* is where its holder stands,
+    *flow_left* where the column of a group begins across the paper: a flow page sets the group in from there).
 
     A picture shows the document's picture file, a drawing its outline (:func:`_shape_drawing`) and the
     text it holds (:func:`_box_text`), a group its members at their places in it, an equation its MathML;
@@ -3302,16 +3323,76 @@ def _object_box(
     css = _style_attr({
         "left": _fmt_mm(_hwp_to_mm(x - origin[0])), "top": _fmt_mm(_hwp_to_mm(top - origin[1])),
         "width": _fmt_mm(_hwp_to_mm(width)), "height": _fmt_mm(_hwp_to_mm(height)), **look,
+        "--hwpx-flow-left": _fmt_mm(_hwp_to_mm(x - flow_left)) if flow_left is not None else None,
     })
     return f'<div class="{classes}" data-object-kind="{kind}"{attrs} style="{css}">{content}</div>'
+
+
+def _matrix_product(first: tuple[float, ...], then: tuple[float, ...]) -> tuple[float, ...]:
+    """The 2x3 matrix that applies *then*, and *first* to what it gives (OWPML's e1..e6, row by row)."""
+    a, b, c, d, e, f = first
+    g, h, i, j, k, m = then
+    return a * g + b * j, a * h + b * k, a * i + b * m + c, d * g + e * j, d * h + e * k, d * i + e * m + f
+
+
+def _member_box(member: ET.Element) -> tuple[int, int, int, int] | None:
+    """Where the file draws a member in its outermost group's box (x, top, width, height, HWPUNIT): its own size
+    (``hp:orgSz``) through its matrices, in turn its move, then the scale and the turn of each group it is in
+    (the outermost first) and its own. ``None`` for a member turned, mirrored or skewed, or without them."""
+    size, rendering = member.find(f"{_HP}orgSz"), member.find(f"{_HP}renderingInfo")
+    matrices = [] if rendering is None else list(rendering)
+    if size is None or len(matrices) < 3 or len(matrices) % 2 == 0:
+        return None
+    info, flip = member.find(f"{_HP}rotationInfo"), member.find(f"{_HP}flip")
+    if info is not None and info.get("angle", "0") not in ("0", ""):
+        return None
+    if flip is not None and "1" in (flip.get("horizontal"), flip.get("vertical")):
+        return None
+    try:
+        steps = [tuple(float(node.get(f"e{at}", "0")) for at in range(1, 7)) for node in matrices]
+        width, height = float(size.get("width", "0")), float(size.get("height", "0"))
+        drawn = steps[0]
+        for index in range(1, len(steps), 2):  # the file writes a scale before the turn applied after it
+            drawn = _matrix_product(_matrix_product(drawn, steps[index + 1]), steps[index])
+        if not all(math.isfinite(value) for value in (*drawn, width, height)):
+            return None
+    except ValueError:
+        return None
+    if abs(drawn[1] * height) > 1 or abs(drawn[3] * width) > 1 or drawn[0] < 0 or drawn[4] < 0:
+        return None
+    left, top = round(drawn[2]), round(drawn[5])
+    return left, top, round(drawn[2] + drawn[0] * width) - left, round(drawn[5] + drawn[4] * height) - top
+
+
+def _placed_members(
+    group: ET.Element, box: tuple[int, int, int, int], objects: Mapping[Any, Any],
+) -> Mapping[Any, Any]:
+    """*objects*, with each member of *group* (drawn in *box*) the engine gives no rectangle placed where the file
+    draws it in the group (:func:`_member_box`): a group the engine sizes but does not place across its line still
+    holds its members at their places."""
+    placed_here = {}
+    for member in group.iterdescendants():
+        placed = objects.get(member) if member.tag in _OBJECT_TAGS else None
+        if placed is None or _object_rect(placed) is not None:
+            continue
+        parent = member.getparent()
+        while parent is not group and parent is not None and parent.tag == _GROUP_TAG:
+            parent = parent.getparent()
+        own = _member_box(member) if parent is group else None  # not an object in a text box
+        if own is not None and own[2] + own[3] > 0:
+            placed_here[member] = replace(
+                placed, page=placed.page if placed.page is not None else 0, x=box[0] + own[0], top=box[1] + own[1],
+                width=own[2], height=own[3],
+            )
+    return {**objects, **placed_here} if placed_here else objects
 
 
 def _group_member(
     member: ET.Element, group: tuple[int, int, int, int], images: Mapping[str, tuple[str, bytes]],
     issues: Counter[tuple[str, str]], counter: _ObjectCounter, styles: Mapping[str, Any], objects: Mapping[Any, Any],
 ) -> str:
-    """A member of a group at its place in the group's box; one the engine gives no place stands at the
-    box's top left the approximate way (counted with the engine's reasons)."""
+    """A member of a group at its place in the group's box; one neither the engine nor the file
+    (:func:`_placed_members`) gives a place stands at the box's top left the approximate way (counted with the engine's reasons)."""
     placed = objects.get(member)
     rect = _object_rect(placed)
     if rect is not None:
@@ -3357,6 +3438,7 @@ def _object_anchor(
             issues[(kind, approximate[2])] += 1
             rect = (approximate[0], approximate[1], *size)
     positioned = rect is not None
+    flow_left: int | None = None
     overlay = ""
     wrap = placed.wrap if placed is not None else ""
     if positioned:
@@ -3364,10 +3446,16 @@ def _object_anchor(
         if layer:
             overlay = f' data-overlay="{layer}"'
     if rect is not None:
+        if element.tag == _GROUP_TAG:
+            objects = _placed_members(element, rect, objects or {})
+            if 0 <= page < len(pages):
+                column = placed.column if placed is not None and placed.column is not None else 0
+                flow_left = _column_left(pages[page], column, rect[1])
         attrs = overlay + (f' data-wrap="{html.escape(wrap)}"' if wrap else "")
         if approximate is not None:
             attrs += ' data-approx="place"'
-        markup = _object_box(element, placed, rect, images, issues, counter, styles, objects or {}, attrs=attrs)
+        markup = _object_box(element, placed, rect, images, issues, counter, styles, objects or {}, attrs=attrs,
+                             flow_left=flow_left)
     else:
         markup = _unplaced_object(element, kind, placed, images, issues, counter)
     left, top = (rect[0], rect[1]) if rect is not None else (None, None)
