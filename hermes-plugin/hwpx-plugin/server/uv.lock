@@ -207,12 +207,12 @@ render = [
 [package.metadata]
 requires-dist = [
     { name = "python-hwpx", extras = ["preview"], specifier = "==7.4.0" },
-    { name = "python-hwpx-automation", extras = ["mcp", "preview"], specifier = "==8.3.2" },
+    { name = "python-hwpx-automation", extras = ["mcp", "preview"], specifier = "==8.3.3" },
 ]
 
 [package.metadata.requires-dev]
 chat-engine = [{ name = "tomli", specifier = "==2.4.1" }]
-render = [{ name = "python-hwpx-automation", extras = ["oracle"], specifier = "==8.3.2" }]
+render = [{ name = "python-hwpx-automation", extras = ["oracle"], specifier = "==8.3.3" }]
 
 [[package]]
 name = "idna"
@@ -571,15 +571,15 @@ wheels = [
 
 [[package]]
 name = "python-hwpx-automation"
-version = "8.3.2"
+version = "8.3.3"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "pydantic" },
     { name = "python-hwpx" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/d9/a7/f678f7e1872a9a78a1f07d3979a4db3d1a9056be01c21c832eb02df18742/python_hwpx_automation-8.3.2.tar.gz", hash = "sha256:cc673f865e539ec2bca756c14ddf03ff8ca3e0d71561a33637abaf7a9ab3f866", size = 1242776, upload-time = "2026-12-21T12:36:05.392Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/43/45/1cb72f79782debb003b2678f0e518322ceeb0197d1a8ae63dc1e3566eeb4/python_hwpx_automation-8.3.3.tar.gz", hash = "sha256:4182ab805b2ab85d15ff9cddc4e8193e2e418f799ad3e69816cdcbd8aaad0487", size = 1246756, upload-time = "2026-12-22T07:21:46.652Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/5f/a2/706a886e994bb480d020befdc388bdff464133d2f2219b0b383dd133552e/python_hwpx_automation-8.3.2-py3-none-any.whl", hash = "sha256:8144f91ffa1f98ad80f136155e4fd072f2386f2419b60578e48e5eefcf8de904", size = 1398454, upload-time = "2026-12-21T12:36:03.549Z" },
+    { url = "https://files.pythonhosted.org/packages/a8/c7/890aaea90e9dabca4bbe4151e4abc592c514bc4fb66fe0f9ca3a12a781c4/python_hwpx_automation-8.3.3-py3-none-any.whl", hash = "sha256:ff56a958c1b1fc254225cc416414cf8eab0375df3201b1d719a5d30698d0d165", size = 1400960, upload-time = "2026-12-22T07:21:45.134Z" },
 ]
 
 [package.optional-dependencies]

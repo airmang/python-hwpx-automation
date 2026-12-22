@@ -7,28 +7,28 @@
       "source": "SKILL.md",
       "sourceSha256": "21eb43eb29eb2618661ca04cbbce9a3d3664f1659abb01320e5bf6e9fc60fc31",
       "dest": "plugins/hermes/hwpx/SKILL.md",
-      "destSha256": "6f3b9ff39fa71ba2d9e3f4615368519acc76656671544254b69d44759172bb59",
+      "destSha256": "9b0a332bb8f8709b2fddd4ba1f1b474668e3bd1d43d4d7580c703956d0cdb759",
       "transformed": true
     },
     {
       "source": "README.md",
-      "sourceSha256": "e66a77bad6b322c4f489e4bbac5ecfc5234107d1ad6fd5bd327db5bfa1334873",
+      "sourceSha256": "d77b1f0af01ed08d7d535d46bf0c3d118e5afda4635ff99c10161321a254356e",
       "dest": "plugins/hermes/hwpx/README.md",
-      "destSha256": "e66a77bad6b322c4f489e4bbac5ecfc5234107d1ad6fd5bd327db5bfa1334873",
+      "destSha256": "d77b1f0af01ed08d7d535d46bf0c3d118e5afda4635ff99c10161321a254356e",
       "transformed": false
     },
     {
       "source": "CHANGELOG.md",
-      "sourceSha256": "921264b27bd73bf49cb2074eea68c650a0d5616b59c0c17e25b24ad9a2140433",
+      "sourceSha256": "0ba4e7ec88bdf42968e29a5f4bd854ccebd8a2ab0fd972b8b0bfc86cec4698f0",
       "dest": "plugins/hermes/hwpx/CHANGELOG.md",
-      "destSha256": "921264b27bd73bf49cb2074eea68c650a0d5616b59c0c17e25b24ad9a2140433",
+      "destSha256": "0ba4e7ec88bdf42968e29a5f4bd854ccebd8a2ab0fd972b8b0bfc86cec4698f0",
       "transformed": false
     },
     {
       "source": "packaging/product-identity.json",
-      "sourceSha256": "007673e11b3766f8ea05d8bd2cbd2edd452d8361698999fe49e756b9c3e0cb08",
+      "sourceSha256": "cfd688d68d65e4b1aeb04d5625a3017b90bb1f3a9617043e251daec3b18ac4eb",
       "dest": "plugins/hermes/hwpx/packaging/product-identity.json",
-      "destSha256": "007673e11b3766f8ea05d8bd2cbd2edd452d8361698999fe49e756b9c3e0cb08",
+      "destSha256": "cfd688d68d65e4b1aeb04d5625a3017b90bb1f3a9617043e251daec3b18ac4eb",
       "transformed": false
     },
     {
@@ -40,9 +40,9 @@
     },
     {
       "source": "references/api.md",
-      "sourceSha256": "ef8895ffb9f98a681a850737107301aee404aa5074b7eadf0dc5bc5062e51b38",
+      "sourceSha256": "c4d4038e605ec396596136c3d1c681bc52606682365bedec879868cdf08cf148",
       "dest": "plugins/hermes/hwpx/references/api.md",
-      "destSha256": "ef8895ffb9f98a681a850737107301aee404aa5074b7eadf0dc5bc5062e51b38",
+      "destSha256": "c4d4038e605ec396596136c3d1c681bc52606682365bedec879868cdf08cf148",
       "transformed": false
     },
     {
@@ -455,7 +455,7 @@
       "source": "packaging/templates/hermes.mcp-install.md",
       "sourceSha256": "3cbceb2ae36b4dcae863f82affeb51ff71cf20f8253f321d30e9a064efd9dbdd",
       "dest": "plugins/hermes/hwpx/INSTALL-mcp.md",
-      "destSha256": "e724b27eb8173c266dd009c903bfe997b88da5e5019f88ef42d1c38f35466965",
+      "destSha256": "8bad40059cbc6abf930cef892277cd6ac123524b0bb87c5d403d7e1ef7c31425",
       "transformed": true
     }
   ]
