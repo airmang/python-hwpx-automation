@@ -251,6 +251,9 @@ python-hwpx 7.0에서 이 패키지로 옮겨 온 기능은 아래에 있습니�
 | 새로 만든 문서의 쪽 맞춤 후보 비교(명령 `hwpx fit-new-document`, [안내](https://github.com/airmang/python-hwpx-automation/blob/main/docs/page-fit-candidates.md)) | `hwpx_automation.page_fit_candidates` |
 | 적힌 합계와 인원·비율 검산(명령 `hwpx check-numbers`, [안내](https://github.com/airmang/python-hwpx-automation/blob/main/docs/number-check.md)) | `hwpx_automation.number_check` |
 | 확정 문구 보존과 용어 혼용 점검(명령 `hwpx check-wording`, [안내](https://github.com/airmang/python-hwpx-automation/blob/main/docs/wording-check.md)) | `hwpx_automation.wording_check` |
+| 번역투·이중 피동·긴 문장·섞인 끝맺음 점검(명령 `hwpx check-style`, [안내](https://github.com/airmang/python-hwpx-automation/blob/main/docs/style-check.md)) | `hwpx_automation.style_check` |
+| 본문 인용과 참고문헌 목록 대조(명령 `hwpx check-citations`, [안내](https://github.com/airmang/python-hwpx-automation/blob/main/docs/citation-check.md)) | `hwpx_automation.citation_check` |
+| 사진의 위치 정보를 지운 사본(명령 `hwpx remove-photo-location`, [안내](https://github.com/airmang/python-hwpx-automation/blob/main/docs/photo-location.md)) | `hwpx_automation.image_location_removal` |
 | 인쇄 가독성과 그림 품질 점검(명령 `hwpx check-print`, [안내](https://github.com/airmang/python-hwpx-automation/blob/main/docs/print-check.md)) | `hwpx_automation.print_check` |
 | 다른 형식 가져오기, LangChain·LlamaIndex | `hwpx_automation.ingest`, `hwpx_automation.integrations` |
 | 표 정리·보고서 수치, 공문 표기·개인정보 검사 | `hwpx_automation.office.utilities`, `hwpx_automation.office.compliance` |

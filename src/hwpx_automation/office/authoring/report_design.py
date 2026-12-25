@@ -353,16 +353,116 @@ class _DesignSwot(_DesignModel):
     title: Text80 | None = None
 
 
+class _DesignCallout(_DesignModel):
+    """A boxed note: a plain remark, the evidence for a claim, or a caution."""
+
+    type: Literal["callout"]
+    text: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=800)]
+    tone: Literal["note", "evidence", "caution"] = "note"
+    title: Text80 | None = None
+    source: Annotated[str, StringConstraints(strip_whitespace=True, max_length=200)] = ""
+
+
+class _DesignTimelineEvent(_DesignModel):
+    when: Text24
+    label: Text80
+    detail: Annotated[str, StringConstraints(strip_whitespace=True, max_length=300)] = ""
+
+
+class _DesignTimeline(_DesignModel):
+    """Events from top to bottom in the order given; dates are shown as written, not sorted."""
+
+    type: Literal["timeline"]
+    events: Annotated[list[_DesignTimelineEvent], Field(min_length=1, max_length=12)]
+    title: Text80 | None = None
+
+
+class _DesignBarItem(_DesignModel):
+    label: Text32
+    value: NonNegative
+
+
+class _DesignBars(_DesignModel):
+    """One value per label on a common scale from zero; ``highlight`` names the labels to stress."""
+
+    type: Literal["bars"]
+    items: Annotated[list[_DesignBarItem], Field(min_length=1, max_length=12)]
+    unit: Annotated[str, Field(max_length=12)] = ""
+    title: Text80 | None = None
+    scale_max: Positive | None = None
+    highlight: Annotated[list[Text32], Field(max_length=12)] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def _within_scale(self) -> "_DesignBars":
+        if self.scale_max is not None and any(item.value > self.scale_max for item in self.items):
+            raise ValueError("scale_max must not be smaller than a value")
+        if set(self.highlight) - {item.label for item in self.items}:
+            raise ValueError("highlight must name labels in items")
+        return self
+
+
+class _DesignLikertItem(_DesignModel):
+    label: Text80
+    counts: Annotated[list[Annotated[StrictInt, Field(ge=0)]], Field(min_length=2, max_length=5)]
+
+    @model_validator(mode="after")
+    def _answered(self) -> "_DesignLikertItem":
+        if not sum(self.counts):
+            raise ValueError("counts must hold at least one answer")
+        return self
+
+
+class _DesignLikert(_DesignModel):
+    """Survey answers as shares of each question's own total. ``counts`` follow ``scale``."""
+
+    type: Literal["likert"]
+    scale: Annotated[list[Text24], Field(min_length=2, max_length=5)]
+    items: Annotated[list[_DesignLikertItem], Field(min_length=1, max_length=12)]
+    title: Text80 | None = None
+
+    @model_validator(mode="after")
+    def _one_count_per_answer(self) -> "_DesignLikert":
+        if any(len(item.counts) != len(self.scale) for item in self.items):
+            raise ValueError("each item must have one count per scale label")
+        return self
+
+
+class _DesignPrepostItem(_DesignModel):
+    label: Text32
+    before: NonNegative
+    after: NonNegative
+
+
+class _DesignPrepost(_DesignModel):
+    """Two measurements of the same thing with the difference. It states no cause."""
+
+    type: Literal["prepost"]
+    items: Annotated[list[_DesignPrepostItem], Field(min_length=1, max_length=8)]
+    unit: Annotated[str, Field(max_length=12)] = ""
+    title: Text80 | None = None
+    before_label: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=12)] = "사전"
+    after_label: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=12)] = "사후"
+    scale_max: Positive | None = None
+
+    @model_validator(mode="after")
+    def _within_scale(self) -> "_DesignPrepost":
+        if self.scale_max is not None and any(max(item.before, item.after) > self.scale_max for item in self.items):
+            raise ValueError("scale_max must not be smaller than a value")
+        return self
+
+
 _Block = Annotated[Union[
     _DesignHeading, _DesignParagraph, _DesignBullets, _DesignTable, _DesignPageBreak,
     _DesignSummary, _DesignMetrics, _DesignSteps, _DesignGantt, _DesignBudget, _DesignComparison,
     _DesignImage, _DesignImageGrid, _DesignMatrix, _DesignSwot,
+    _DesignCallout, _DesignTimeline, _DesignBars, _DesignLikert, _DesignPrepost,
 ], Field(discriminator="type")]
 _BLOCK_ADAPTER = TypeAdapter(_Block)
 _BLOCK_LIST_ADAPTER = TypeAdapter(list[_Block])
 DESIGN_BLOCK_TYPES = (
     "heading", "paragraph", "bullets", "table", "page_break", "summary", "metrics", "steps",
     "gantt", "budget", "comparison", "image", "image_grid", "matrix", "swot",
+    "callout", "timeline", "bars", "likert", "prepost",
 )
 
 
@@ -681,6 +781,41 @@ def matrix_too_long(block: Mapping[str, Any]) -> str | None:
             name = SWOT_QUADRANTS[index][0] if block["type"] == "swot" else f"quadrants[{index}]"
             return f"{MATRIX_TOO_LONG} ({name} '{matrix['quadrants'][index]['title']}')"
     return None
+
+
+# --- bars, survey shares and before/after ----------------------------------------------------------
+BAR_LABEL_MM = 44.0
+
+
+def bar_scale_maximum(values: Sequence[Any], scale_max: Any = None) -> float:
+    """The value the longest bar stands for: *scale_max*, or the largest value rounded up."""
+    if scale_max is not None:
+        return float(scale_max)
+    largest = max((float(value) for value in values), default=0.0)
+    if largest <= 0:
+        return 1.0
+    step = 10 ** math.floor(math.log10(largest))
+    share = round(largest / step, 9)
+    return next(top for top in (1, 1.2, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10) if share <= top) * step
+
+
+def value_difference(before: Any, after: Any) -> Decimal:
+    """``after - before`` in decimal, so 3.4 - 3.1 is 0.3."""
+    return Decimal(str(after)) - Decimal(str(before))
+
+
+def answer_shares(counts: Sequence[int]) -> list[Decimal]:
+    """Each count as a percentage of their sum, one decimal, adding up to exactly 100.0.
+
+    Rounding each share alone can add up to 99.9 or 100.1; the leftover tenths go to the shares
+    that lost the most by rounding down.
+    """
+    total = sum(counts)
+    tenths = [count * 1000 // total for count in counts]
+    order = sorted(range(len(counts)), key=lambda i: (-(counts[i] * 1000 % total), i))
+    for index in order[:1000 - sum(tenths)]:
+        tenths[index] += 1
+    return [Decimal(value) / 10 for value in tenths]
 
 
 STEPS_TOO_LONG = "steps text is too long for this layout; split the block"

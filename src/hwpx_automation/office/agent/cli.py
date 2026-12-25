@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import importlib
 import json
 import re
 import sys
@@ -581,6 +582,21 @@ def _run_mutation(
     return exit_code
 
 
+#: Command -> the module whose ``main`` owns it, relative to this package.
+_DELEGATED = {
+    "render-pdf": "..rendering.cli",
+    "check-page-fit": "...page_fit",
+    "check-numbers": "...number_check",
+    "check-wording": "...wording_check",
+    "check-style": "...style_check",
+    "check-citations": "...citation_check",
+    "check-print": "...print_check",
+    "fit-new-document": "...page_fit_candidates",
+    "remove-photo-location": "...image_location_removal",
+    "render-template": "...template",
+}
+
+
 def _delegated_command(arguments: list[str], stdout: TextIO, stderr: TextIO) -> int | None:
     """Run a command owned outside the agent runtime; ``None`` when *arguments* names none.
 
@@ -589,35 +605,11 @@ def _delegated_command(arguments: list[str], stdout: TextIO, stderr: TextIO) -> 
     every other command stays free of the Hancom side and the layout estimate.
     """
 
-    if arguments[:1] == ["render-pdf"]:
-        from ..rendering.cli import main as render_main
-
-        return render_main(arguments, prog="hwpx", stdout=stdout, stderr=stderr)
-    if arguments[:1] == ["check-page-fit"]:
-        from ...page_fit import main as page_fit_main
-
-        return page_fit_main(arguments, prog="hwpx", stdout=stdout, stderr=stderr)
-    if arguments[:1] == ["check-numbers"]:
-        from ...number_check import main as number_check_main
-
-        return number_check_main(arguments, prog="hwpx", stdout=stdout, stderr=stderr)
-    if arguments[:1] == ["check-wording"]:
-        from ...wording_check import main as wording_check_main
-
-        return wording_check_main(arguments, prog="hwpx", stdout=stdout, stderr=stderr)
-    if arguments[:1] == ["check-print"]:
-        from ...print_check import main as print_check_main
-
-        return print_check_main(arguments, prog="hwpx", stdout=stdout, stderr=stderr)
-    if arguments[:1] == ["fit-new-document"]:
-        from ...page_fit_candidates import main as fit_main
-
-        return fit_main(arguments, prog="hwpx", stdout=stdout, stderr=stderr)
-    if arguments[:1] == ["render-template"]:
-        from ...template import main as template_main
-
-        return template_main(arguments, prog="hwpx", stdout=stdout, stderr=stderr)
-    return None
+    owner = _DELEGATED.get(arguments[0]) if arguments else None
+    if owner is None:
+        return None
+    module = importlib.import_module(owner, __package__)
+    return cast(int, module.main(arguments, prog="hwpx", stdout=stdout, stderr=stderr))
 
 
 def main(
