@@ -6,9 +6,11 @@ from typing import Any
 
 import pytest
 from hwpx import HwpxDocument
+from hwpx.experimental import estimate_layout
 from hwpx.form_fit import estimate_text_width
 
 from hwpx_automation.markdown import from_markdown
+from hwpx_automation.markdown._import import settle_long_tables
 from hwpx_automation.office.authoring import create_document_from_plan
 
 
@@ -113,3 +115,31 @@ def test_designed_body_breaks_between_words_and_cells_between_letters() -> None:
 
     assert breaks(_paragraph(document, "본문")) == "BREAK_WORD"
     assert breaks(document.tables.all[-1].cell(1, 0).paragraphs[0]) == "KEEP_WORD"
+
+
+def test_a_long_table_leaves_no_lone_title_or_header_at_the_foot_of_a_page() -> None:
+    whole = 0
+    for lead in range(16, 34):
+        document = _plan(*({"type": "paragraph", "text": "채우는 문단입니다."} for _ in range(lead)), _table_block(20))
+        placed = estimate_layout(document).tables[-1]
+        rows = [row for row in placed.rows if not row.repeated]
+        assert sum(row.page == rows[0].page for row in rows) >= 3, lead
+        whole += document.tables.all[-1].treat_as_char
+    assert 0 < whole < 18  # most still run across the page
+
+
+def test_short_words_stay_whole_when_not_every_word_fits() -> None:
+    header = [*MANY, "협조기관", "후속조치사항", "누적집행액"]
+    row = [*MANY_ROW, "교육지원청", "결과보고서 제출", "10,000"]
+    table = from_markdown("# 표\n\n|" + "|".join(header) + "|\n|" + "-|" * 12 + "\n|" + "|".join(row) + "|\n").tables.all[-1]
+    assert table.cell(1, 0).paragraphs[0].runs[-1].size == 9
+    for column in (0, 5):  # 번호, 대상
+        assert all(estimate_text_width(word, 9) + 1020 <= table.column_widths[column] + 1
+                   for word in f"{header[column]} {row[column]}".split())
+
+
+def test_a_table_inside_a_cell_does_not_stop_the_settling() -> None:
+    document = HwpxDocument.new()
+    document.add_table(1, 1).cell(0, 0).add_table(2, 2)
+    settle_long_tables(document)
+    assert document.tables.all[0].treat_as_char

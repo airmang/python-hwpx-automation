@@ -17,6 +17,7 @@ import argparse
 from dataclasses import dataclass
 import json
 import os
+import re
 import sys
 from typing import Any, Iterator, Sequence, TextIO
 
@@ -28,6 +29,8 @@ MAX_SQUEEZE = 5
 MAX_TAIL_CHARS = 2
 _NBSP = "\u00a0"
 _BIND_ROUNDS = 3
+#: ``11월 3일``, ``2026년 11월 3일``: 묶음 빈칸으로 바꾸는 엔진 규칙은 점으로 적은 날짜만 안다.
+_MONTH_DAY = re.compile(r"(?<!\d)(?:\d{4}년[ \u00a0])?\d{1,2}월[ \u00a0]\d{1,2}일")
 
 
 @dataclass(frozen=True)
@@ -75,13 +78,15 @@ def _placed(document: Any) -> Iterator[tuple[tuple[int, int], Any, list[str]]]:
 
 
 def _kept(text: str) -> str:
-    """묶을 자리를 묶음 빈칸으로 바꾼 글. python-hwpx 7.4부터 있다. 없으면 묶지 않는다."""
+    """묶을 자리를 묶음 빈칸으로 바꾼 글. 점으로 적은 날짜와 숫자·단위는 python-hwpx 7.4부터 묶는다."""
 
     try:
         from hwpx.experimental import keep_together
     except ImportError:
-        return text
-    return keep_together(text)
+        pass
+    else:
+        text = keep_together(text)
+    return _MONTH_DAY.sub(lambda found: found.group().replace(" ", _NBSP), text)
 
 
 def _split_spaces(text: str, lines: Sequence[str]) -> list[int]:

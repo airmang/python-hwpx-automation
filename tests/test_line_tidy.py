@@ -115,3 +115,8 @@ def test_command_writes_a_copy_and_never_the_source(tmp_path: Path) -> None:
     assert main([str(source), "--out", str(output)], stdout=io.StringIO(), stderr=io.StringIO()) == 2  # already there
     assert main([str(tmp_path / "none.hwpx"), "--out", str(tmp_path / "x.hwpx")],
                 stdout=io.StringIO(), stderr=io.StringIO()) == 2
+
+
+def test_a_month_and_its_day_are_one_date() -> None:
+    kept = line_tidy._kept("2026년 11월 3일 3시, 12개월 3일")
+    assert f"2026년{NBSP}11월{NBSP}3일 3시" in kept and "12개월 3일" in kept

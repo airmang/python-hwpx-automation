@@ -1840,6 +1840,49 @@ def flow_long_table(table: Any) -> None:
         table.set_treat_as_char(False)
 
 
+#: A table that shows fewer rows than this at the foot of a page, header row included, moves whole.
+_LEAST_ROWS_AT_FOOT = 3
+
+
+def settle_long_tables(document: HwpxDocument) -> None:
+    """Move a table made to run across pages (:func:`flow_long_table`) whole when it would leave only its
+    title or its first row or two at the foot of a page.
+
+    What fits on the page is the layout estimate's. A table taller than a page keeps running."""
+
+    from hwpx.experimental import estimate_layout
+
+    try:
+        layout = estimate_layout(document)
+    except Exception:  # noqa: BLE001 - a document the estimate cannot follow is left as it was written
+        return
+    pages: dict[tuple[int, int], int] = {}
+    for paragraph in layout.paragraphs:
+        if paragraph.lines:
+            pages[paragraph.section, paragraph.paragraph] = paragraph.lines[0].position.page
+    for placed in layout.tables:
+        section = document.sections[placed.section]
+        tables = section.paragraphs[placed.paragraph].tables
+        if placed.table or not tables:  # in a cell or a shape: the estimate counts nested tables too
+            continue
+        table = tables[0]
+        rows = [row for row in placed.rows if not row.repeated]
+        if table.treat_as_char or not rows:
+            continue
+        first = rows[0].page
+        at_foot = sum(row.page == first for row in rows)
+        title = placed.paragraph - 1
+        alone = title >= 0 and section.paragraphs[title].keep_with_next and pages.get((placed.section, title), first) < first
+        if not alone and (at_foot == len(rows) or at_foot >= _LEAST_ROWS_AT_FOOT):
+            continue
+        page, margins = section.properties.page_size, section.properties.page_margins
+        drawn_height = (page.height if page.orientation == "WIDELY" else page.width) or 0
+        body_height = drawn_height - (margins.top or 0) - (margins.bottom or 0)
+        body_height -= (margins.header or 0) + (margins.footer or 0)
+        if sum(row.height for row in rows) < body_height * 0.9:  # its title goes along
+            table.set_treat_as_char(True)
+
+
 def repeat_header_row(table: Any, cols: int) -> None:
     """Make the first row of *table* (*cols* columns wide) its header row, which Hancom draws again
     at the top of each page a long table runs onto, as the table look's header row is
@@ -2209,6 +2252,18 @@ def _longest_words(rows: list[list[str]], cols: int, font_pt: float) -> list[flo
     ]
 
 
+def _capped(widths: list[float], total: float) -> list[float]:
+    """*widths* with the widest cut to one common width so that they add up to *total*."""
+
+    left, cap = float(total), 0.0
+    for at, width in enumerate(sorted(widths)):
+        cap = left / (len(widths) - at)
+        if width >= cap:
+            break
+        left -= width
+    return [min(width, cap) for width in widths]
+
+
 def _many_column_fit(
     rows: list[list[str]], cols: int, font_pt: float, table_width: int
 ) -> tuple[list[float], float]:
@@ -2225,8 +2280,8 @@ def _many_column_fit(
     while sum(words) > table_width and size > MIN_TABLE_SIZE_PT:
         size = max(MIN_TABLE_SIZE_PT, size - 0.5)
         words = _longest_words(rows, cols, size)
-    if sum(words) >= table_width:
-        return words, size  # shares in proportion: every column gives way alike
+    if sum(words) >= table_width:  # only the widest columns give way, down to one width; the narrow stay whole
+        return _capped(words, table_width), size
     needs = [max(need, word) for need, word in zip(_column_needs(rows, cols, size)[0], words)]
     lacking = [need - word for need, word in zip(needs, words)]
     spare = table_width - sum(words)
@@ -2404,4 +2459,5 @@ def from_markdown(
     if resolved.page_number:
         side = resolved.page_number_side
         document.page.set_page_number(prefix=f"{side} " if side else "", suffix=f" {side}" if side else "")
+    settle_long_tables(document)
     return document

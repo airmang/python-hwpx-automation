@@ -1710,11 +1710,13 @@ def create_document_from_plan(
 
 
 def _tidied(document: HwpxDocument) -> HwpxDocument:
-    """A new document's line ends: dates and amounts unbroken, no last line of a character or two."""
+    """A new document's line ends (:func:`hwpx_automation.line_tidy.tidy_lines`) and tables at the foot of a page."""
 
     from ...line_tidy import tidy_lines
+    from ...markdown._import import settle_long_tables
 
     tidy_lines(document)
+    settle_long_tables(document)
     return document
 
 
