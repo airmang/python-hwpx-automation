@@ -123,7 +123,7 @@ def test_a_long_table_leaves_no_lone_title_or_header_at_the_foot_of_a_page() -> 
         document = _plan(*({"type": "paragraph", "text": "채우는 문단입니다."} for _ in range(lead)), _table_block(20))
         placed = estimate_layout(document).tables[-1]
         rows = [row for row in placed.rows if not row.repeated]
-        assert sum(row.page == rows[0].page for row in rows) >= 3, lead
+        assert sum(row.page == rows[0].page for row in rows) >= 2, lead
         whole += document.tables.all[-1].treat_as_char
     assert 0 < whole < 18  # most still run across the page
 

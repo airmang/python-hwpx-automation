@@ -1840,13 +1840,14 @@ def flow_long_table(table: Any) -> None:
         table.set_treat_as_char(False)
 
 
-#: A table that shows fewer rows than this at the foot of a page, header row included, moves whole.
-_LEAST_ROWS_AT_FOOT = 3
+#: A table that shows fewer rows than this at the foot of a page, header row included, moves whole. One row
+#: under the header is enough: asking for more left up to 49 mm of the page blank in Hancom 2024.
+_LEAST_ROWS_AT_FOOT = 2
 
 
 def settle_long_tables(document: HwpxDocument) -> None:
     """Move a table made to run across pages (:func:`flow_long_table`) whole when it would leave only its
-    title or its first row or two at the foot of a page.
+    title or its header row at the foot of a page.
 
     What fits on the page is the layout estimate's. A table taller than a page keeps running."""
 
@@ -1879,7 +1880,7 @@ def settle_long_tables(document: HwpxDocument) -> None:
         drawn_height = (page.height if page.orientation == "WIDELY" else page.width) or 0
         body_height = drawn_height - (margins.top or 0) - (margins.bottom or 0)
         body_height -= (margins.header or 0) + (margins.footer or 0)
-        if sum(row.height for row in rows) < body_height * 0.9:  # its title goes along
+        if sum((row.height or 0) for row in rows) < body_height * 0.9:  # its title goes along
             table.set_treat_as_char(True)
 
 
