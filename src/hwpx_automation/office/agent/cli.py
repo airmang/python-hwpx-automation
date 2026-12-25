@@ -593,6 +593,7 @@ _DELEGATED = {
     "check-print": "...print_check",
     "fit-new-document": "...page_fit_candidates",
     "remove-photo-location": "...image_location_removal",
+    "tidy-lines": "...line_tidy",
     "render-template": "...template",
 }
 

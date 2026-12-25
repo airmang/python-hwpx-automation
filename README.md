@@ -249,6 +249,7 @@ python-hwpx 7.0에서 이 패키지로 옮겨 온 기능은 아래에 있습니�
 | 서식 규칙 검사(명령 `hwpx-check-format`) | `hwpx_automation.format_rules` |
 | 쪽 맞춤 점검(명령 `hwpx check-page-fit`, [안내](https://github.com/airmang/python-hwpx-automation/blob/main/docs/page-fit.md)) | `hwpx_automation.page_fit` |
 | 새로 만든 문서의 쪽 맞춤 후보 비교(명령 `hwpx fit-new-document`, [안내](https://github.com/airmang/python-hwpx-automation/blob/main/docs/page-fit-candidates.md)) | `hwpx_automation.page_fit_candidates` |
+| 새로 만든 문서의 줄 끝 다듬기(명령 `hwpx tidy-lines`, [안내](https://github.com/airmang/python-hwpx-automation/blob/main/docs/line-tidy.md)) | `hwpx_automation.line_tidy` |
 | 적힌 합계와 인원·비율 검산(명령 `hwpx check-numbers`, [안내](https://github.com/airmang/python-hwpx-automation/blob/main/docs/number-check.md)) | `hwpx_automation.number_check` |
 | 확정 문구 보존과 용어 혼용 점검(명령 `hwpx check-wording`, [안내](https://github.com/airmang/python-hwpx-automation/blob/main/docs/wording-check.md)) | `hwpx_automation.wording_check` |
 | 번역투·이중 피동·긴 문장·섞인 끝맺음 점검(명령 `hwpx check-style`, [안내](https://github.com/airmang/python-hwpx-automation/blob/main/docs/style-check.md)) | `hwpx_automation.style_check` |

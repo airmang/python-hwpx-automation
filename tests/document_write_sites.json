@@ -76,6 +76,14 @@
       "reason": "the copied package is built in memory; remove_image_locations publishes it with publish_document_bytes"
     },
     {
+      "file": "src/hwpx_automation/line_tidy.py",
+      "function": "tidy_new_document",
+      "call": ".to_bytes",
+      "count": 1,
+      "class": "in-memory",
+      "reason": "the tidied copy is serialized in memory and published with publish_document_bytes"
+    },
+    {
       "file": "src/hwpx_automation/mail_merge.py",
       "function": "merge_template_rows",
       "call": ".save",

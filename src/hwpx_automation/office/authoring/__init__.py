@@ -1709,6 +1709,15 @@ def create_document_from_plan(
     return _create_document_from_plan(plan, preset=preset, notices=None)
 
 
+def _tidied(document: HwpxDocument) -> HwpxDocument:
+    """A new document's line ends: dates and amounts unbroken, no last line of a character or two."""
+
+    from ...line_tidy import tidy_lines
+
+    tidy_lines(document)
+    return document
+
+
 def _create_validated_designed_report(
     plan: Mapping[str, Any] | DocumentPlan,
     preset: str | DocumentStylePreset | None,
@@ -1746,19 +1755,19 @@ def _create_document_from_plan(
         isinstance(plan, DocumentPlan) and plan.design is not None
     )
     if has_design:
-        return _create_validated_designed_report(plan, preset)
+        return _tidied(_create_validated_designed_report(plan, preset))
 
     if isinstance(plan, Mapping):
         profile_id = _resolve_design_profile(plan)
         looked = _write_in_named_look(plan, profile_id, notices)
         if looked is not None:
-            return looked
+            return _tidied(looked)
         if profile_id is not None:
             return _compose_from_profile(plan, profile_id, notices)
 
     normalized = normalize_document_plan(plan)
     if normalized.builder_document is not None:
-        return normalized.builder_document.lower()
+        return _tidied(normalized.builder_document.lower())
     style_preset = (
         preset
         if isinstance(preset, DocumentStylePreset)
@@ -1816,13 +1825,14 @@ def _create_document_from_plan(
             after_pt=4,
             bottom_border=style_preset.heading_rule,
             border_color=style_preset.rule_color,
+            keep_with_next=True,
         )
         _add_key_value_table(document, normalized.metadata, tokens)
 
     for block in builder_document.sections[0].children:
         _render_block(document, block, tokens, style_preset=style_preset)
 
-    return document
+    return _tidied(document)
 
 
 def _write_in_named_look(
@@ -3319,6 +3329,7 @@ def _format_para(
     after_pt: float | None = None,
     bottom_border: bool = False,
     border_color: str = "#BFBFBF",
+    keep_with_next: bool = False,
 ) -> None:
     """Apply breathing-room paragraph spacing to a freshly added paragraph.
 
@@ -3339,6 +3350,8 @@ def _format_para(
     if bottom_border:
         kwargs["bottom_border"] = True
         kwargs["border_color"] = border_color
+    if keep_with_next:
+        kwargs["keep_with_next"] = True
     if not kwargs:
         return
     try:
@@ -3408,6 +3421,7 @@ def _render_heading(
         after_pt=4,
         bottom_border=style_preset.heading_rule,
         border_color=style_preset.rule_color,
+        keep_with_next=True,  # a heading never stands alone at the foot of a page
     )
 
 
@@ -3438,6 +3452,7 @@ def _render_block(
                 after_pt=4,
                 bottom_border=style == "heading" and style_preset.heading_rule,
                 border_color=style_preset.rule_color,
+                keep_with_next=style == "heading",
             )
             return
         paragraph = document.add_paragraph(
@@ -3452,6 +3467,7 @@ def _render_block(
             after_pt=4,
             bottom_border=style == "heading" and style_preset.heading_rule,
             border_color=style_preset.rule_color,
+            keep_with_next=style == "heading",
         )
         return
     if isinstance(block, BuilderBullet):
@@ -3626,9 +3642,9 @@ def _add_given_look_table(
         header_fill=table_node.header_shading or _TABLE_HEADER_FILL,
         header_rows=1 if table_node.header else 0,
     )
-    if table_node.header and len(rows) > 1:
-        from ...markdown._import import repeat_header_row
+    from ...markdown._import import flow_long_table, repeat_header_row
 
+    if table_node.header and len(rows) > 1:
         repeat_header_row(table, column_count)  # the header row again on each page, as the look's
     if isinstance(table_node, _PlanTable) and table_node.cell_styles:
         _apply_plan_cell_styles(
@@ -3638,7 +3654,7 @@ def _add_given_look_table(
             row_offset=row_offset,
             base_char_pr_id=tokens["table_cell"],
         )
-    _flow_oversized_authored_table(table)
+    flow_long_table(table)
 
 
 def _given_look_table_rules(table_node: BuilderTable, table: Any, rows: list[list[Any]]) -> None:
@@ -3674,7 +3690,7 @@ def _look_table(
     (:func:`hwpx_automation.markdown._import.draw_table`, the report look's), its text in the
     document's own table character shapes."""
 
-    from ...markdown._import import draw_table
+    from ...markdown._import import draw_table, flow_long_table
 
     cols = max(len(row) for row in rows)
     table = document.add_table(len(rows), cols, width=_DEFAULT_TABLE_WIDTH, char_pr_id_ref=tokens["table_cell"])
@@ -3684,7 +3700,7 @@ def _look_table(
         paragraph.add_run(text, char_pr_id_ref=tokens["table_header"] if bold else tokens["table_cell"])
 
     draw_table(document, table, rows, header=header, aligns=aligns, style="report", write=write)
-    _flow_oversized_authored_table(table)
+    flow_long_table(table)
     return table
 
 
@@ -3713,20 +3729,6 @@ def _apply_plan_cell_styles(
             for paragraph in cell.paragraphs:
                 paragraph.char_pr_id_ref = char_pr_id
     table.mark_dirty()
-
-
-def _flow_oversized_authored_table(table: Any) -> None:
-    """Let a newly authored table taller than the page body continue on later pages."""
-    section = table.paragraph.section
-    page = section.properties.page_size
-    margins = section.properties.page_margins
-    # Hancom turns every page but landscape="WIDELY", so a landscape page's
-    # drawn height is its stored width.
-    drawn_height = (page.height if page.orientation == "WIDELY" else page.width) or 0
-    # python-hwpx 7.0 reads an unwritten margin as None; 6.x read it as 0.
-    body_height = drawn_height - (margins.top or 0) - (margins.bottom or 0)
-    if body_height > 0 and table.height > body_height:
-        table.set_treat_as_char(False)
 
 
 def _set_table_cell_text(

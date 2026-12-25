@@ -70,10 +70,11 @@ def test_public_module_manifest_freezes_the_complete_shipped_source_surface() ->
     # 231: style_check (wording worth another look in a finished document).
     # 232: citation_check (citations against the list of references).
     # 233: image_location_removal (a copy without the pictures' location tags).
-    assert manifest["basePublicModuleCount"] == len(base_modules) == 233
+    # 234: line_tidy (line ends of a newly made document).
+    assert manifest["basePublicModuleCount"] == len(base_modules) == 234
     assert manifest["mcpAdapterModuleCount"] == len(adapter_modules) == 4
     assert manifest["frameworkAdapterModuleCount"] == len(framework_modules) == 2
-    assert manifest["moduleCount"] == len(all_modules) == 239
+    assert manifest["moduleCount"] == len(all_modules) == 240
     assert manifest["basePublicModuleSha256"] == _digest(base_modules)
     assert manifest["mcpAdapterModuleSha256"] == _digest(adapter_modules)
     assert manifest["frameworkAdapterModuleSha256"] == _digest(framework_modules)
@@ -116,7 +117,7 @@ modules = manifest["basePublicModules"]
 digest = hashlib.sha256(
     ("\n".join(sorted(modules)) + "\n").encode()
 ).hexdigest()
-assert len(modules) == manifest["basePublicModuleCount"] == 233
+assert len(modules) == manifest["basePublicModuleCount"] == 234
 assert digest == manifest["basePublicModuleSha256"]
 for module in modules:
     importlib.import_module(module)
