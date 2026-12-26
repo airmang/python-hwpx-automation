@@ -1732,6 +1732,7 @@ class _Writer:
             ),
             border=self.border_id,
         )
+        flow_long_table(table)
 
 
 Write = Callable[["HwpxOxmlParagraph", str, bool, "float | None", "str | None"], None]
@@ -1799,7 +1800,11 @@ def draw_table(
                 aligned.setdefault(align, []).append(cell.paragraphs[0])
     if resolved.table_fit_columns and cols > 1:
         total = sum(table.cell(0, col_index).width for col_index in range(cols))
-        table.set_column_widths(_column_weights(grid, cols, size or _BASE_SIZE_PT, total))
+        weights, fitted = _many_column_fit(grid, cols, size or _BASE_SIZE_PT, total)
+        table.set_column_widths(weights)
+        if fitted < (size or _BASE_SIZE_PT):
+            size = fitted
+            _set_table_text_size(doc, table, fitted)
     if resolved.table_align == "auto":
         widths = [table.cell(0, col_index).width for col_index in range(cols)]
         by_column = _body_aligns(block, cols, size or _BASE_SIZE_PT, widths)
@@ -1815,6 +1820,68 @@ def draw_table(
         table.set_row_heights([round(resolved.table_row_height_mm * _HWPUNIT_PER_MM)] * len(grid))
     if header and len(grid) > 1:
         repeat_header_row(table, cols)
+
+
+def flow_long_table(table: Any) -> None:
+    """Let a new table taller than a third of the page body run across pages.
+
+    A table set as a character is never split: it moves to the next page whole, which leaves the
+    page before it blank, and one taller than the page is cut off. A shorter one stays whole."""
+
+    section = table.paragraph.section
+    page = section.properties.page_size
+    margins = section.properties.page_margins
+    # Hancom turns every page but landscape="WIDELY", so a landscape page's
+    # drawn height is its stored width.
+    drawn_height = (page.height if page.orientation == "WIDELY" else page.width) or 0
+    # python-hwpx 7.0 reads an unwritten margin as None; 6.x read it as 0.
+    body_height = drawn_height - (margins.top or 0) - (margins.bottom or 0)
+    if body_height > 0 and table.height * 3 > body_height:
+        table.set_treat_as_char(False)
+
+
+#: A table that shows fewer rows than this at the foot of a page, header row included, moves whole. One row
+#: under the header is enough: asking for more left up to 49 mm of the page blank in Hancom 2024.
+_LEAST_ROWS_AT_FOOT = 2
+
+
+def settle_long_tables(document: HwpxDocument) -> None:
+    """Move a table made to run across pages (:func:`flow_long_table`) whole when it would leave only its
+    title or its header row at the foot of a page.
+
+    What fits on the page is the layout estimate's. A table taller than a page keeps running."""
+
+    from hwpx.experimental import estimate_layout
+
+    try:
+        layout = estimate_layout(document)
+    except Exception:  # noqa: BLE001 - a document the estimate cannot follow is left as it was written
+        return
+    pages: dict[tuple[int, int], int] = {}
+    for paragraph in layout.paragraphs:
+        if paragraph.lines:
+            pages[paragraph.section, paragraph.paragraph] = paragraph.lines[0].position.page
+    for placed in layout.tables:
+        section = document.sections[placed.section]
+        tables = section.paragraphs[placed.paragraph].tables
+        if placed.table or not tables:  # in a cell or a shape: the estimate counts nested tables too
+            continue
+        table = tables[0]
+        rows = [row for row in placed.rows if not row.repeated]
+        if table.treat_as_char or not rows:
+            continue
+        first = rows[0].page
+        at_foot = sum(row.page == first for row in rows)
+        title = placed.paragraph - 1
+        alone = title >= 0 and section.paragraphs[title].keep_with_next and pages.get((placed.section, title), first) < first
+        if not alone and (at_foot == len(rows) or at_foot >= _LEAST_ROWS_AT_FOOT):
+            continue
+        page, margins = section.properties.page_size, section.properties.page_margins
+        drawn_height = (page.height if page.orientation == "WIDELY" else page.width) or 0
+        body_height = drawn_height - (margins.top or 0) - (margins.bottom or 0)
+        body_height -= (margins.header or 0) + (margins.footer or 0)
+        if sum((row.height or 0) for row in rows) < body_height * 0.9:  # its title goes along
+            table.set_treat_as_char(True)
 
 
 def repeat_header_row(table: Any, cols: int) -> None:
@@ -2164,6 +2231,73 @@ def _column_weights(rows: list[list[str]], cols: int, font_pt: float, table_widt
     return [min(need, level) for need in needs]
 
 
+#: From this many columns on, a table that does not fit gives each column its longest word first.
+MANY_COLUMNS = 6
+#: The least text size a table of many columns is brought down to.
+MIN_TABLE_SIZE_PT = 9.0
+
+
+def _longest_words(rows: list[list[str]], cols: int, font_pt: float) -> list[float]:
+    """The width each column needs so that no word in it is broken, cell padding included."""
+
+    from hwpx.form_fit import estimate_text_width
+
+    return [
+        max(
+            (estimate_text_width(word, font_pt)
+             for row in rows if col_index < len(row)
+             for word in _plain_cell(row[col_index]).split()),
+            default=0.0,
+        ) + _CELL_SIDE_PADDING
+        for col_index in range(cols)
+    ]
+
+
+def _capped(widths: list[float], total: float) -> list[float]:
+    """*widths* with the widest cut to one common width so that they add up to *total*."""
+
+    left, cap = float(total), 0.0
+    for at, width in enumerate(sorted(widths)):
+        cap = left / (len(widths) - at)
+        if width >= cap:
+            break
+        left -= width
+    return [min(width, cap) for width in widths]
+
+
+def _many_column_fit(
+    rows: list[list[str]], cols: int, font_pt: float, table_width: int
+) -> tuple[list[float], float]:
+    """:func:`_column_weights` and the text size to go with them.
+
+    A table of :data:`MANY_COLUMNS` columns or more whose lines do not fit gives each column the width
+    of its longest word first and shares the rest by what the columns still need. When even the words do
+    not fit, its text goes down by half a point at a time to :data:`MIN_TABLE_SIZE_PT`."""
+
+    if cols < MANY_COLUMNS or sum(_column_needs(rows, cols, font_pt)[0]) <= table_width:
+        return _column_weights(rows, cols, font_pt, table_width), font_pt
+    size = font_pt
+    words = _longest_words(rows, cols, size)
+    while sum(words) > table_width and size > MIN_TABLE_SIZE_PT:
+        size = max(MIN_TABLE_SIZE_PT, size - 0.5)
+        words = _longest_words(rows, cols, size)
+    if sum(words) >= table_width:  # only the widest columns give way, down to one width; the narrow stay whole
+        return _capped(words, table_width), size
+    needs = [max(need, word) for need, word in zip(_column_needs(rows, cols, size)[0], words)]
+    lacking = [need - word for need, word in zip(needs, words)]
+    spare = table_width - sum(words)
+    share = min(1.0, spare / sum(lacking)) if sum(lacking) else 0.0
+    return [word + lack * share for word, lack in zip(words, lacking)], size
+
+
+def _set_table_text_size(doc: HwpxDocument, table: Any, size: float) -> None:
+    for row in table.rows:
+        for cell in row.cells:
+            for paragraph in cell.paragraphs:
+                for run in paragraph.runs:
+                    run.char_pr_id_ref = doc.styles.ensure_run(base_char_pr_id_ref=run.char_pr_id_ref, size=size)
+
+
 def _check_markdown(markdown: object, caller: str) -> None:
     if not isinstance(markdown, str):
         from hwpx.errors import HwpxTypeError
@@ -2326,4 +2460,5 @@ def from_markdown(
     if resolved.page_number:
         side = resolved.page_number_side
         document.page.set_page_number(prefix=f"{side} " if side else "", suffix=f" {side}" if side else "")
+    settle_long_tables(document)
     return document

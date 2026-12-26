@@ -475,6 +475,7 @@ class Heading:
         )
         if style_id is not None:
             paragraph.style_id_ref = style_id
+        paragraph.keep_with_next = True  # a heading never stands alone at the foot of a page
 
 
 @dataclass(frozen=True)
@@ -564,7 +565,7 @@ class Table:
         )
         if not self.header_shading and not self.column_widths and not self.merges:
             # No look of its own: the one table look new documents share (the report look's, 8.0).
-            from hwpx_automation.markdown._import import document_font_writer, draw_table
+            from hwpx_automation.markdown._import import document_font_writer, draw_table, flow_long_table
 
             draw_table(
                 document,
@@ -574,6 +575,7 @@ class Table:
                 style="report",
                 write=document_font_writer(document),
             )
+            flow_long_table(table)
             return
         for row_index, row in enumerate(table_rows):
             for col_index, value in enumerate(row):
@@ -590,6 +592,9 @@ class Table:
             table,
             [[_computed_text(str(value)) for value in row] for row in table_rows],
         )
+        from hwpx_automation.markdown._import import flow_long_table
+
+        flow_long_table(table)
 
     def _finish_given_look(self, document: HwpxDocument, table: Any, rows: list[list[str]]) -> None:
         """What a table with a look of its own (header shading, column widths or merged cells) gets
@@ -754,7 +759,7 @@ class Image:
                 self.path, self.image_format
             )
         validate_image_bytes(image_data, image_format)
-        document.add_picture(
+        picture = document.add_picture(
             image_data,
             image_format,
             width_mm=self.width_mm,
@@ -762,6 +767,7 @@ class Image:
             section=section_index,
         )
         if self.caption:
+            picture.paragraph.keep_with_next = True  # the caption stays on the picture's page
             document.add_paragraph(_computed_text(self.caption), section=section_index, inherit_style=False)
 
 

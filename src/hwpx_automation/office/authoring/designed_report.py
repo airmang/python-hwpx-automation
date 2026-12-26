@@ -17,14 +17,18 @@ from hwpx.objects import CellMargins, LineSpacing, LineSpacingType
 
 from ...upstream import date_new_document, request_seed
 from .report_design import (
-    REPORT_WIDTH_MM, STEPS_GAP_MM, STEPS_MAX_HEIGHT_MM, STEPS_TOO_LONG,
-    IMAGE_CAPTION_PT, IMAGE_GAP_MM, DesignOptions, estimate_lines as _lines, get_font_pack, get_palette,
+    BAR_LABEL_MM, REPORT_WIDTH_MM, STEPS_GAP_MM, STEPS_MAX_HEIGHT_MM, STEPS_TOO_LONG,
+    IMAGE_CAPTION_PT, IMAGE_GAP_MM, DesignOptions, answer_shares, bar_scale_maximum, estimate_lines as _lines, get_font_pack, get_palette,
     image_grid_geometry, image_grid_items, load_design_image, matrix_from_block, matrix_geometry,
     matrix_too_long, steps_geometry, table_cell_text, table_column_widths, table_row_heights,
-    table_row_too_tall,
+    table_row_too_tall, value_difference,
 )
 
 __all__ = ["create_designed_report"]
+
+#: A table up to this height moves to the next page whole. A taller one breaks between its rows:
+#: kept whole it could leave a third of the page or more blank above it.
+KEEP_WHOLE_MM = 80.0
 
 
 def _mm(value: float) -> int:
@@ -58,6 +62,7 @@ class _Report:
         self._pending_break = False
         self._section = 0
         self._page = 1
+        self._gap = 0.0  # a gap below a block, written only when something follows it
 
     def char(self, *, size=11.0, role="body", color=None, bold=False):
         font = getattr(self.fonts, role)
@@ -70,11 +75,11 @@ class _Report:
         return self._char_cache[key]
 
     def para(self, *, leading: float | None = 17.0, after=0, before=0, align="LEFT", keep=False,
-             left_mm=0, hanging_mm=0):
+             left_mm=0, hanging_mm=0, words=False):
         # leading=None: a paragraph that carries a table or drawing object. Hancom
         # does not grow a FIXED line around an inline object, so the next text
         # would be drawn over it; a PERCENT line takes the object's height.
-        key = (leading, after, before, align, keep, left_mm, hanging_mm)
+        key = (leading, after, before, align, keep, left_mm, hanging_mm, words)
         spacing = (LineSpacing(LineSpacingType.PERCENT, 100) if leading is None
                    else LineSpacing(LineSpacingType.FIXED, round(leading * 100)))
         if key not in self._para_cache:
@@ -86,7 +91,10 @@ class _Report:
                 line_spacing=spacing,
                 break_setting={"keep_with_next": keep, "keep_lines": keep,
                                "widow_orphan": True, "break_latin_word": "KEEP_WORD",
-                               "break_non_latin_word": "KEEP_WORD"},
+                               # Hancom breaks a line between any two Korean letters under
+                               # KEEP_WORD and only between words under BREAK_WORD. Body text keeps
+                               # its words whole; a narrow cell uses all of its width.
+                               "break_non_latin_word": "BREAK_WORD" if words else "KEEP_WORD"},
             )
         return self._para_cache[key]
 
@@ -94,9 +102,12 @@ class _Report:
              color=None, bold=False, leading=None, after=0, before=0,
              align="LEFT", keep=False, left_mm=0, hanging_mm=0, host=False):
         parent = self.doc if parent is None else parent
+        if parent is self.doc:
+            self.flush_gap()
         cid = self.char(size=size, role=role, color=color, bold=bold)
         pid = self.para(leading=None if host else leading or size * 1.55, after=after, before=before,
-                        align=align, keep=keep, left_mm=left_mm, hanging_mm=hanging_mm)
+                        align=align, keep=keep, left_mm=left_mm, hanging_mm=hanging_mm,
+                        words=parent is self.doc)
         if first:
             p = parent.paragraphs[0]
             p.clear_text()
@@ -118,7 +129,14 @@ class _Report:
         self.text("", size=1, leading=1)
 
     def space(self, mm):
-        self.text("", size=1, leading=mm * 72 / 25.4)
+        """Leave *mm* below the block. A gap that nothing follows on the page is dropped:
+        on a full page it alone would run over and leave an empty page."""
+        self._gap += mm
+
+    def flush_gap(self):
+        mm, self._gap = self._gap, 0.0
+        if mm and not self._pending_break:
+            self.text("", size=1, leading=mm * 72 / 25.4)
 
     def fill(self, color=None, *, bottom=False, top=False, left=False, grid=False):
         key = (color, bottom, top, left, grid)
@@ -146,12 +164,15 @@ class _Report:
         if after_mm:
             self.space(after_mm)
 
-    def grid(self, widths, heights, *, repeat=False):
-        p = self.text("", size=1, host=True)
+    def grid(self, widths, heights, *, repeat=False, flow=False, keep=False):
+        """A table. *keep* holds it on the page of the note below it. *flow* lets a table taller
+        than ``KEEP_WHOLE_MM`` break between rows, so it does not leave most of a page blank."""
+        flow = flow and sum(heights) > KEEP_WHOLE_MM
+        p = self.text("", size=1, host=True, keep=keep and not flow)
         table = p.add_table(
             len(heights), len(widths), width=_mm(sum(widths)), height=_mm(sum(heights)),
             border_fill_id_ref=self.fill(), char_pr_id_ref=self.char(size=1, role="table"),
-            in_margins=CellMargins(0, 0, 0, 0), treat_as_char=True, page_split="CELL",
+            in_margins=CellMargins(0, 0, 0, 0), treat_as_char=not flow, page_split="CELL",
         )
         table.set_column_widths(widths)
         table.set_row_heights([_mm(height) for height in heights])
@@ -259,7 +280,7 @@ class _Report:
         if too_tall is not None:
             raise ValueError(too_tall)
         heights = table_row_heights(header, rows, widths)
-        table = self.grid(widths, heights, repeat=True)
+        table = self.grid(widths, heights, repeat=True, flow=True)
         for i, label in enumerate(header):
             self.cell(table.cell(0, i), label, size=9.3, bold=True,
                       color=self.colors.primary, fill=self.colors.surface,
@@ -381,12 +402,12 @@ class _Report:
     def gantt(self, block):
         rows = block["rows"]
         if block.get("title"):
-            self.text(block["title"], size=9, role="caption", color=self.colors.muted, after=4)
+            self.text(block["title"], size=9, role="caption", color=self.colors.muted, after=4, keep=True)
         label_width = 41.0
         width = (self.WIDTH - label_width) / 12
         heights = [6.5, 7.0] + [max(9.5, 3 + _lines(row["label"], label_width - 4, 8.8) * 4.7)
                                        for row in rows]
-        table = self.grid([label_width] + [width] * 12, heights)
+        table = self.grid([label_width] + [width] * 12, heights, keep=True)
         table.merge_cells(0, 0, 1, 0)
         self.cell(table.cell(0, 0), f"{block['year']}년 추진 과제", size=8.7, bold=True,
                   color=self.colors.primary, fill=self.colors.surface, top=True, bottom=True)
@@ -419,8 +440,9 @@ class _Report:
         if spent_mode and not all("spent" in item for item in items):
             raise ValueError("budget.spent must be present on every item or on none")
         if block.get("title"):
-            self.text(block["title"], size=9.5, role="caption", color=self.colors.muted, after=3)
-        self.text("단위: 만 원", size=8, role="caption", color=self.colors.muted, align="RIGHT", after=3)
+            self.text(block["title"], size=9.5, role="caption", color=self.colors.muted, after=3, keep=True)
+        self.text("단위: 만 원", size=8, role="caption", color=self.colors.muted, align="RIGHT", after=3,
+                  keep=True)
         total = sum(Decimal(str(item["planned"])) for item in items)
         spent = sum(Decimal(str(item.get("spent", 0))) for item in items)
         rows = []
@@ -434,7 +456,7 @@ class _Report:
         rows.append(["합계", "", _number(total / 10000)] + ([_number(spent / 10000)] if spent_mode else []))
         heights = [8] + [max(8.5, 3 + max(_lines(str(value), widths[c] - 4, 9.2)
                                                 for c, value in enumerate(row)) * 4.8) for row in rows]
-        table = self.grid(widths, heights, repeat=True)
+        table = self.grid(widths, heights, repeat=True, flow=True, keep=spent_mode)
         for c, value in enumerate(header):
             self.cell(table.cell(0, c), value, size=9.2, bold=True, top=True, bottom=True,
                       color=self.colors.primary, fill=self.colors.surface, align="RIGHT" if c >= 2 else "LEFT")
@@ -454,6 +476,20 @@ class _Report:
         else:
             self.space(2)
 
+    def bar(self, paragraph, width, color, *, height=3.3):
+        """One filled rectangle that sits in *paragraph* like a character."""
+        shape = self.doc.shapes.add_rectangle(
+            width=max(1, _mm(width)), height=_mm(height), paragraph=paragraph,
+            line_color=color, line_width_mm=0, fill_color=color,
+        )
+        shape.set_out_margins(left=0, right=0, top=0, bottom=0)
+        shape.numbering_type = "NONE"
+
+    def block_title(self, block):
+        if block.get("title"):
+            self.text(block["title"], size=10, role="title", bold=True,
+                      color=self.colors.primary, leading=15, before=5, after=4, keep=True)
+
     def comparison(self, block):
         items = block["items"]
         before_label = str(block.get("target_label", "목표"))
@@ -462,11 +498,11 @@ class _Report:
             self.text(block["title"], size=10, role="title", bold=True,
                       color=self.colors.primary, leading=15, after=4, keep=True)
         self.text(f"{before_label}: 연한색   {after_label}: 진한색    |    단위: {block.get('unit', '')}",
-                  size=8, role="caption", color=self.colors.muted, leading=12, after=4)
+                  size=8, role="caption", color=self.colors.muted, leading=12, after=4, keep=True)
         maximum = max(float(item[key]) for item in items for key in ("target", "actual"))
         step = 10 ** math.floor(math.log10(maximum)) if maximum else 1
         maximum = math.ceil(maximum / step) * step
-        table = self.grid([38, 104, 28], [8.5] * (len(items) * 2))
+        table = self.grid([38, 104, 28], [8.5] * (len(items) * 2), keep=True)
         for index, item in enumerate(items):
             row = index * 2
             table.merge_cells(row, 0, row+1, 0)
@@ -477,13 +513,7 @@ class _Report:
                 p = self.text("", parent=cell, first=True, size=1, host=True)
                 value = float(item[key])
                 if value:
-                    shape = self.doc.shapes.add_rectangle(
-                        width=max(1, _mm(98 * value / maximum)), height=_mm(3.3), paragraph=p,
-                        line_color=self.colors.line if j == 0 else self.colors.accent,
-                        line_width_mm=0, fill_color=self.colors.line if j == 0 else self.colors.accent,
-                    )
-                    shape.set_out_margins(left=0, right=0, top=0, bottom=0)
-                    shape.numbering_type = "NONE"
+                    self.bar(p, 98 * value / maximum, self.colors.line if j == 0 else self.colors.accent)
                 else:
                     p.add_run("0", char_pr_id_ref=self.char(size=8, role="numbers"))
                 self.cell(table.cell(row+j, 2), _number(item[key]), size=9.5, role="numbers",
@@ -491,6 +521,140 @@ class _Report:
                           bold=j == 1, bottom=j == 1, align="RIGHT", padding=(2, 2, 1.5, 1.5))
         self.text(f"공통 눈금 0–{_number(maximum)} {block.get('unit', '')}",
                   size=7.6, role="caption", color=self.colors.muted, leading=11, before=3, after=4)
+
+    def callout(self, block):
+        """A box with an accent rule: what it is (참고·근거·유의), the text, then its source."""
+        name, accent = {"note": ("참고", self.colors.surface), "evidence": ("근거", None),
+                        "caution": ("유의", self.colors.series[2])}[block.get("tone", "note")]
+        title = f"{name}  |  {block['title']}" if block.get("title") else name
+        source = f"출처: {block['source']}" if block.get("source") else ""
+        room = self.WIDTH - 12
+        height = (6 + _lines(title, room, 9.3) * 4.8 + _lines(block["text"], room, 10.3) * 5.7
+                  + (1 + _lines(source, room, 8.3) * 4.2 if source else 0))
+        table = self.grid([self.WIDTH], [height])
+        cell = table.cell(0, 0)
+        self.cell(cell, title, size=9.3, bold=True, color=self.colors.primary, fill=accent,
+                  left=True, bottom=accent is None, padding=(4, 4, 2.5, 2.5))
+        self.text(block["text"], parent=cell, size=10.3, role="body", leading=16.2, before=2)
+        if source:
+            self.text(source, parent=cell, size=8.3, role="caption", color=self.colors.muted,
+                      leading=12, before=3)
+        self.space(2)
+
+    def timeline(self, block):
+        self.block_title(block)
+        widths = [32.0, self.WIDTH - 32.0]
+        heights = [max(9.0, 4 + max(_lines(event["when"], widths[0] - 6, 9.5) * 4.9,
+                                    _lines(event["label"], widths[1] - 9, 10) * 5.2
+                                    + (_lines(event["detail"], widths[1] - 9, 9.3) * 4.9
+                                       if event.get("detail") else 0)))
+                   for event in block["events"]]
+        table = self.grid(widths, heights, flow=True)
+        for row, event in enumerate(block["events"]):
+            when, what = table.cell(row, 0), table.cell(row, 1)
+            self.cell(when, event["when"], size=9.5, role="numbers", bold=True, color=self.colors.accent,
+                      align="RIGHT", padding=(2, 4, 2, 2))
+            self.cell(what, event["label"], size=10, bold=True, color=self.colors.primary, left=True,
+                      padding=(5, 4, 2, 2))
+            if event.get("detail"):
+                self.text(event["detail"], parent=what, size=9.3, leading=13.9)
+            when.vertical_alignment = what.vertical_alignment = "TOP"
+        self.space(2)
+
+    def scale_note(self, maximum, unit):
+        self.text(f"공통 눈금 0–{_number(maximum)} {unit}".rstrip(), size=7.6, role="caption",
+                  color=self.colors.muted, leading=11, before=3, after=4)
+
+    def bars(self, block):
+        items, unit = block["items"], block.get("unit", "")
+        self.block_title(block)
+        stressed = set(block.get("highlight", ()))
+        maximum = bar_scale_maximum([item["value"] for item in items], block.get("scale_max"))
+        widths = [BAR_LABEL_MM, 96.0, self.WIDTH - BAR_LABEL_MM - 96.0]
+        table = self.grid(widths, [max(8.0, 3 + _lines(item["label"], widths[0] - 4, 9.3) * 4.8) for item in items],
+                          keep=True)
+        for row, item in enumerate(items):
+            strong = not stressed or item["label"] in stressed
+            color = self.colors.accent if strong else self.colors.series[1]
+            self.cell(table.cell(row, 0), item["label"], size=9.3, bold=strong, bottom=True)
+            cell = table.cell(row, 1)
+            self.cell(cell, "", size=1, bottom=True, padding=(2, 2, 1.5, 1.5))
+            if item["value"]:
+                host = self.text("", parent=cell, first=True, size=1, host=True)
+                self.bar(host, 91 * float(item["value"]) / maximum, color, height=4.0)
+            self.cell(table.cell(row, 2), f"{_number(item['value'])} {unit}".rstrip(), size=9.5, role="numbers",
+                      bold=strong, bottom=True, align="RIGHT", color=self.colors.primary)
+        self.scale_note(maximum, unit)
+
+    def shades(self, count):
+        """*count* tints of the primary colour from light to dark, so order survives a mono print."""
+        channels = [int(self.colors.primary[i:i + 2], 16) for i in (1, 3, 5)]
+        steps = [0.16 + 0.84 * index / (count - 1) for index in range(count)]
+        return ["#" + "".join(f"{round(255 - (255 - channel) * step):02X}" for channel in channels)
+                for step in steps]
+
+    def likert(self, block):
+        scale, items = block["scale"], block["items"]
+        self.block_title(block)
+        shades = self.shades(len(scale))
+        legend = self.text("", size=8, role="caption", color=self.colors.muted, leading=12, after=4, keep=True)
+        for index, label in enumerate(scale):
+            gap = "    " if index else ""
+            legend.add_run(gap + "■", char_pr_id_ref=self.char(size=8, role="caption", color=shades[index]))
+            legend.add_run(" " + label, char_pr_id_ref=self.char(size=8, role="caption", color=self.colors.muted))
+        widths = [56.0, 98.0, self.WIDTH - 154.0]
+        table = self.grid(widths, [max(12.5, 3 + _lines(item["label"], widths[0] - 4, 9.3) * 4.8) for item in items],
+                          keep=True)
+        for row, item in enumerate(items):
+            shares = answer_shares(item["counts"])
+            self.cell(table.cell(row, 0), item["label"], size=9.3, bold=True, bottom=True)
+            cell = table.cell(row, 1)
+            self.cell(cell, "", size=1, bottom=True, padding=(2, 2, 1.5, 1.5))
+            host = self.text("", parent=cell, first=True, size=1, host=True)
+            for share, shade in zip(shares, shades):
+                if share:
+                    self.bar(host, 93 * float(share) / 100, shade, height=4.2)
+            # Every share is written out: a narrow segment has no room for its number.
+            self.text(" · ".join(f"{share}%" for share in shares), parent=cell, size=8, role="numbers",
+                      color=self.colors.text, leading=11, before=2)
+            self.cell(table.cell(row, 2), f"n={_number(sum(item['counts']))}", size=8.3, role="numbers",
+                      bottom=True, align="RIGHT", color=self.colors.muted, padding=(0, 1, 1.5, 1.5))
+        self.text("비율은 문항마다 응답 수(n)를 100%로 계산. 숫자는 왼쪽부터 범례 순서", size=7.6, role="caption",
+                  color=self.colors.muted, leading=11, before=3, after=4)
+
+    def prepost(self, block):
+        items, unit = block["items"], block.get("unit", "")
+        labels = block.get("before_label", "사전"), block.get("after_label", "사후")
+        self.block_title(block)
+        maximum = bar_scale_maximum([item[key] for item in items for key in ("before", "after")],
+                                    block.get("scale_max"))
+        widths = [BAR_LABEL_MM, 16.0, 66.0, 20.0, 24.0]
+        table = self.grid(widths, [8.0] + [7.5] * (len(items) * 2), repeat=True, keep=True)
+        table.merge_cells(0, 1, 0, 2)
+        for column, value, align in ((0, "구분", "LEFT"), (1, "측정", "LEFT"), (3, "값", "RIGHT"), (4, "차이", "RIGHT")):
+            self.cell(table.cell(0, column), value, size=9, bold=True, top=True, bottom=True, align=align,
+                      color=self.colors.primary, fill=self.colors.surface)
+        for index, item in enumerate(items):
+            row = 1 + index * 2
+            table.merge_cells(row, 0, row + 1, 0)
+            table.merge_cells(row, 4, row + 1, 4)
+            self.cell(table.cell(row, 0), item["label"], size=9.3, bold=True, bottom=True)
+            difference = value_difference(item["before"], item["after"])
+            sign = "+" if difference > 0 else "−" if difference < 0 else ""
+            self.cell(table.cell(row, 4), sign + _number(abs(difference)), size=10, role="numbers", bold=True,
+                      bottom=True, align="RIGHT", color=self.colors.primary)
+            for j, key in enumerate(("before", "after")):
+                last = j == 1
+                self.cell(table.cell(row + j, 1), labels[j], size=8, role="caption", bottom=last,
+                          color=self.colors.muted, padding=(2, 0, 1, 1))
+                cell = table.cell(row + j, 2)
+                self.cell(cell, "", size=1, bottom=last, padding=(1, 1, 1, 1))
+                if item[key]:
+                    host = self.text("", parent=cell, first=True, size=1, host=True)
+                    self.bar(host, 63 * float(item[key]) / maximum, self.colors.accent if last else self.colors.series[1])
+                self.cell(table.cell(row + j, 3), _number(item[key]), size=9.5, role="numbers", bold=last,
+                          bottom=last, align="RIGHT")
+        self.scale_note(maximum, unit)
 
     def build(self):
         self.header()
@@ -502,6 +666,7 @@ class _Report:
                 if self._pending_break:
                     self.break_paragraph()
                 self._pending_break = True
+                self._gap = 0.0  # the rest of the page is empty anyway
                 self._page += 1
             elif kind == "heading":
                 self.heading(block)
@@ -527,8 +692,9 @@ def create_designed_report(plan: Mapping[str, Any], *, design: DesignOptions) ->
     """Render a validated v1 design plan into an editable HWPX document.
 
     Use ``create_document_from_plan`` as the validated public entry point.
-    ``table``, ``gantt`` and ``budget`` stay native tables. ``steps`` and
-    ``comparison`` use native shapes; changing a shape's text in Hancom does
-    not recalculate its geometry. Regenerate from the plan after data changes.
+    ``table``, ``gantt`` and ``budget`` stay native tables. ``steps``,
+    ``comparison``, ``bars``, ``likert`` and ``prepost`` use native shapes;
+    changing a shape's text in Hancom does not recalculate its geometry.
+    Regenerate from the plan after data changes.
     """
     return _Report(plan, design).build()

@@ -292,6 +292,7 @@ def create_from_markdown(
         text = source.read_text(encoding="utf-8")
     else:
         text = str(markdown)
+    from hwpx_automation.line_tidy import tidy_lines
     from hwpx_automation.markdown import from_markdown
 
     extra: dict[str, Any] = {}
@@ -300,6 +301,7 @@ def create_from_markdown(
     target = _resolve(output)
     doc = from_markdown(text, **extra)
     try:
+        tidy_lines(doc)
         open_safe = _save(doc, target)
     finally:
         doc.close()

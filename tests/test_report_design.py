@@ -582,3 +582,61 @@ def test_a_quadrant_too_long_for_a_page_is_named() -> None:
     matrix = {"type": "matrix", "quadrants": [{"title": "가"}, {"title": "나"}, {"title": "다"},
                                               {"title": "라", "items": ["마" * 200] * 8}]}
     assert "quadrants[3] '라'" in (matrix_too_long(matrix) or "")
+
+
+# --- callout, timeline, bars, survey shares, before/after ---------------------------------------
+
+
+_EVIDENCE_BLOCKS = [
+    {"type": "callout", "tone": "evidence", "title": "응답률", "text": "420명 중 318명이 답했다.", "source": "가상 설문"},
+    {"type": "timeline", "title": "추진 경과", "events": [{"when": "2026. 3.", "label": "조사", "detail": "면담"},
+                                                      {"when": "2026. 5.", "label": "운영"}]},
+    {"type": "bars", "unit": "명", "items": [{"label": "1학년", "value": 82}, {"label": "2학년", "value": 0}],
+     "highlight": ["1학년"]},
+    {"type": "likert", "scale": ["불만", "보통", "만족"], "items": [{"label": "도움이 되었다", "counts": [1, 1, 1]}]},
+    {"type": "prepost", "unit": "점", "scale_max": 5, "items": [{"label": "계획", "before": 3.1, "after": 3.4},
+                                                              {"label": "점검", "before": 3.6, "after": 3.5}]},
+]
+
+
+def test_evidence_blocks_are_editable_tables_and_shapes(tmp_path: Path) -> None:
+    from hwpx.tools.package_validator import validate_package
+
+    plan = _plan(*_EVIDENCE_BLOCKS)
+    assert validate_document_plan(plan).ok
+    jsonschema.validate(plan, get_document_plan_schema())
+    out = tmp_path / "evidence.hwpx"
+    create_document_from_plan(plan).save(out)
+    assert validate_package(out).ok
+    with HwpxDocument.open(out) as document:
+        cells = [[document_cell.text for row in table.rows for document_cell in row.cells] for table in document.tables]
+        text = "\n".join(cell for table in cells for cell in table)
+        assert not list(document.media.pictures)
+    for expected in ("근거  |  응답률", "출처: 가상 설문", "2026. 3.", "면담", "82 명", "0 명", "33.4% · 33.3% · 33.3%", "n=3", "+0.3", "−0.1"):
+        assert expected in text, expected
+
+
+def test_shares_add_up_and_scales_start_from_a_round_top() -> None:
+    from hwpx_automation.office.authoring.report_design import answer_shares, bar_scale_maximum, value_difference
+
+    for counts in ([1, 1, 1], [1, 1, 30, 150, 136], [0, 7], [1, 1, 1, 1, 3], [999, 1]):
+        shares = answer_shares(counts)
+        assert sum(shares) == 100 and all((share == 0) <= (count * 1000 // sum(counts) == 0) for share, count in zip(shares, counts))
+    assert [bar_scale_maximum(values) for values in ([104], [82, 3], [0], [1000], [0.7])] == [120, 100, 1, 1000, pytest.approx(0.8)]
+    assert bar_scale_maximum([3], 5) == 5
+    assert str(value_difference(3.1, 3.4)) == "0.3"
+
+
+@pytest.mark.parametrize("block, fragment", [
+    ({"type": "callout", "text": "가", "tone": "danger"}, "tone"),
+    ({"type": "timeline", "events": []}, "events"),
+    ({"type": "bars", "items": [{"label": "가", "value": -1}]}, "value"),
+    ({"type": "bars", "items": [{"label": "가", "value": 6}], "scale_max": 5}, "blocks[0]"),
+    ({"type": "bars", "items": [{"label": "가", "value": 6}], "highlight": ["나"]}, "blocks[0]"),
+    ({"type": "likert", "scale": ["불만", "만족"], "items": [{"label": "가", "counts": [1, 2, 3]}]}, "blocks[0]"),
+    ({"type": "likert", "scale": ["불만", "만족"], "items": [{"label": "가", "counts": [0, 0]}]}, "items[0]"),
+    ({"type": "prepost", "items": [{"label": "가", "before": 1, "after": 6}], "scale_max": 5}, "blocks[0]"),
+])
+def test_malformed_evidence_blocks_are_refused(block: dict, fragment: str) -> None:
+    report = validate_document_plan(_plan(block))
+    assert not report.ok and any(fragment in issue.path for issue in report.issues)

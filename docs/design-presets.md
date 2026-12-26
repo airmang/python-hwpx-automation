@@ -136,6 +136,11 @@ create_document_from_plan(plan).save("annual_plan_teal.hwpx")
 | `image_grid` | `images`의 `path`, 선택 `caption`; 선택 `columns`, `image_width_mm` | 사진 1~12장을 한 줄에 1~3장씩. 기본 2장 |
 | `matrix` | `quadrants`의 `title`, 선택 `items`; 선택 `title`, `x_axis`, `y_axis` | 2×2 행렬. 영역은 왼쪽 위, 오른쪽 위, 왼쪽 아래, 오른쪽 아래 순서 |
 | `swot` | `strengths`, `weaknesses`, `opportunities`, `threats`, 선택 `title` | SWOT 분석. `matrix`와 같은 표로 그림 |
+| `callout` | `text`, 선택 `tone`, `title`, `source` | 강조선이 있는 상자. `tone`은 `note`(참고, 기본), `evidence`(근거), `caution`(유의) |
+| `timeline` | `events`의 `when`, `label`, 선택 `detail`; 선택 `title` | 추진 경과 1~12개. 적은 순서대로 위에서 아래로 |
+| `bars` | `items`의 `label`, `value`; 선택 `unit`, `title`, `scale_max`, `highlight` | 항목별 막대 1~12개. 0에서 시작하는 공통 눈금 |
+| `likert` | `scale`, `items`의 `label`, `counts`; 선택 `title` | 설문 문항 1~12개의 응답 비율. 선택지 2~5개 |
+| `prepost` | `items`의 `label`, `before`, `after`; 선택 `unit`, `title`, `before_label`, `after_label`, `scale_max` | 두 시점의 값과 차이 1~8개 |
 
 사진(`image`, `image_grid`)은 작업 폴더 안의 PNG·JPEG·GIF 파일을 `path`로 받습니다. 다른 생성
 경로와 같은 작업 폴더 정책과 20MiB 한도, 그림 검사를 씁니다. 없는 파일, 작업 폴더 밖의 경로,
@@ -151,6 +156,15 @@ create_document_from_plan(plan).save("annual_plan_teal.hwpx")
 바로 고칠 수 있고, 네 영역은 테두리 선으로 나뉘어 흑백 인쇄에서도 구분됩니다. 한 영역이 한 쪽에
 들어가지 않을 만큼 길면 검증에서 그 영역을 짚어 알립니다. `swot`은 강점·약점을 위, 기회·위협을
 아래에 두고 축 이름(환경: 내부·외부, 요인: 긍정·부정)을 붙입니다.
+
+`likert`의 `counts`는 `scale` 순서대로 적은 **응답 수**입니다. 비율은 문항마다 그 문항의 응답 수로 나눠
+소수 첫째 자리까지 내고 합이 100.0%가 되게 맞춥니다. 좁은 칸에는 숫자가 들어가지 않으므로 모든 비율을
+막대 아래에 글로 적고, 응답 수를 `n=`으로 붙입니다. 순서를 명도 차이로 나타내 흑백으로 뽑아도 구분됩니다.
+
+`prepost`는 두 값과 그 차이만 보여 주며 무엇 때문에 달라졌는지는 말하지 않습니다. `bars`와 `prepost`의
+눈금은 늘 0에서 시작합니다. 5점 척도처럼 만점이 있으면 `scale_max`에 적습니다. `bars.highlight`에
+항목 이름을 적으면 그 막대만 진하게 그립니다. 막대는 도형이라 한/글에서 숫자를 고쳐도 길이가 따라
+바뀌지 않으니, 값이 바뀌면 plan에서 다시 만드세요.
 
 `table.widths_mm`는 열별 실제 너비입니다. 열마다 12mm 이상, 전체 합계 170mm 이하여야
 합니다. 생략하면 170mm를 열 수에 맞춰 균등하게 나눕니다. `"widths_mm": "auto"`로 주면
