@@ -4,6 +4,10 @@
 
 ### Added
 
+- `scripts/preview_regression.py`(개발용, 배포 파일에 들지 않음): 이전 배포판을 따로 설치해 같은 Chromium으로 두 판의 미리보기를 쪽 그림으로
+  찍고, 달라진 쪽을 찾는다(#384). 줄이 시작하는 자리가 같아도 형광펜·글꼴·그림이 달라지면 잡는다. 한/글 PDF가 옆에 있으면 한/글에
+  가까워졌는지(`better`) 멀어졌는지(`worse`) 가리고, 없으면 `unjudged`로 남긴다. `--check`는 나빠진 쪽이 있으면 1, 확인하지 못한 것이
+  있으면 2로 끝난다. 기존 `preview_fidelity.py`는 그대로다.
 - 문장 점검: `hwpx_automation.style_check`와 `hwpx check-style`. 번역투, 이중 피동, 빈 꾸밈말, 상투적 끝맺음, 긴 문장, 한 목록 안에
   섞인 끝맺음을 위치와 바꿀 말과 함께 알린다. 갈래(`report`, `letter`, `official`)마다 규칙이 다르고, 사용자 규칙 파일을 더할 수 있다.
   고칠 것(`fix`)과 살펴볼 것(`review`)을 나누며 `review`만 있으면 종료 코드는 0이다. 문서는 고치지 않는다.
