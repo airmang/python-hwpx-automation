@@ -29,7 +29,8 @@
     ],
     "hwpx.experimental": [
       "describe_capabilities",
-      "estimate_layout"
+      "estimate_layout",
+      "keep_together"
     ],
     "hwpx.form_fit": [
       "FitEngine",
@@ -261,7 +262,8 @@
   "not_in_core_lock": {
     "hwpx.experimental": [
       "describe_capabilities",
-      "estimate_layout"
+      "estimate_layout",
+      "keep_together"
     ],
     "hwpx.tools": [
       "read_fidelity"
