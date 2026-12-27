@@ -12,7 +12,7 @@
 
 - **목적:** 표기와 합계를 점검해 결과를 돌려주는 데만 씁니다.
 - **보관:** 문구와 결과를 저장하거나 기록하지 않습니다. 응답을 보내면 남지 않습니다.
-- **제공:** 다른 곳에 제공하지 않습니다. 서버를 빌려 쓰는 호스팅 업체가 접속 주소 같은 통신 기록을 처리할 수 있습니다.
+- **제공:** 다른 곳에 제공하지 않습니다. 서버는 Google Cloud(일본 도쿄)와 Firebase Hosting에서 돌아가며, Google이 접속 주소와 시각 같은 통신 기록을 처리합니다. 점검한 문구는 이 기록에 들어가지 않습니다.
 - **주의:** 개인정보, 민감한 내용, 비공개 문구를 넣지 마세요.
 - **선택:** 점검 도구를 쓰지 않으면 개발자 서버로 전송되는 문구가 없습니다. ChatGPT 설정에서 플러그인 연결을 끊을 수 있습니다.
 
@@ -30,7 +30,7 @@
 
 - **Purpose:** only to check the excerpt and return the result.
 - **Retention:** excerpts and results are not stored or logged.
-- **Recipients:** none. The hosting provider that runs the server may process connection records such as IP addresses.
+- **Recipients:** none. The server runs on Google Cloud (Tokyo, Japan) behind Firebase Hosting, and Google processes connection records such as IP addresses and request times. Those records do not contain the excerpt.
 - **Please do not** submit personal, sensitive or confidential text.
 - **Control:** without these tools no excerpt is sent to the developer. The plugin can be disconnected in ChatGPT settings.
 
