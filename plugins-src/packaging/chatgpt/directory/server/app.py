@@ -7,7 +7,8 @@ stored or logged.
 
     PUBLIC_HOST=hwpx.example.org python app.py
 
-``PUBLIC_HOST`` is the host name clients use (the MCP endpoint is ``https://<PUBLIC_HOST>/mcp``),
+``PUBLIC_HOST`` is the host name requests carry (the MCP endpoint is ``https://<PUBLIC_HOST>/mcp``). Behind a
+proxy that rewrites it, such as Firebase Hosting in front of Cloud Run, name both, separated by commas.
 ``OPENAI_APPS_CHALLENGE`` the token the OpenAI portal shows for domain verification, ``PORT`` the port.
 """
 
@@ -78,14 +79,14 @@ def number_totals(text: str) -> dict[str, Any]:
     }
 
 
-def build_server(public_host: str | None = None, *, port: int = 8000) -> FastMCP:
-    """The server. Requests naming a host other than *public_host* (or this machine) are refused."""
+def build_server(*public_hosts: str, port: int = 8000) -> FastMCP:
+    """The server. Requests naming a host other than *public_hosts* (or this machine) are refused."""
 
-    hosts = ["127.0.0.1:*", "localhost:*", *([public_host] if public_host else [])]
+    hosts = ["127.0.0.1:*", "localhost:*", *public_hosts]
     server = FastMCP(
         "python-hwpx",
         instructions=INSTRUCTIONS,
-        host="0.0.0.0" if public_host else "127.0.0.1",
+        host="0.0.0.0" if public_hosts else "127.0.0.1",
         port=port,
         stateless_http=True,
         json_response=True,
@@ -130,8 +131,8 @@ def build_server(public_host: str | None = None, *, port: int = 8000) -> FastMCP
 def main() -> None:
     import uvicorn
 
-    host = os.environ.get("PUBLIC_HOST", "").strip() or None
-    server = build_server(host, port=int(os.environ.get("PORT", "8000")))
+    hosts = [name.strip() for name in os.environ.get("PUBLIC_HOST", "").split(",") if name.strip()]
+    server = build_server(*hosts, port=int(os.environ.get("PORT", "8000")))
     uvicorn.run(
         server.streamable_http_app(),
         host=server.settings.host,

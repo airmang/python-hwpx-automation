@@ -37,7 +37,7 @@ def app():
 def client(app):
     from starlette.testclient import TestClient
 
-    server = app.build_server("checks.example.org")
+    server = app.build_server("checks.example.org", "backend.example.net")
     with TestClient(server.streamable_http_app(), base_url="https://checks.example.org") as client:
         yield client
 
@@ -91,6 +91,7 @@ def test_too_long_text_and_foreign_hosts_are_refused(client) -> None:
     assert call(client, "check_totals", "가" * 2001)["isError"]
     assert not call(client, "check_totals", "가" * 2000).get("isError")
     assert rpc(client, "tools/list", Host="evil.example").status_code == 421
+    assert rpc(client, "tools/list", Host="backend.example.net").status_code == 200
     assert rpc(client, "tools/call", {"name": "check_totals", "arguments": {"text": "x" * 70_000}}).status_code == 413
 
 
