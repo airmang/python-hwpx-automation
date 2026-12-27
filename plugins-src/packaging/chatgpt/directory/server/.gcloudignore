@@ -1,3 +1,4 @@
 deploy.sh
 .gcloudignore
 __pycache__
+site/
