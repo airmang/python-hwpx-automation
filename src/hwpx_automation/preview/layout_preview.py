@@ -3059,7 +3059,7 @@ def _positioned_table(
         inserts = _line_numbers(lines, [own[line.paragraph] for line in lines], own, source) if lines else []
         rooms: dict[int, tuple] = {}
         # A cell set on several pages gives its lines in parts: a paragraph's text is counted from its first.
-        whole = lines if row.repeated else parts.get(cell.source_index, lines)
+        whole = lines if row.repeated or cell.source_index not in parts else parts[cell.source_index]
         for index in {line.paragraph for line in lines} if objects else ():
             rooms.update(_inline_rooms(own[index], [line for line in whole if line.paragraph == index], objects or {}))
         drawn = "".join(_positioned_cell_line(line, own[line.paragraph], styles, numbers + rooms.get(id(line), ()))
