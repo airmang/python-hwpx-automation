@@ -63,4 +63,12 @@ firebase projects:list | grep -qw "$PROJECT" || firebase projects:addfirebase "$
 (cd "$SITE" && firebase deploy --only hosting --project "$PROJECT" --non-interactive)
 
 echo "== check"
-curl -fsS "https://$HOST/healthz" && echo && echo "DONE https://$HOST/mcp"
+call() { # name text
+  curl -fsS "https://$HOST/mcp" -H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream' \
+    -d "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"$1\",\"arguments\":{\"text\":\"$2\"}}}"
+  echo
+}
+curl -fsS "https://$HOST/health" && echo
+call check_official_notation "회의 2026-07-18 개최"
+call check_totals "20명 중 15명(70%) 참석"
+echo "DONE https://$HOST/mcp"

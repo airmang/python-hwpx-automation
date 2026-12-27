@@ -116,8 +116,8 @@ def build_server(*public_hosts: str, port: int = 8000) -> FastMCP:
 
         return number_totals(text)
 
-    @server.custom_route("/healthz", methods=["GET"])
-    async def healthz(_: Request) -> Response:
+    @server.custom_route("/health", methods=["GET"])
+    async def health(_: Request) -> Response:
         return PlainTextResponse("ok")
 
     @server.custom_route("/.well-known/openai-apps-challenge", methods=["GET"])
