@@ -135,3 +135,146 @@ def test_a_curve_is_drawn_through_its_points_and_a_dashed_line_dashed() -> None:
 def test_limits_stand_over_and_under_the_signs_hancom_sets_them_at(script, tag) -> None:
     pytest.importorskip("latex2mathml")
     assert tag in render_equation(script).html
+
+
+def _seat(shape, across: int, down: int) -> None:
+    shape.set("textWrap", "IN_FRONT_OF_TEXT")
+    position = shape.find(f"{_HP}pos")
+    for name, value in (("vertRelTo", "PARA"), ("horzRelTo", "COLUMN"), ("vertAlign", "TOP"),
+                        ("horzAlign", "LEFT"), ("horzOffset", str(across)), ("vertOffset", str(down))):
+        position.set(name, value)
+
+
+def _room(node) -> float:
+    return sum(_mm(room, "width") for room in node.xpath(".//span[@class='hwpx-inline-room']"))
+
+
+def test_equations_of_a_repeated_heading_row_are_drawn_on_every_page() -> None:
+    document = HwpxDocument.new()
+    table = document.add_table(80, 1)
+    heading = table.cell(0, 0).paragraphs[0]
+    heading.add_run("값 ")
+    _equation(heading, "x = 1", height=900)
+    table.element.set("repeatHeader", "1")
+    table.cell(0, 0).element.set("header", "1")
+    for row in range(1, 80):
+        table.cell(row, 0).paragraphs[0].add_run(f"{row}")
+
+    preview = render_layout_preview(document.to_bytes())
+
+    assert len(preview.page_fragments) > 1
+    places = []
+    for fragment in preview.page_fragments:
+        page = html.fromstring(fragment)
+        assert page.get("data-layout-mode") == "positioned"
+        box, = _boxes(page, "equation")
+        row = page.xpath(".//div[@class='hwpx-engine-table']")[0]
+        places.append((_mm(box, "left") - _mm(row, "left"), _mm(box, "top") - _mm(row, "top")))
+    assert all(place == pytest.approx(places[0], abs=0.01) for place in places)
+
+
+def test_an_equation_in_a_table_set_as_a_character_keeps_room_in_its_cell_alone() -> None:
+    document = HwpxDocument.new()
+    paragraph = document.add_paragraph("앞 ")
+    table = document.add_table(1, 1, width=9000)
+    table.element.find(f"{_HP}pos").set("treatAsChar", "1")
+    holder = table.element.getparent()
+    holder.getparent().getparent().remove(holder.getparent())
+    paragraph.element.append(holder)
+    inner = table.cell(0, 0).paragraphs[0]
+    inner.add_run("값 ")
+    _equation(inner, "x", height=900)
+    paragraph.add_run(" 뒤")
+
+    page = _page(document)
+
+    assert len(page.xpath(".//span[@class='hwpx-inline-room']")) == 1
+    assert page.xpath(".//div[@class='hwpx-engine-cell']//span[@class='hwpx-inline-room']")
+
+
+def test_text_after_an_equation_keeps_its_room_in_the_part_of_a_cell_on_the_next_page() -> None:
+    document = HwpxDocument.new()
+    first = document.add_table(1, 1).cell(0, 0).paragraphs[0]
+    first.add_run("가나다라마바사 아자차카타파하 " * 200)
+    _equation(first, "x = 1", height=900)
+    first.add_run("이다.")
+
+    preview = render_layout_preview(document.to_bytes())
+
+    assert len(preview.page_fragments) == 2
+    line = html.fromstring(preview.page_fragments[1]).xpath(".//span[@class='hwpx-inline-room']/..")
+    assert len(line) == 1 and line[0].text_content().endswith("이다.")
+    assert "".join(line[0].xpath("./span[@class='hwpx-inline-room']/following-sibling::*//text()")) == "이다."
+
+
+def test_a_figure_in_a_column_of_unequal_width_stands_in_its_column() -> None:
+    document = HwpxDocument.new()
+    document.page.set_columns(2)
+    columns, = document.sections[0].element.iter(f"{_HP}colPr")
+    columns.set("sameSz", "0")
+    for size in columns.findall(f"{_HP}colSz"):
+        columns.remove(size)
+    for width, gap in ((12000, 2268), (28252, 0)):
+        columns.append(columns.makeelement(f"{_HP}colSz", {"width": str(width), "gap": str(gap)}))
+    for number in range(60):
+        holder = document.add_paragraph(f"{number}")
+    _seat(document.shapes.add_rectangle(1000, 800, paragraph=holder, treat_as_char=False).element, 3000, 500)
+    layout = experimental.estimate_layout(document.to_bytes())
+    line, page = layout.paragraphs[-1].lines[0], layout.pages[0]
+    assert line.position.column == 1 and page.column_areas[0].gap is None
+
+    box, = _boxes(_page(document), "shape")
+
+    left = page.body[0] + page.column_areas[0].widths[0] + page.column_areas[0].gaps[0]
+    assert _mm(box, "left") == pytest.approx((left + 3000) / MM, abs=0.01)
+    assert _mm(box, "top") == pytest.approx((line.top + 500) / MM, abs=0.01)
+
+
+def test_equations_of_one_height_with_other_feet_share_the_foot_of_their_line() -> None:
+    document = HwpxDocument.new()
+    paragraph = document.add_paragraph("앞 ")
+    _equation(paragraph, "x^2", height=1200, baseline=88)
+    _equation(paragraph, "x_2", height=1200, baseline=70)
+
+    raised, lowered = _boxes(_page(document), "equation")
+
+    assert _mm(raised, "top") + _mm(raised, "height") * 0.88 == pytest.approx(
+        _mm(lowered, "top") + _mm(lowered, "height") * 0.70, abs=0.02)
+
+
+def test_an_equation_keeps_the_room_of_its_outer_margins_too() -> None:
+    document = HwpxDocument.new()
+    paragraph = document.add_paragraph("앞")
+    _equation(paragraph, "x", height=900)
+    margin = paragraph.element.find(f".//{_HP}equation/{_HP}outMargin")
+    margin.set("left", "300")
+    margin.set("right", "700")
+    paragraph.add_run("뒤")
+
+    assert _room(_page(document)) == pytest.approx(4000 / MM, abs=0.01)
+
+
+def test_tables_with_equations_keep_their_own_numbers() -> None:
+    document = HwpxDocument.new()
+    for _ in range(2):
+        cell = document.add_table(1, 1).cell(0, 0)
+        cell.paragraphs[0].add_run("하나")
+        _equation(cell.add_paragraph("값 "), "x", height=900)
+    layout = experimental.estimate_layout(document.to_bytes())
+
+    tables = _page(document).xpath(".//div[@class='hwpx-engine-table']")
+
+    assert [table.get("data-engine-table") for table in tables] == [str(table.table) for table in layout.tables]
+
+
+@pytest.mark.parametrize("tag, name", [("equation", "baseUnit"), ("equation", "baseLine"), ("seg", "x2")])
+def test_a_number_past_any_size_does_not_stop_the_preview(tag, name) -> None:
+    document = HwpxDocument.new()
+    paragraph = document.add_paragraph("앞 ")
+    _equation(paragraph, "1 over 2", height=2600)
+    _equation(paragraph, "x", height=900)
+    document.shapes.add_curve([(0, 0), (20, 10), (40, 0)], paragraph=document.add_paragraph(""), treat_as_char=True)
+    for node in document.sections[0].element.iter(f"{_HP}{tag}"):
+        node.set(name, "9" * 400)
+
+    assert _boxes(_page(document), "equation")
