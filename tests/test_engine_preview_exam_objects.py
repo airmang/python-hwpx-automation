@@ -230,16 +230,50 @@ def test_a_figure_in_a_column_of_unequal_width_stands_in_its_column() -> None:
     assert _mm(box, "top") == pytest.approx((line.top + 500) / MM, abs=0.01)
 
 
-def test_equations_of_one_height_with_other_feet_share_the_foot_of_their_line() -> None:
+@pytest.mark.parametrize("saved", [True, False])
+def test_equations_with_other_feet_share_the_foot_of_a_line_that_holds_them(saved) -> None:
+    """Hancom saves a line tall enough for both; where the line is only as tall as each, they stay in it."""
     document = HwpxDocument.new()
     paragraph = document.add_paragraph("앞 ")
     _equation(paragraph, "x^2", height=1200, baseline=88)
     _equation(paragraph, "x_2", height=1200, baseline=70)
+    if saved:
+        lines = paragraph.element.makeelement(f"{_HP}linesegarray", {})
+        lines.append(lines.makeelement(f"{_HP}lineseg", {
+            "textpos": "0", "vertpos": "0", "vertsize": "1416", "textheight": "1416", "baseline": "1056",
+            "spacing": "600", "horzpos": "0", "horzsize": "42520", "flags": "393216",
+        }))
+        paragraph.element.append(lines)
+    line = experimental.estimate_layout(document.to_bytes()).paragraphs[-1].lines[0]
 
     raised, lowered = _boxes(_page(document), "equation")
 
-    assert _mm(raised, "top") + _mm(raised, "height") * 0.88 == pytest.approx(
-        _mm(lowered, "top") + _mm(lowered, "height") * 0.70, abs=0.02)
+    feet = [_mm(box, "top") + _mm(box, "height") * part for box, part in ((raised, 0.88), (lowered, 0.70))]
+    assert line.height == (1416 if saved else 1200)
+    assert (feet[0] == pytest.approx(feet[1], abs=0.02)) is saved
+    assert (raised.get("data-approx") is None) is saved
+    for box in (raised, lowered):
+        assert line.top / MM - 0.01 <= _mm(box, "top")
+        assert _mm(box, "top") + _mm(box, "height") <= (line.top + line.height) / MM + 0.02
+
+
+def test_a_fraction_beside_a_drawing_stays_off_the_next_line_and_the_next_row() -> None:
+    document = HwpxDocument.new()
+    paragraph = document.add_paragraph("앞 ")
+    table = document.add_table(2, 1)
+    for holder in (paragraph, table.cell(0, 0).paragraphs[0]):
+        document.shapes.add_rectangle(2600, 2600, paragraph=holder, treat_as_char=True)
+        _equation(holder, "1 over 2", height=2600, baseline=65)
+        holder.add_run(" 뒤")
+    table.cell(1, 0).paragraphs[0].add_run("아래")
+
+    page = _page(document)  # drawn over nothing: checked for every preview (preview_text_cover)
+
+    boxes = _boxes(page, "equation")
+    row, = page.xpath(".//div[@data-engine-row='1']")
+    grid, = page.xpath(".//div[@class='hwpx-engine-table']")
+    assert len(boxes) == 2
+    assert _mm(boxes[1], "top") + _mm(boxes[1], "height") <= _mm(grid, "top") + _mm(row, "top") + 0.02
 
 
 def test_an_equation_keeps_the_room_of_its_outer_margins_too() -> None:
