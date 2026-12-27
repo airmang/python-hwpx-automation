@@ -18,7 +18,7 @@
         "HWPX_PLUGIN_ROOT": "${PLUGIN_ROOT}",
         "HWPX_AUTOMATION_AUTOBACKUP": "1",
         "HWPX_NO_UPDATE_CHECK": "1",
-        "HWPX_SKILL_VERSION": "8.3.3"
+        "HWPX_SKILL_VERSION": "8.3.4"
       }
     }
   }
