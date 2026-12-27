@@ -10,7 +10,7 @@ core documentation copied from a release tag) is pinned by URL and sha256 in
 Usage::
 
     python3 scripts/build_chatgpt_skill.py                 # dist/<plugin>-skill-<ver>.zip + dist/<plugin>-plugin-<ver>.zip
-    python3 scripts/build_chatgpt_skill.py --check         # lock matches product identity (offline)
+    python3 scripts/build_chatgpt_skill.py --check         # lock is in the public stack's line (offline)
     python3 scripts/build_chatgpt_skill.py --refresh-lock  # re-pin from PyPI / GitHub (network)
 """
 
@@ -56,29 +56,15 @@ def load_json(path: Path) -> dict:
     return json.loads(path.read_text(encoding="utf-8"))
 
 
-def identity_versions() -> dict[str, str]:
-    """The versions the lock names.
+def public_versions() -> dict[str, str]:
+    """The oldest engines the lock may name: the public stack recorded in the product identity."""
 
-    The verified stack once the train is ``released``. Before that the candidate's wheels are not on
-    PyPI, so the lock keeps the stack that is public (``releaseState.currentPublic``); promotion
-    refreshes it (``--refresh-lock``).
-    """
+    public = load_json(IDENTITY)["releaseState"]["currentPublic"]
+    return {"core": public["pythonHwpx"], "automation": public["primaryApplication"]}
 
-    identity = load_json(IDENTITY)
-    release_state = identity.get("releaseState", {})
-    public = release_state.get("currentPublic")
-    if release_state.get("status") != "released" and isinstance(public, dict):
-        return {
-            "core": public["pythonHwpx"],
-            "automation": public["primaryApplication"],
-            "plugin": public["plugin"],
-        }
-    components = identity["components"]
-    return {
-        "core": components["core"]["currentVersion"],
-        "automation": components["automation"]["currentVersion"],
-        "plugin": components["plugin"]["currentVersion"],
-    }
+
+def release_tuple(version: str) -> tuple[int, ...]:
+    return tuple(int(part) for part in version.split("."))
 
 
 def pypi_wheel(name: str, version: str | None) -> dict:
@@ -98,12 +84,11 @@ def pypi_wheel(name: str, version: str | None) -> dict:
 
 
 def refresh_lock() -> dict:
-    versions = identity_versions()
+    # What PyPI serves today, not the identity's stack: the ZIP has its own version line and is
+    # uploaded by hand, so it must not wait for a train promotion.
     sources = load_json(SOURCES)
-    wheels = [
-        pypi_wheel("python-hwpx", versions["core"]),
-        pypi_wheel("python-hwpx-automation", versions["automation"]),
-    ]
+    wheels = [pypi_wheel("python-hwpx", None), pypi_wheel("python-hwpx-automation", None)]
+    versions = {"core": wheels[0]["version"], "automation": wheels[1]["version"]}
     wheels += [pypi_wheel(*spec.split("==")) for spec in sources["runtimeDependencies"]]
 
     tag = f"v{versions['core']}"
@@ -127,17 +112,19 @@ def refresh_lock() -> dict:
 def check_lock(lock: dict) -> None:
     if lock.get("schemaVersion") != LOCK_SCHEMA:
         raise SystemExit(f"unexpected lock schema: {lock.get('schemaVersion')}")
-    expected = identity_versions()
-    if lock["versions"] != expected:
-        raise SystemExit(
-            f"lock versions {lock['versions']} != product identity {expected}; "
-            "run scripts/build_chatgpt_skill.py --refresh-lock"
-        )
-    pinned = {w["distribution"]: w["version"] for w in lock["wheels"]}
-    if pinned.get("python-hwpx") != expected["core"] or pinned.get("python-hwpx-automation") != expected["automation"]:
-        raise SystemExit(f"lock wheels {pinned} do not pin the current public engine")
-    if any(doc["tag"] != f"v{expected['core']}" for doc in lock["coreDocs"]):
-        raise SystemExit("core documentation is not pinned to the current core tag")
+    versions = lock["versions"]
+    for key, public in public_versions().items():
+        pinned, floor = release_tuple(versions[key]), release_tuple(public)
+        if pinned < floor or pinned[0] != floor[0]:
+            raise SystemExit(
+                f"lock {key} {versions[key]} is outside the public stack's line (>= {public}, same major); "
+                "run scripts/build_chatgpt_skill.py --refresh-lock"
+            )
+    wheels = {w["distribution"]: w["version"] for w in lock["wheels"]}
+    if wheels.get("python-hwpx") != versions["core"] or wheels.get("python-hwpx-automation") != versions["automation"]:
+        raise SystemExit(f"lock wheels {wheels} do not match the lock versions {versions}")
+    if any(doc["tag"] != f"v{versions['core']}" for doc in lock["coreDocs"]):
+        raise SystemExit("core documentation is not pinned to the lock's core tag")
 
 
 def cached(url: str, digest: str) -> bytes:
@@ -289,7 +276,7 @@ def build(lock: dict) -> tuple[Path, Path]:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     mode = parser.add_mutually_exclusive_group()
-    mode.add_argument("--check", action="store_true", help="verify the lock against product identity without network")
+    mode.add_argument("--check", action="store_true", help="verify the lock against the public stack without network")
     mode.add_argument("--refresh-lock", action="store_true", help="re-pin wheels and docs from PyPI/GitHub")
     args = parser.parse_args(argv)
 

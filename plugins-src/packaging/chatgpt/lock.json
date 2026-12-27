@@ -2,75 +2,74 @@
   "schemaVersion": "hwpx.chatgpt-skill-lock.v1",
   "skillName": "hwpx",
   "versions": {
-    "core": "7.0.3",
-    "automation": "8.0.2",
-    "plugin": "8.0.2"
+    "core": "7.4.0",
+    "automation": "8.3.3"
   },
   "wheels": [
     {
       "distribution": "python-hwpx",
-      "version": "7.0.3",
-      "filename": "python_hwpx-7.0.3-py3-none-any.whl",
-      "url": "https://files.pythonhosted.org/packages/4f/0c/fbfc91f5f764321661a5d20ed4e2bb40959672b9cca265305368016113ea/python_hwpx-7.0.3-py3-none-any.whl",
-      "sha256": "6fa1d6a603b39bf55f6b4c2a96038b617931ffb5a9de660607bc41d7e0beb42b"
+      "version": "7.4.0",
+      "filename": "python_hwpx-7.4.0-py3-none-any.whl",
+      "url": "https://files.pythonhosted.org/packages/ee/72/29b98d4899c7d1910e27ec33ebbdc64a4b9d267a9aea960e54b13367077d/python_hwpx-7.4.0-py3-none-any.whl",
+      "sha256": "d55fb763bfbc7e09609b9b4ac9d86144a9557486ae11cf9e7d95c4822dffab5f"
     },
     {
       "distribution": "python-hwpx-automation",
-      "version": "8.0.2",
-      "filename": "python_hwpx_automation-8.0.2-py3-none-any.whl",
-      "url": "https://files.pythonhosted.org/packages/af/dc/66fea06fefa9100021f02b4e1edb262a531b84cc5055457e3bc5517da4a4/python_hwpx_automation-8.0.2-py3-none-any.whl",
-      "sha256": "47f60681670ac0ec02608304309032b97a6165f305519ac0677776709274bec3"
+      "version": "8.3.3",
+      "filename": "python_hwpx_automation-8.3.3-py3-none-any.whl",
+      "url": "https://files.pythonhosted.org/packages/a8/c7/890aaea90e9dabca4bbe4151e4abc592c514bc4fb66fe0f9ca3a12a781c4/python_hwpx_automation-8.3.3-py3-none-any.whl",
+      "sha256": "ff56a958c1b1fc254225cc416414cf8eab0375df3201b1d719a5d30698d0d165"
     }
   ],
   "coreDocs": [
     {
       "path": "docs/_extra/llms.txt",
       "dest": "references/core/llms.txt",
-      "tag": "v7.0.3",
-      "url": "https://raw.githubusercontent.com/airmang/python-hwpx/v7.0.3/docs/_extra/llms.txt",
-      "sha256": "384e52a59e5af22f72db719f71df41d2d3844381c77f65aa861464968c94f87e"
+      "tag": "v7.4.0",
+      "url": "https://raw.githubusercontent.com/airmang/python-hwpx/v7.4.0/docs/_extra/llms.txt",
+      "sha256": "f5a398cc348ebaf07b4e90e3555c11693d208c5fb86689e13fb05dfd8fe835a6"
     },
     {
       "path": "docs/quickstart.md",
       "dest": "references/core/quickstart.md",
-      "tag": "v7.0.3",
-      "url": "https://raw.githubusercontent.com/airmang/python-hwpx/v7.0.3/docs/quickstart.md",
-      "sha256": "ac10c58577cf9e479237aa5d7e448ebdbe8ca70c3ae3c2be8f3acf5774a67af5"
+      "tag": "v7.4.0",
+      "url": "https://raw.githubusercontent.com/airmang/python-hwpx/v7.4.0/docs/quickstart.md",
+      "sha256": "2c7e292a511296e223a92715c73d7cc3d81ea019bc2605a4c217a7c3f2712b32"
     },
     {
       "path": "docs/mutation-semantics.md",
       "dest": "references/core/mutation-semantics.md",
-      "tag": "v7.0.3",
-      "url": "https://raw.githubusercontent.com/airmang/python-hwpx/v7.0.3/docs/mutation-semantics.md",
-      "sha256": "4479b938a51f7319bff3baa2c45c0b1f6d1e8f2098cbed9665ed5c29c79ef618"
+      "tag": "v7.4.0",
+      "url": "https://raw.githubusercontent.com/airmang/python-hwpx/v7.4.0/docs/mutation-semantics.md",
+      "sha256": "56b92c0058d69497e28dec50ad0b40ed163430bc14ac63e98e31c98e8788fe8a"
     },
     {
       "path": "docs/recipes-traversal.md",
       "dest": "references/core/recipes-traversal.md",
-      "tag": "v7.0.3",
-      "url": "https://raw.githubusercontent.com/airmang/python-hwpx/v7.0.3/docs/recipes-traversal.md",
-      "sha256": "4f5c6483c73eda2a5949cc5a98779053ed75a1662fc12e17645eb5f72a5a2e30"
+      "tag": "v7.4.0",
+      "url": "https://raw.githubusercontent.com/airmang/python-hwpx/v7.4.0/docs/recipes-traversal.md",
+      "sha256": "ff39992ff94788eaf3351ee64611bd9c2519052bb63f1e38d7c0ba65f5fd1626"
     },
     {
       "path": "docs/safe-write-contract.md",
       "dest": "references/core/safe-write-contract.md",
-      "tag": "v7.0.3",
-      "url": "https://raw.githubusercontent.com/airmang/python-hwpx/v7.0.3/docs/safe-write-contract.md",
-      "sha256": "68e7f9110c7f8dbcfce87b45919d516b048976daf854b9be75842c6f53afe031"
+      "tag": "v7.4.0",
+      "url": "https://raw.githubusercontent.com/airmang/python-hwpx/v7.4.0/docs/safe-write-contract.md",
+      "sha256": "7318604e6be5468d33e910dd7ab68d54ba66b0a0db45ee304bb502c9d35c2edb"
     },
     {
       "path": "docs/stable-api.md",
       "dest": "references/core/stable-api.md",
-      "tag": "v7.0.3",
-      "url": "https://raw.githubusercontent.com/airmang/python-hwpx/v7.0.3/docs/stable-api.md",
-      "sha256": "0990ced7766bfb36b96dd9a60c66a83feb88eea09402dfd4d333d0ed8ec87244"
+      "tag": "v7.4.0",
+      "url": "https://raw.githubusercontent.com/airmang/python-hwpx/v7.4.0/docs/stable-api.md",
+      "sha256": "9c3329f0dcd0801a2d9623eaf454b4b9a6e28222e7d50be3778f2a7dd8d10ef8"
     },
     {
       "path": "docs/support-matrix.md",
       "dest": "references/core/support-matrix.md",
-      "tag": "v7.0.3",
-      "url": "https://raw.githubusercontent.com/airmang/python-hwpx/v7.0.3/docs/support-matrix.md",
-      "sha256": "55129f578c2dcc52186a5dfac5911d8dbfde815bac6e8af628fe2780023e08d7"
+      "tag": "v7.4.0",
+      "url": "https://raw.githubusercontent.com/airmang/python-hwpx/v7.4.0/docs/support-matrix.md",
+      "sha256": "dd60cd86e5bc4c63a692d0dbc9e5c728794b1c28e78dfc0d2e7857572b1aa8d6"
     }
   ]
 }

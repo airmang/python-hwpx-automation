@@ -45,7 +45,7 @@
         "composerIcon": "./assets/composer-icon.svg"
       },
       "publication": {
-        "release_notes": "Version {{WEB_VERSION}} runs on python-hwpx {{CORE_VERSION}} and python-hwpx-automation {{AUTOMATION_VERSION}}, and no longer needs cryptography or bundles anyio. .hwp files are now read only: every result is a new .hwpx file and the original .hwp stays as it was. A request that is refused or fails leaves the original unchanged and no output or intermediate file. A click-here field that is the value cell of a labeled table row is now filled as a field. Field numbers outside the listed range, and two requests for the same field, are refused before anything is written. Text can be deleted by replacing it with an empty string. Where pydantic 2.11 or later is missing, documents are read as plain text, and filling labeled table cells and creating new documents are reported as unavailable.",
+        "release_notes": "Version {{WEB_VERSION}} runs on python-hwpx {{CORE_VERSION}} and python-hwpx-automation {{AUTOMATION_VERSION}}. What the plugin does and what it needs from the code environment (lxml, and pydantic 2.11 or later for labeled table cells and new documents) are unchanged.",
         "translations": {
           "ko-KR": {
             "subtitle": "한/글 HWPX 편집·작성, HWP 읽기",

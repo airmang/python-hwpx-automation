@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+- ChatGPT 플러그인을 1.2.0으로 올립니다. 묶인 엔진이 python-hwpx 7.4.0·python-hwpx-automation 8.3.3이 됩니다(1.1.1은
+  7.0.3·8.0.2). 하는 일과 필요한 패키지는 그대로입니다. 샌드박스 모의 실행(`lxml`·`pydantic`만 깐 Python 3.12, 인덱스 차단)
+  15/15와 core 단독 환경, 제출 전 검사를 통과했습니다.
+- `scripts/build_chatgpt_skill.py --refresh-lock`이 PyPI의 최신 엔진을 고정합니다. 전에는 제품 정체성 파일의
+  `currentPublic`을 따라서, 승격하지 않은 동안 새 엔진이 나와도 7.0.3·8.0.2에 머물렀습니다. `--check`는 고정값이 공개 조합보다
+  낮거나 메이저가 다르면 실패합니다.
 - Hermes 번들이 서버의 새 버전 확인을 끕니다(`HWPX_NO_UPDATE_CHECK=1`). Hermes 카탈로그는 설치 뒤 네트워크를 쓰지 않는다고 밝히고
   판을 커밋으로 고정하므로, 하루 한 번 PyPI를 읽거나 카탈로그 밖에서 올리라고 안내하지 않습니다.
 
