@@ -1,0 +1,3 @@
+deploy.sh
+.gcloudignore
+__pycache__
