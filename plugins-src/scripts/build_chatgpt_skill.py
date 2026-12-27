@@ -245,6 +245,42 @@ def assemble_plugin(skill_tree: Path, lock: dict) -> Path:
     return out
 
 
+def assemble_directory_plugin(plugin_tree: Path, lock: dict, server_url: str) -> Path:
+    """The plugin for the public directory: the skills-only plugin plus one remote MCP server.
+
+    OpenAI's portal refuses skills-only submissions, and a listed skills-only plugin cannot gain a
+    server later, so this edition carries ``mcp.json`` from its first upload.
+    """
+    if not re.fullmatch(r"https://[A-Za-z0-9.-]+(?::\d+)?/\S*", server_url):
+        raise SystemExit(f"the MCP server needs a public https URL with a path, got {server_url!r}")
+    source = SOURCE / "directory"
+    out = DIST / f"{load_json(SOURCES)['pluginName']}-directory-plugin"
+    if out.exists():
+        shutil.rmtree(out)
+    shutil.copytree(plugin_tree, out)
+
+    manifest = load_json(out / "plugin.json")
+    extension = manifest["extensions"]["com.openai"]
+    overlay = json.loads(render_template((source / "overlay.json").read_text(encoding="utf-8"), lock))
+    for section, values in overlay.items():
+        extension[section] = {**extension.get(section, {}), **values}
+    manifest_text = json.dumps(manifest, ensure_ascii=False, indent=2) + "\n"
+    (out / "plugin.json").write_text(manifest_text, encoding="utf-8", newline="\n")
+
+    server = {
+        "type": "streamable-http",
+        "url": server_url,
+        "extensions": {"com.openai": {"auth": {"type": "none"}}},
+    }
+    mcp = {"$schema": "https://agent-plugins.org/schemas/1.0.0/mcp.schema.json", "mcpServers": {"python-hwpx": server}}
+    (out / "mcp.json").write_text(json.dumps(mcp, indent=2) + "\n", encoding="utf-8", newline="\n")
+
+    skill_md = out / "skills" / lock["skillName"] / "SKILL.md"
+    section = (source / "skill-section.md").read_text(encoding="utf-8")
+    skill_md.write_text(skill_md.read_text(encoding="utf-8") + section, encoding="utf-8", newline="\n")
+    return out
+
+
 def write_zip(tree: Path, target: Path, *, top_folder: bool) -> Path:
     target.unlink(missing_ok=True)
     with zipfile.ZipFile(target, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=9) as archive:
@@ -278,6 +314,7 @@ def main(argv: list[str] | None = None) -> int:
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--check", action="store_true", help="verify the lock against the public stack without network")
     mode.add_argument("--refresh-lock", action="store_true", help="re-pin wheels and docs from PyPI/GitHub")
+    parser.add_argument("--directory-url", metavar="URL", help="also build the directory edition around this MCP server")
     args = parser.parse_args(argv)
 
     if args.refresh_lock:
@@ -291,7 +328,12 @@ def main(argv: list[str] | None = None) -> int:
         print(f"[OK] {LOCK.relative_to(ROOT)} pins {lock['versions']}")
         return 0
 
-    for target in build(lock):
+    targets = [*build(lock)]
+    if args.directory_url:
+        plugin_tree = DIST / f"{load_json(SOURCES)['pluginName']}-plugin"
+        tree = assemble_directory_plugin(plugin_tree, lock, args.directory_url)
+        targets.append(write_zip(tree, DIST / f"{tree.name}-{web_version()}.zip", top_folder=False))
+    for target in targets:
         digest = sha256_bytes(target.read_bytes())
         print(f"[OK] {target.relative_to(ROOT)} ({target.stat().st_size} bytes) sha256={digest}")
     return 0

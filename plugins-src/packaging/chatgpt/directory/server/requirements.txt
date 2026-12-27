@@ -1,0 +1,2 @@
+python-hwpx==7.4.0
+python-hwpx-automation[mcp,http]==8.3.3

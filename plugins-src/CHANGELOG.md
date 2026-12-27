@@ -8,6 +8,10 @@
 - `scripts/build_chatgpt_skill.py --refresh-lock`이 PyPI의 최신 엔진을 고정합니다. 전에는 제품 정체성 파일의
   `currentPublic`을 따라서, 승격하지 않은 동안 새 엔진이 나와도 7.0.3·8.0.2에 머물렀습니다. `--check`는 고정값이 공개 조합보다
   낮거나 메이저가 다르면 실패합니다.
+- ChatGPT 플러그인 디렉터리 제출용 판을 만듭니다(`build_chatgpt_skill.py --directory-url <MCP 주소>`). 기존 스킬에 읽기 전용
+  원격 도구 둘을 더합니다: `check_official_notation`(공문 표기)과 `check_totals`(표 합계·비율). 서버
+  (`packaging/chatgpt/directory/server`)는 2,000자 이하의 글만 받고 저장하거나 기록하지 않으며, 파일·경로·주소를 받는 도구가
+  없습니다. 문서 파일은 전처럼 ChatGPT의 코드 실행 환경에서 다룹니다. 서버는 아직 띄우지 않았습니다.
 - Hermes 번들이 서버의 새 버전 확인을 끕니다(`HWPX_NO_UPDATE_CHECK=1`). Hermes 카탈로그는 설치 뒤 네트워크를 쓰지 않는다고 밝히고
   판을 커밋으로 고정하므로, 하루 한 번 PyPI를 읽거나 카탈로그 밖에서 올리라고 안내하지 않습니다.
 

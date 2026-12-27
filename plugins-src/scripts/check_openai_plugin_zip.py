@@ -78,7 +78,35 @@ def _svg_square(data: bytes) -> bool:
     return width == height and width >= 48
 
 
-def check(path: str) -> list[str]:
+def _check_directory_edition(mcp: dict, openai_ext: dict) -> list[str]:
+    """Rules that apply once the package names a remote MCP server."""
+    problems = []
+    servers = mcp.get("mcpServers") or {}
+    if len(servers) != 1:
+        problems.append("mcp.json must declare exactly one server")
+    for key, server in servers.items():
+        if not str(server.get("url", "")).startswith("https://"):
+            problems.append(f"mcp.json {key}: url must be a public HTTPS URL")
+        if server.get("headers"):
+            problems.append(f"mcp.json {key}: static headers are not accepted")
+        if server.get("extensions", {}).get("com.openai", {}).get("auth", {}).get("type") not in {"none", "mixed", "oauth"}:
+            problems.append(f"mcp.json {key}: extensions.com.openai.auth.type is required")
+    cases = (openai_ext.get("review") or {}).get("test_cases") or {}
+    positive, negative = cases.get("positive") or [], cases.get("negative") or []
+    if (len(positive), len(negative)) != (5, 3):
+        problems.append(f"review.test_cases needs 5 positive and 3 negative cases, got {len(positive)} and {len(negative)}")
+    for case in positive:
+        if not all(case.get(k) for k in ("description", "prompt", "tools_triggered", "expected_behavior")):
+            problems.append("review.test_cases.positive: description, prompt, tools_triggered and expected_behavior are required")
+    for case in negative:
+        if not all(case.get(k) for k in ("description", "prompt")):
+            problems.append("review.test_cases.negative: description and prompt are required")
+    if not (openai_ext.get("publication") or {}).get("release_notes"):
+        problems.append("publication.release_notes is required for MCP review")
+    return problems
+
+
+def check(path: str, *, directory: bool = False) -> list[str]:
     problems: list[str] = []
     if len(open(path, "rb").read()) > MAX_ARCHIVE:
         problems.append("archive_too_large")
@@ -107,7 +135,7 @@ def check(path: str) -> list[str]:
 
         if "plugin.json" not in files:
             return problems + ["plugin_manifest_missing: plugin.json must sit at the archive root"]
-        for forbidden in (".mcp.json", "mcp.json", ".app.json"):
+        for forbidden in (".mcp.json", ".app.json") if directory else (".mcp.json", "mcp.json", ".app.json"):
             if forbidden in files:
                 problems.append(f"mcp/app configuration excluded from skills-only upload: {forbidden}")
 
@@ -125,6 +153,9 @@ def check(path: str) -> list[str]:
         openai_ext = manifest.get("extensions", {}).get("com.openai", {})
         if "hooks" in openai_ext or "apps" in openai_ext or any(n.startswith("hooks/") for n in names):
             problems.append("ZIPs with lifecycle hooks or app references cannot currently be submitted")
+        if directory:
+            mcp = json.loads(archive.read("mcp.json")) if "mcp.json" in files else {}
+            problems += _check_directory_edition(mcp, openai_ext)
         review = openai_ext.get("review") or {}
         for key in FORBIDDEN_REVIEW_KEYS:
             if key in review:
@@ -227,8 +258,9 @@ def check(path: str) -> list[str]:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("zip")
+    parser.add_argument("--directory", action="store_true", help="the directory edition: skills plus one remote MCP server")
     args = parser.parse_args(argv)
-    problems = check(args.zip)
+    problems = check(args.zip, directory=args.directory)
     for problem in problems:
         print(f"[FAIL] {problem}")
     print("[OK] portal pre-flight passed" if not problems else f"{len(problems)} problem(s)")
