@@ -6,7 +6,7 @@ description: "한/글 문서(.hwpx, .hwp)를 읽고, 고치고, 표·누름틀�
 # hwpx (ChatGPT용 · 스킬 {{WEB_VERSION}})
 
 `.hwpx`는 ZIP 안에 OWPML XML이 든 한/글 문서이고, `.hwp`는 HWP 5.0 바이너리다. 이 스킬은 한컴 프로그램 없이
-python-hwpx 엔진으로 두 형식을 같은 문서 모델로 다룬다. 이 환경에는 MCP 도구(`start_workflow` 등)가 없다. 모든 작업은 Python 도구로 한다.
+python-hwpx 엔진으로 두 형식을 같은 문서 모델로 다룬다. 이 환경에는 문서를 다루는 MCP 도구(`start_workflow` 등)가 없다. 모든 작업은 Python 도구로 한다.
 
 ## 1. 시작 — 대화마다 한 번
 

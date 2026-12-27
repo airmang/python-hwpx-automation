@@ -37,7 +37,7 @@ def _frontmatter(text: str) -> dict[str, str]:
     return fields
 
 
-def test_lock_pins_current_public_train() -> None:
+def test_lock_pins_published_engines() -> None:
     lock = build.load_json(build.LOCK)
     build.check_lock(lock)
     wheels = {w["distribution"] for w in lock["wheels"]}
@@ -46,35 +46,42 @@ def test_lock_pins_current_public_train() -> None:
     assert all(re.fullmatch(r"[0-9a-f]{64}", item["sha256"]) for item in lock["wheels"] + lock["coreDocs"])
 
 
-def test_before_publication_the_lock_names_the_public_stack(monkeypatch: pytest.MonkeyPatch) -> None:
-    """An approved candidate has no wheels on PyPI yet; the lock follows it at promotion."""
+def test_lock_may_lead_the_public_stack_but_not_trail_it_or_change_major(monkeypatch: pytest.MonkeyPatch) -> None:
+    lock = build.load_json(build.LOCK)
+    versions = lock["versions"]
+    major = int(versions["core"].split(".")[0])
 
-    identity = build.load_json(build.IDENTITY)
-    components = identity["components"]
-    verified = {
-        "core": components["core"]["currentVersion"],
-        "automation": components["automation"]["currentVersion"],
-        "plugin": components["plugin"]["currentVersion"],
-    }
-    public = {"pythonHwpx": "1.2.3", "primaryApplication": "4.5.6", "plugin": "7.8.9"}
-    load_json = build.load_json
+    def public(core: str) -> None:
+        monkeypatch.setattr(build, "public_versions", lambda: {"core": core, "automation": versions["automation"]})
 
-    def with_state(status: str):
-        def load(path: Path):
-            data = load_json(path)
-            if Path(path) == build.IDENTITY:
-                data["releaseState"]["status"] = status
-                data["releaseState"]["currentPublic"].update(public)
-            return data
+    public(f"{major}.0.0")
+    build.check_lock(lock)
+    for core in (f"{major}.999.0", f"{major - 1}.0.0"):
+        public(core)
+        with pytest.raises(SystemExit, match="outside the public stack's line"):
+            build.check_lock(lock)
 
-        return load
 
-    monkeypatch.setattr(build, "load_json", with_state("release-approved"))
-    assert build.identity_versions() == {"core": "1.2.3", "automation": "4.5.6", "plugin": "7.8.9"}
-    monkeypatch.setattr(build, "load_json", with_state("unreleased-candidate"))
-    assert build.identity_versions() == {"core": "1.2.3", "automation": "4.5.6", "plugin": "7.8.9"}
-    monkeypatch.setattr(build, "load_json", with_state("released"))
-    assert build.identity_versions() == verified
+def test_refresh_pins_the_newest_published_engines(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The lock follows PyPI, whatever state the release train's identity is in."""
+
+    def fetch(url: str) -> bytes:
+        if not url.startswith("https://pypi.org/"):
+            assert "/v7.9.1/" in url
+            return b"doc"
+        name = url.split("/")[4]
+        assert url == f"https://pypi.org/pypi/{name}/json"  # latest, not a version from the identity
+        version = {"python-hwpx": "7.9.1", "python-hwpx-automation": "8.8.2"}[name]
+        filename = f"{name.replace('-', '_')}-{version}-py3-none-any.whl"
+        wheel = {"packagetype": "bdist_wheel", "filename": filename, "url": f"https://x/{filename}", "digests": {"sha256": "0" * 64}}
+        return json.dumps({"info": {"version": version}, "urls": [wheel]}).encode()
+
+    monkeypatch.setattr(build, "ROOT", tmp_path)
+    monkeypatch.setattr(build, "LOCK", tmp_path / "lock.json")
+    monkeypatch.setattr(build, "fetch", fetch)
+    lock = build.refresh_lock()
+    assert lock["versions"] == {"core": "7.9.1", "automation": "8.8.2"}
+    build.check_lock(lock)
 
 
 def test_skill_frontmatter_follows_agent_skills_limits() -> None:

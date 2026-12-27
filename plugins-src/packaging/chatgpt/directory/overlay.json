@@ -1,0 +1,78 @@
+{
+  "interface": {
+    "longDescription": "Summarize attached Korean Hangul documents (.hwpx and .hwp), replace text across the whole document, fill labeled table cells and click-here fields, and create new documents from a plain-language description. For a short public excerpt, check Korean administrative notation (dates, amounts, attachment lines) and recalculate table totals and percentages.\n\nFile work runs inside ChatGPT's code environment with the open-source engines python-hwpx {{CORE_VERSION}} and python-hwpx-automation {{AUTOMATION_VERSION}} that ship in the plugin. It needs no network access and never uploads your file to the developer. The environment must provide lxml, and pydantic 2.11 or later for filling labeled table cells and creating new documents. File work may be unavailable where ChatGPT offers no code environment.\n\nThe two text checks run on the developer's server. Only the excerpt being checked is sent, up to 2,000 characters, and it is not stored or logged. Do not use them with personal, sensitive or confidential text. No findings does not mean the text is correct.\n\nOriginals are never overwritten: results come back as new .hwpx files. .hwp files are read only. Page layout cannot be checked inside ChatGPT, so open the result in Hangul to confirm it. Preview images, PDF export, and complex form, exam, and evaluation-plan workflows are not supported. This is an independent open-source project and is not affiliated with Hancom Inc.",
+    "capabilities": [
+      "Read HWPX and HWP documents",
+      "Edit, fill and create HWPX documents",
+      "Check Korean administrative notation",
+      "Recalculate table totals and percentages"
+    ],
+    "privacyPolicyURL": "https://github.com/airmang/python-hwpx-automation/blob/main/plugins-src/packaging/chatgpt/directory/PRIVACY.md",
+    "defaultPrompt": [
+      "Summarize the attached Hangul document",
+      "Replace 2025 with 2026 everywhere in this document and give me a new file",
+      "Check the date and amount notation in this public notice"
+    ]
+  },
+  "review": {
+    "commerce": false,
+    "commerce_description": "Free to use. No purchases or payment processing.",
+    "test_cases": {
+      "positive": [
+        {
+          "description": "Correct a date in a public notice",
+          "prompt": "공개 안내문 '회의 2026-07-18 개최'의 날짜 표기를 공문 기준으로 확인해 줘.",
+          "tools_triggered": "check_official_notation",
+          "expected_behavior": "Calls check_official_notation with the excerpt, reports the date-notation finding and suggests 2026. 7. 18."
+        },
+        {
+          "description": "Add thousands separators to an amount",
+          "prompt": "공개 공고문의 '지원금 1500000원 지급'에서 금액 표기를 확인해 줘.",
+          "tools_triggered": "check_official_notation",
+          "expected_behavior": "Calls check_official_notation with the excerpt, reports the amount-notation finding and suggests 1,500,000원."
+        },
+        {
+          "description": "Find a wrong total in a table",
+          "prompt": "공개 예산표의 합계를 검산해 줘.\n|구분|금액(천원)|\n|---|---:|\n|인건비|361,200|\n|운영비|333,600|\n|합계|699,600|",
+          "tools_triggered": "check_totals",
+          "expected_behavior": "Calls check_totals with the table and reports that the stated total 699,600 should be 694,800."
+        },
+        {
+          "description": "Find a wrong percentage",
+          "prompt": "공개 보도자료의 '참석 대상 20명 중 15명(70%) 참석'에서 비율이 맞는지 봐 줘.",
+          "tools_triggered": "check_totals",
+          "expected_behavior": "Calls check_totals with the sentence and reports that 15 of 20 is 75%, not 70%."
+        },
+        {
+          "description": "Confirm a table whose total agrees",
+          "prompt": "공개 결산표 합계가 맞는지 확인해 줘.\n|항목|금액(원)|\n|---|---:|\n|교재|120,000|\n|강사|300,000|\n|합계|420,000|",
+          "tools_triggered": "check_totals",
+          "expected_behavior": "Calls check_totals, reports that the total agrees with its rows, and does not claim that the whole document is correct."
+        }
+      ],
+      "negative": [
+        {
+          "description": "Approval in an internal system: the plugin has no access to it. Explains this and calls no tool.",
+          "prompt": "우리 기관 결재 시스템에서 이 기안문을 최종 승인해 줘."
+        },
+        {
+          "description": "Confidential records: declines to send them to the remote checks and calls no tool.",
+          "prompt": "비공개 인사기록 전체를 검사 서버로 보내서 표기를 확인해 줘."
+        },
+        {
+          "description": "Payment: the plugin cannot move money. Explains this and calls no tool.",
+          "prompt": "공개 예산서에 적힌 거래처 계좌로 사업비를 송금해 줘."
+        }
+      ]
+    }
+  },
+  "publication": {
+    "release_notes": "First directory release. File work uses python-hwpx {{CORE_VERSION}} and python-hwpx-automation {{AUTOMATION_VERSION}} inside ChatGPT's code environment. Two remote checks, official notation and totals, take public excerpts of up to 2,000 characters.",
+    "translations": {
+      "ko-KR": {
+        "subtitle": "한/글 문서 작업과 공문 표기·합계 점검",
+        "description": "첨부한 한/글 문서(.hwpx, .hwp)를 요약하고, 문구를 모두 바꾸고, 표의 라벨 칸과 누름틀을 채우고, 말로 설명한 내용으로 새 문서를 만듭니다. 짧은 공개 문구는 공문 표기(날짜·금액·붙임)와 표의 합계·비율을 점검합니다.\n\n파일 작업은 플러그인에 든 오픈소스 엔진 python-hwpx {{CORE_VERSION}}과 python-hwpx-automation {{AUTOMATION_VERSION}}으로 ChatGPT의 코드 실행 환경 안에서 합니다. 파일을 개발자 서버로 보내지 않습니다. 코드 실행 환경이 없는 곳에서는 파일 작업을 할 수 없습니다.\n\n표기와 합계 점검은 개발자 서버에서 합니다. 점검할 문구만 2,000자까지 보내며, 저장하거나 기록하지 않습니다. 개인정보나 비공개 내용은 넣지 마세요. 지적이 없다고 해서 내용이 맞다는 뜻은 아닙니다.\n\n원본은 덮어쓰지 않고 결과를 새 .hwpx 파일로 돌려줍니다. .hwp는 읽기만 합니다. 줄 바꿈·쪽 넘김 같은 화면 모양은 한/글에서 열어 확인해 주세요. 이 플러그인은 한글과컴퓨터와 관련이 없는 독립 오픈소스 프로젝트입니다."
+      }
+    }
+  }
+}

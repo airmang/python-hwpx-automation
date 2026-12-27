@@ -10,7 +10,7 @@ core documentation copied from a release tag) is pinned by URL and sha256 in
 Usage::
 
     python3 scripts/build_chatgpt_skill.py                 # dist/<plugin>-skill-<ver>.zip + dist/<plugin>-plugin-<ver>.zip
-    python3 scripts/build_chatgpt_skill.py --check         # lock matches product identity (offline)
+    python3 scripts/build_chatgpt_skill.py --check         # lock is in the public stack's line (offline)
     python3 scripts/build_chatgpt_skill.py --refresh-lock  # re-pin from PyPI / GitHub (network)
 """
 
@@ -56,29 +56,15 @@ def load_json(path: Path) -> dict:
     return json.loads(path.read_text(encoding="utf-8"))
 
 
-def identity_versions() -> dict[str, str]:
-    """The versions the lock names.
+def public_versions() -> dict[str, str]:
+    """The oldest engines the lock may name: the public stack recorded in the product identity."""
 
-    The verified stack once the train is ``released``. Before that the candidate's wheels are not on
-    PyPI, so the lock keeps the stack that is public (``releaseState.currentPublic``); promotion
-    refreshes it (``--refresh-lock``).
-    """
+    public = load_json(IDENTITY)["releaseState"]["currentPublic"]
+    return {"core": public["pythonHwpx"], "automation": public["primaryApplication"]}
 
-    identity = load_json(IDENTITY)
-    release_state = identity.get("releaseState", {})
-    public = release_state.get("currentPublic")
-    if release_state.get("status") != "released" and isinstance(public, dict):
-        return {
-            "core": public["pythonHwpx"],
-            "automation": public["primaryApplication"],
-            "plugin": public["plugin"],
-        }
-    components = identity["components"]
-    return {
-        "core": components["core"]["currentVersion"],
-        "automation": components["automation"]["currentVersion"],
-        "plugin": components["plugin"]["currentVersion"],
-    }
+
+def release_tuple(version: str) -> tuple[int, ...]:
+    return tuple(int(part) for part in version.split("."))
 
 
 def pypi_wheel(name: str, version: str | None) -> dict:
@@ -98,12 +84,11 @@ def pypi_wheel(name: str, version: str | None) -> dict:
 
 
 def refresh_lock() -> dict:
-    versions = identity_versions()
+    # What PyPI serves today, not the identity's stack: the ZIP has its own version line and is
+    # uploaded by hand, so it must not wait for a train promotion.
     sources = load_json(SOURCES)
-    wheels = [
-        pypi_wheel("python-hwpx", versions["core"]),
-        pypi_wheel("python-hwpx-automation", versions["automation"]),
-    ]
+    wheels = [pypi_wheel("python-hwpx", None), pypi_wheel("python-hwpx-automation", None)]
+    versions = {"core": wheels[0]["version"], "automation": wheels[1]["version"]}
     wheels += [pypi_wheel(*spec.split("==")) for spec in sources["runtimeDependencies"]]
 
     tag = f"v{versions['core']}"
@@ -127,17 +112,19 @@ def refresh_lock() -> dict:
 def check_lock(lock: dict) -> None:
     if lock.get("schemaVersion") != LOCK_SCHEMA:
         raise SystemExit(f"unexpected lock schema: {lock.get('schemaVersion')}")
-    expected = identity_versions()
-    if lock["versions"] != expected:
-        raise SystemExit(
-            f"lock versions {lock['versions']} != product identity {expected}; "
-            "run scripts/build_chatgpt_skill.py --refresh-lock"
-        )
-    pinned = {w["distribution"]: w["version"] for w in lock["wheels"]}
-    if pinned.get("python-hwpx") != expected["core"] or pinned.get("python-hwpx-automation") != expected["automation"]:
-        raise SystemExit(f"lock wheels {pinned} do not pin the current public engine")
-    if any(doc["tag"] != f"v{expected['core']}" for doc in lock["coreDocs"]):
-        raise SystemExit("core documentation is not pinned to the current core tag")
+    versions = lock["versions"]
+    for key, public in public_versions().items():
+        pinned, floor = release_tuple(versions[key]), release_tuple(public)
+        if pinned < floor or pinned[0] != floor[0]:
+            raise SystemExit(
+                f"lock {key} {versions[key]} is outside the public stack's line (>= {public}, same major); "
+                "run scripts/build_chatgpt_skill.py --refresh-lock"
+            )
+    wheels = {w["distribution"]: w["version"] for w in lock["wheels"]}
+    if wheels.get("python-hwpx") != versions["core"] or wheels.get("python-hwpx-automation") != versions["automation"]:
+        raise SystemExit(f"lock wheels {wheels} do not match the lock versions {versions}")
+    if any(doc["tag"] != f"v{versions['core']}" for doc in lock["coreDocs"]):
+        raise SystemExit("core documentation is not pinned to the lock's core tag")
 
 
 def cached(url: str, digest: str) -> bytes:
@@ -258,6 +245,42 @@ def assemble_plugin(skill_tree: Path, lock: dict) -> Path:
     return out
 
 
+def assemble_directory_plugin(plugin_tree: Path, lock: dict, server_url: str) -> Path:
+    """The plugin for the public directory: the skills-only plugin plus one remote MCP server.
+
+    OpenAI's portal refuses skills-only submissions, and a listed skills-only plugin cannot gain a
+    server later, so this edition carries ``mcp.json`` from its first upload.
+    """
+    if not re.fullmatch(r"https://[A-Za-z0-9.-]+(?::\d+)?/\S*", server_url):
+        raise SystemExit(f"the MCP server needs a public https URL with a path, got {server_url!r}")
+    source = SOURCE / "directory"
+    out = DIST / f"{load_json(SOURCES)['pluginName']}-directory-plugin"
+    if out.exists():
+        shutil.rmtree(out)
+    shutil.copytree(plugin_tree, out)
+
+    manifest = load_json(out / "plugin.json")
+    extension = manifest["extensions"]["com.openai"]
+    overlay = json.loads(render_template((source / "overlay.json").read_text(encoding="utf-8"), lock))
+    for section, values in overlay.items():
+        extension[section] = {**extension.get(section, {}), **values}
+    manifest_text = json.dumps(manifest, ensure_ascii=False, indent=2) + "\n"
+    (out / "plugin.json").write_text(manifest_text, encoding="utf-8", newline="\n")
+
+    server = {
+        "type": "streamable-http",
+        "url": server_url,
+        "extensions": {"com.openai": {"auth": {"type": "none"}}},
+    }
+    mcp = {"$schema": "https://agent-plugins.org/schemas/1.0.0/mcp.schema.json", "mcpServers": {"python-hwpx": server}}
+    (out / "mcp.json").write_text(json.dumps(mcp, indent=2) + "\n", encoding="utf-8", newline="\n")
+
+    skill_md = out / "skills" / lock["skillName"] / "SKILL.md"
+    section = (source / "skill-section.md").read_text(encoding="utf-8")
+    skill_md.write_text(skill_md.read_text(encoding="utf-8") + section, encoding="utf-8", newline="\n")
+    return out
+
+
 def write_zip(tree: Path, target: Path, *, top_folder: bool) -> Path:
     target.unlink(missing_ok=True)
     with zipfile.ZipFile(target, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=9) as archive:
@@ -289,8 +312,9 @@ def build(lock: dict) -> tuple[Path, Path]:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     mode = parser.add_mutually_exclusive_group()
-    mode.add_argument("--check", action="store_true", help="verify the lock against product identity without network")
+    mode.add_argument("--check", action="store_true", help="verify the lock against the public stack without network")
     mode.add_argument("--refresh-lock", action="store_true", help="re-pin wheels and docs from PyPI/GitHub")
+    parser.add_argument("--directory-url", metavar="URL", help="also build the directory edition around this MCP server")
     args = parser.parse_args(argv)
 
     if args.refresh_lock:
@@ -304,7 +328,12 @@ def main(argv: list[str] | None = None) -> int:
         print(f"[OK] {LOCK.relative_to(ROOT)} pins {lock['versions']}")
         return 0
 
-    for target in build(lock):
+    targets = [*build(lock)]
+    if args.directory_url:
+        plugin_tree = DIST / f"{load_json(SOURCES)['pluginName']}-plugin"
+        tree = assemble_directory_plugin(plugin_tree, lock, args.directory_url)
+        targets.append(write_zip(tree, DIST / f"{tree.name}-{web_version()}.zip", top_folder=False))
+    for target in targets:
         digest = sha256_bytes(target.read_bytes())
         print(f"[OK] {target.relative_to(ROOT)} ({target.stat().st_size} bytes) sha256={digest}")
     return 0
