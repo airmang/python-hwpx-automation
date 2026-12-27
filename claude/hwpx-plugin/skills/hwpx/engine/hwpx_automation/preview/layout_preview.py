@@ -17,10 +17,11 @@ import io
 import math
 import re
 from collections import Counter
-from collections.abc import Iterator, Mapping
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
+from itertools import accumulate
 from pathlib import Path
 from typing import Any
 from xml.etree import ElementTree as ET
@@ -330,9 +331,10 @@ def _css_border_width(value: str | None, default: str = "0.1mm") -> str:
 
 def _safe_int(value: str | None, default: int = 0) -> int:
     try:
-        return int(value or default)
+        number = int(value or default)
     except ValueError:
         return default
+    return number if abs(number) < 2**63 else default  # past any size of a document, and what a float holds
 
 
 def _read_package_parts(source: str | Path | bytes) -> tuple[dict[str, bytes], list[str]]:
@@ -995,27 +997,35 @@ def _auto_number(node: ET.Element) -> str | None:
 _ROOM = "\x00room:"
 
 
-def _inline_rooms(paragraph: ET.Element, lines: list[Any], placed: Mapping[int, Any]) -> dict[int, tuple]:
+def _line_holding(place: int | None, lines: Iterable[Any]) -> Any | None:
+    """The line whose text range holds a place counted as :func:`_inline_places` counts them."""
+    return next((line for line in lines if place is not None and None not in (line.text_start, line.text_end)
+                 and line.text_start <= place < line.text_end), None)
+
+
+def _inline_rooms(paragraph: ET.Element, lines: Sequence[Any], placed: Mapping[Any, Any]) -> dict[int, tuple]:
     """The room each of *lines* (by ``id``) keeps for the objects set as characters in it, as inserts.
 
     The engine's line text leaves an object set as a character out, but the object stands in the line, as wide
-    as it is: the text after it begins after it. Each object the engine places (*placed*, by its index among
-    the paragraph's objects) on a line keeps its width at its offset in the paragraph's text, counted as
-    :func:`_find_text_in_run` reads a run."""
-    order = [node for node in paragraph.iter() if node.tag in _OBJECT_TAGS]
-    offsets = {order.index(node): at for node, at in _paragraph_offsets(paragraph)[0].items() if node in order}
+    as it is: the text after it begins after it. Each object the engine places (*placed*, by its element) on a
+    line keeps its width and its outer margins at its offset in the paragraph's text, counted as :func:`_find_text_in_run` reads a
+    run. Its line is the one whose text range holds it. *lines* are all the paragraph's, from its first."""
+    if not any(obj.wrap == "AS_CHARACTER" for obj in placed.values()):
+        return {}
+    offsets, places = _paragraph_offsets(paragraph)[0], _inline_places(paragraph)
+    own = {node for run in paragraph.findall(f"{_HP}run") for node in _run_objects(run)}
+    starts = dict(zip(map(id, lines), accumulate((len(line.text or "") for line in lines), initial=0)))
     rooms: dict[int, list[tuple[int, str, str]]] = {}
-    start = 0
-    for line in lines:
-        text = line.text or ""
-        for index, obj in placed.items():
-            at = offsets.get(index)
-            if (at is None or obj.wrap != "AS_CHARACTER" or obj.width is None or obj.page != line.position.page
-                    or obj.top is None or not line.top <= obj.top < line.top + max(line.height, 1)
-                    or not start <= at <= start + len(text)):
-                continue
-            rooms.setdefault(id(line), []).append((at - start, f"{_ROOM}{_fmt_mm(_hwp_to_mm(obj.width))}", ""))
-        start += len(text)
+    for node, at in offsets.items():
+        obj = placed.get(node) if node in own else None  # what a table's cells hold stands in their lines
+        if obj is None or obj.wrap != "AS_CHARACTER" or obj.width is None or obj.top is None:
+            continue
+        line = _line_holding(places.get(node), lines)
+        if line is not None and 0 <= at - starts[id(line)] <= len(line.text or ""):
+            margin = node.find(f"{_HP}outMargin")
+            beside = sum(max(0, _signed_hwp(margin.get(side))) for side in ("left", "right")) if margin is not None else 0
+            room = f"{_ROOM}{_fmt_mm(_hwp_to_mm(obj.width + beside))}"
+            rooms.setdefault(id(line), []).append((at - starts[id(line)], room, ""))
     return {key: tuple(sorted(value)) for key, value in rooms.items()}
 
 
@@ -2120,6 +2130,9 @@ def _base_css(mode: str) -> str:
         ".hwpx-table td { box-sizing: border-box; overflow-wrap: anywhere; }\n"
         ".hwpx-equation { display: inline-block; vertical-align: middle; }\n"
         ".hwpx-equation math { font-size: 1.08em; }\n"
+        # In its engine box an equation is as large as the file sets it, its fractions and limits full size.
+        ".hwpx-placed-equation { display: flex; align-items: center; line-height: 1; white-space: nowrap; }\n"
+        ".hwpx-placed-equation math { font-size: 1em; math-style: normal; }\n"
         ".hwpx-equation-fallback { display: inline-flex; align-items: baseline; "
         "gap: 0.4em; padding: 0.05em 0.4em; border: 1px solid #d7b48a; "
         "border-radius: 4px; background: #fff7ec; white-space: normal; }\n"
@@ -2496,8 +2509,9 @@ def _line_frame(line: Any, page: Any) -> tuple[float, float | None, float, bool]
     area = next((area for area in reversed(page.column_areas) if area.top <= line.top), None)
     column = line.position.column
     # The first column starts at the body's left edge whatever columns are set (a header's line stands above them).
-    column_x = 0 if column == 0 else None if area is None or column >= len(area.widths) or area.gap is None else (
-        sum(area.widths[:column]) + column * area.gap
+    gaps = _area_gaps(area) if area is not None and column < len(area.widths) else None
+    column_x = 0 if column == 0 else None if area is None or gaps is None else (
+        sum(area.widths[:column]) + sum(gaps[:column])
     )
     offset = column_x + line.x if column_x is not None and line.x is not None else None
     approximate = bool(line.text) and (offset is None or line.width is None)
@@ -2739,7 +2753,7 @@ def _table_anchors(
         if drawable and pages is not None and 0 <= page < len(pages):
             positioned = _positioned_table(
                 table, tuple(rows), placed.table, pages[page], styles, plans, at_coordinates,
-                unplaced=closing and _has_unplaced_cells(table, plans), placements=placements,
+                unplaced=closing and _has_unplaced_cells(table, plans), placements=placements, objects=sources.objects,
             )
         box = _rows_box(table, rows)
         if positioned is None:
@@ -2752,8 +2766,8 @@ def _table_anchors(
             # The objects its cells hold stand at their own places; a flow page draws them in the flowing rows.
             # Either way a picture takes the number the flowing rows gave it.
             flowed, counter.pictures = counter.pictures, numbered
-            for node in held:
-                found = sources.objects.get(node)
+            repeats = _repeated_objects(table, placed, rows, sources.objects, pages) if held and pages else []
+            for node, found in [(node, sources.objects.get(node)) for node in held] + repeats:
                 if found is None or found.page != page:
                     continue
                 drawn: Counter[tuple[str, str]] = Counter()
@@ -2832,10 +2846,38 @@ def _floating_table(table: ET.Element, markup: str, lines: tuple[Any, ...], page
 
 def _cell_held_objects(table: ET.Element) -> list[ET.Element]:
     """The objects the cells of *table* anchor in their own paragraphs (a nested table's are its own)."""
-    return [
-        node for cell in table.findall(f"{_HP}tr/{_HP}tc") for paragraph in cell.findall(f"{_HP}subList/{_HP}p")
-        for run in paragraph.findall(f"{_HP}run") for node in _run_objects(run)
-    ]
+    return [node for cell in table.findall(f"{_HP}tr/{_HP}tc") for node in _held_objects(cell)]
+
+
+def _held_objects(cell: ET.Element) -> list[ET.Element]:
+    """The objects one cell anchors in its own paragraphs."""
+    return [node for run in cell.findall(f"{_HP}subList/{_HP}p/{_HP}run") for node in _run_objects(run)]
+
+
+def _repeated_objects(
+    table: ET.Element, placed: Any, rows: Sequence[Any], objects: Mapping[Any, Any], pages: Sequence[Any],
+) -> list[tuple[ET.Element, Any]]:
+    """The objects the heading rows repeated among *rows* hold, each where it stands in its own row: the engine
+    places an object once, on the page of the row it is written in."""
+    cells = table.findall(f"{_HP}tr/{_HP}tc")
+    first = {row.row: row for row in placed.rows if not row.repeated}
+    found = []
+    for row in rows:
+        own = first.get(row.row) if row.repeated else None
+        if own is None or None in (own.top, own.x, row.top, row.x):
+            continue
+        lefts = [_column_left(pages[at.page], at.column, at.top) for at in (own, row)]
+        if None in lefts:
+            continue
+        across, down = lefts[1] + row.x - lefts[0] - own.x, row.top - own.top
+        for cell in row.cells:
+            for node in _held_objects(cells[cell.source_index]):
+                obj = objects.get(node)
+                if obj is not None and None not in (obj.x, obj.top) and obj.page == own.page:
+                    found.append((node, replace(
+                        obj, page=row.page, column=row.column, x=obj.x + across, top=obj.top + down,
+                    )))
+    return found
 
 
 def _cell_tables(table: ET.Element) -> list[ET.Element]:
@@ -2908,9 +2950,12 @@ def _has_unplaced_cells(table: ET.Element, plans: Mapping[int, _CellPlan]) -> bo
 def _column_left(page: Any, column: int, top: int) -> int | None:
     """Paper x of the left edge of *column* on *page*, for the column configuration in force at *top*."""
     area = next((area for area in reversed(page.column_areas) if area.top <= top), None)
-    if area is None or column >= len(area.widths) or (column and area.gap is None):
+    if area is None or column >= len(area.widths):
         return None
-    left: int = page.body[0] + sum(area.widths[:column]) + column * (area.gap or 0)
+    gaps = _area_gaps(area)
+    if column and gaps is None:
+        return None
+    left: int = page.body[0] + sum(area.widths[:column]) + sum((gaps or ())[:column])
     return left
 
 
@@ -2928,6 +2973,7 @@ def _positioned_table(
     table: ET.Element, rows: tuple[Any, ...], number: int, page: Any, styles: Mapping[str, Any],
     plans: Mapping[int, _CellPlan], issues: Counter[tuple[str, str]], *, unplaced: bool,
     placements: Mapping[Any, Any] | None = None, area_left: int | None = None,
+    objects: Mapping[Any, Any] | None = None,
 ) -> str | None:
     """The rows the engine set on one page, drawn at the engine's coordinates; ``None`` when a value is missing.
 
@@ -2954,6 +3000,7 @@ def _positioned_table(
         markup = _positioned_table(
             child, here, found.table, page, styles, child_plans, issues,
             unplaced=here[-1] is found.rows[-1] and _has_unplaced_cells(child, child_plans), placements=placements,
+            objects=objects,
         )
         if markup is None:
             return None
@@ -2992,6 +3039,10 @@ def _positioned_table(
     right = max(box[5] + box[1].width for box in boxes)
     bottom = max(box[6] + box[1].height for box in boxes)
     cells = []
+    parts: dict[int, list[Any]] = {}
+    for part in getattr((placements or {}).get(table), "rows", ()) if objects else ():
+        for cell in part.cells if not part.repeated else ():
+            parts.setdefault(cell.source_index, []).extend(line for line in _fragment_lines(cell) if line.text is not None)
     for row, cell, source, own, lines, cell_x, cell_top in boxes:
         border_ref = source.get("borderFillIDRef") or table.get("borderFillIDRef")
         css = _border_style(border_ref, styles, issues=issues)
@@ -3006,7 +3057,12 @@ def _positioned_table(
             "background": css["background"] if css["background"] != "transparent" else None,
         })
         inserts = _line_numbers(lines, [own[line.paragraph] for line in lines], own, source) if lines else []
-        drawn = "".join(_positioned_cell_line(line, own[line.paragraph], styles, numbers)
+        rooms: dict[int, tuple] = {}
+        # A cell set on several pages gives its lines in parts: a paragraph's text is counted from its first.
+        whole = lines if row.repeated or cell.source_index not in parts else parts[cell.source_index]
+        for index in {line.paragraph for line in lines} if objects else ():
+            rooms.update(_inline_rooms(own[index], [line for line in whole if line.paragraph == index], objects or {}))
+        drawn = "".join(_positioned_cell_line(line, own[line.paragraph], styles, numbers + rooms.get(id(line), ()))
                         for line, numbers in zip(lines, inserts))
         cells.append(
             f'<div class="hwpx-engine-cell" data-engine-row="{row.row}" data-engine-column="{cell.column}" '
@@ -3180,22 +3236,57 @@ def _shape_points(element: ET.Element, width: int, height: int) -> list[tuple[fl
     ]
 
 
+def _curve_path(element: ET.Element, width: int, height: int) -> str | None:
+    """The path of a curve (``hp:seg``) in the drawn box: its straight pieces straight, and a smooth line through
+    the points of its curved ones (each leaves a point towards the one after the next, as Hancom bends them)."""
+    pieces = element.findall(f"{_HP}seg")
+    if not pieces:
+        return None
+    size = element.find(f"{_HP}orgSz")
+    across = width / (_safe_int(size.get("width") if size is not None else None, width) or width or 1)
+    down = height / (_safe_int(size.get("height") if size is not None else None, height) or height or 1)
+
+    def point(piece: ET.Element, end: str) -> tuple[float, float]:
+        return _safe_int(piece.get(f"x{end}")) * across, _safe_int(piece.get(f"y{end}")) * down
+
+    points = [point(pieces[0], "1"), *(point(piece, "2") for piece in pieces)]
+    closed = len(points) > 2 and points[0] == points[-1]
+    path = [f"M{points[0][0]:.0f},{points[0][1]:.0f}"]
+    for index, piece in enumerate(pieces):
+        start, end = points[index], points[index + 1]
+        if (piece.get("type") or "CURVE").upper() == "LINE":
+            path.append(f"L{end[0]:.0f},{end[1]:.0f}")
+            continue
+        before = points[index - 1] if index else points[-2] if closed else start
+        after = points[index + 2] if index + 2 < len(points) else points[1] if closed else end
+        first = [start[axis] + (end[axis] - before[axis]) / 6 for axis in (0, 1)]
+        second = [end[axis] - (after[axis] - start[axis]) / 6 for axis in (0, 1)]
+        path.append(f"C{first[0]:.0f},{first[1]:.0f} {second[0]:.0f},{second[1]:.0f} {end[0]:.0f},{end[1]:.0f}")
+    return " ".join(path)
+
+
+#: The line kinds of a drawing (``hp:lineShape@style``) a browser draws: the CSS border style, and the SVG dashes
+#: in widths of the line. Another kind is drawn solid, counted.
+_DASHES = {"DASH": ("dashed", (4, 3)), "LONG_DASH": ("dashed", (8, 3)), "DOT": ("dotted", (1, 2))}
+
+
 def _shape_drawing(element: ET.Element, width: int, height: int, issues: Counter[tuple[str, str]], kind: str
                    ) -> tuple[dict[str, str | None], str]:
     """The outline of a drawing in its box: (CSS of the box, markup inside it).
 
-    Its line colour and width are the file's (``hp:lineShape``; a dashed or doubled line is drawn solid
-    and counted); its fill one colour (:func:`_shape_fill`). A rectangle or an ellipse is the box's own
-    border, a line or polygon an SVG path through its points; any other drawing is drawn as its
+    Its line colour, width and dashes are the file's (``hp:lineShape``; a kind not in :data:`_DASHES` is drawn
+    solid and counted); its fill one colour (:func:`_shape_fill`). A rectangle or an ellipse is the box's own
+    border, a line, polygon or curve an SVG figure through its points; any other drawing is drawn as its
     bounding box, and counted.
     """
     line = element.find(f"{_HP}lineShape")
     style = ((line.get("style") if line is not None else None) or "SOLID").upper()
     color = _css_color(line.get("color") if line is not None else None)
     stroke_mm = max(_hwp_to_mm(line.get("width") if line is not None else None), 0.1)
-    if style not in ("SOLID", "NONE"):
+    border_style, dashes = _DASHES.get(style, ("solid", ()))
+    if style not in ("SOLID", "NONE") and not dashes:
         issues[(kind, "shape line style is drawn solid")] += 1
-    border = "none" if style == "NONE" else f"{_fmt_mm(stroke_mm)} solid {color}"
+    border = "none" if style == "NONE" else f"{_fmt_mm(stroke_mm)} {border_style} {color}"
     fill = _shape_fill(element, issues, kind)
     local = element.tag.removeprefix(_HP)
     if local in ("rect", "ellipse"):
@@ -3203,17 +3294,21 @@ def _shape_drawing(element: ET.Element, width: int, height: int, issues: Counter
                                                    if _safe_int(element.get("ratio")) else None)
         return {"border": border, "background": fill, "border-radius": radius}, ""
     points = _shape_points(element, width, height) if local in ("line", "connectLine", "polygon") else None
-    if points is None:
+    path = _curve_path(element, width, height) if local == "curve" else None
+    if points is None and path is None:
         issues[(kind, "shape is drawn as its bounding box")] += 1
         return {"border": border if style != "NONE" else "none", "border-style": "dashed", "background": fill}, ""
-    coordinates = " ".join(f"{x:.0f},{y:.0f}" for x, y in points)
+    coordinates = " ".join(f"{x:.0f},{y:.0f}" for x, y in points or ())
     stroke = "none" if style == "NONE" else color
     stroke_px = f"{stroke_mm * 96 / 25.4:.2f}"
-    figure = "polygon" if local == "polygon" else "polyline"
+    lengths = " ".join(f"{part * stroke_mm * 96 / 25.4:.2f}" for part in dashes)
+    dash = f' stroke-dasharray="{lengths}"' if dashes else ""
+    outline = "polygon" if local == "polygon" else "polyline"
+    figure = f'path d="{path}"' if path else f'{outline} points="{coordinates}"'
     svg = (
         f'<svg class="hwpx-shape-svg" viewBox="0 0 {max(width, 1)} {max(height, 1)}" preserveAspectRatio="none" '
-        f'aria-hidden="true"><{figure} points="{coordinates}" fill="{html.escape(fill or "none")}" '
-        f'stroke="{html.escape(stroke)}" stroke-width="{stroke_px}" vector-effect="non-scaling-stroke"/></svg>'
+        f'aria-hidden="true"><{figure} fill="{html.escape(fill or "none")}" '
+        f'stroke="{html.escape(stroke)}" stroke-width="{stroke_px}"{dash} vector-effect="non-scaling-stroke"/></svg>'
     )
     return {"border": "none"}, svg
 
@@ -3315,6 +3410,8 @@ def _object_box(
         look, content = _shape_drawing(element, width, height, issues, kind)
         content += _box_text(element, placed, styles, issues, kind)
     elif element.tag == _EQUATION_TAG:
+        classes += " hwpx-placed-equation"
+        look = {"font-size": _fmt_pt(_safe_int(element.get("baseUnit"), 1000) / 100)}
         content = _render_equation_element(element)
     else:
         classes += " hwpx-object-placeholder"
@@ -3444,6 +3541,9 @@ def _object_anchor(
         if approximate is not None:
             issues[(kind, approximate[2])] += 1
             rect = (approximate[0], approximate[1], *size)
+    near = rect is not None and placed is not None and _APPROX_INLINE in placed.unavailable  # _seated_in_lines
+    if near:
+        issues[(kind, _APPROX_INLINE)] += 1
     positioned = rect is not None
     flow_left: int | None = None
     overlay = ""
@@ -3459,7 +3559,7 @@ def _object_anchor(
                 column = placed.column if placed is not None and placed.column is not None else 0
                 flow_left = _column_left(pages[page], column, rect[1])
         attrs = overlay + (f' data-wrap="{html.escape(wrap)}"' if wrap else "")
-        if approximate is not None:
+        if approximate is not None or near:
             attrs += ' data-approx="place"'
         markup = _object_box(element, placed, rect, images, issues, counter, styles, objects or {}, attrs=attrs,
                              flow_left=flow_left)
@@ -4032,10 +4132,10 @@ def _column_flow(
     rows = []
     for number, area in enumerate(areas):
         widths = area.widths or (body_width,)
-        gap = area.gap
-        if gap is None and len(widths) > 1:
+        gaps = _area_gaps(area) if area.widths else ()
+        if gaps is None:
             issues[("page-flow", "column gap is not given: the columns are spaced evenly")] += 1
-            gap = max(0, (body_width - sum(widths)) // (len(widths) - 1))
+            gaps = (max(0, (body_width - sum(widths)) // (len(widths) - 1)),) * (len(widths) - 1)
         foot = areas[number + 1].top if number + 1 < len(areas) else body_top + body_height
         if number in across:
             rows.append(f'<div class="hwpx-engine-column-across" data-column-area="{number}">'
@@ -4044,7 +4144,7 @@ def _column_flow(
         for column, width in enumerate(widths):
             css = _style_attr({
                 "width": _fmt_mm(_hwp_to_mm(width)),
-                "margin-left": _fmt_mm(_hwp_to_mm(gap)) if column and gap else None,
+                "margin-left": _fmt_mm(_hwp_to_mm(gaps[column - 1])) if column and gaps[column - 1] else None,
             })
             columns.append(f'<div class="hwpx-engine-column" data-column="{column}" style="{css}">'
                            f'{"".join(held.get((number, column), []))}</div>')
@@ -4497,6 +4597,124 @@ def _seated_inline_table(table: ET.Element, placed: Any, lines: tuple[Any, ...],
     return replace(placed, rows=rows, unavailable=unavailable + (_SEATED_INLINE_TABLE[1],))
 
 
+#: How far down a line of text its foot stands (the line's ``baseline`` over its height, as Hancom writes them).
+_TEXT_ASCENT = 0.85
+
+
+def _object_ascent(element: ET.Element, height: int) -> float:
+    """How much of an object set as a character stands above the foot of its line's text: an equation states it
+    (``hp:equation@baseLine``, per cent of its height); any other object stands on it whole."""
+    if element.tag != _EQUATION_TAG:
+        return height
+    return height * _safe_int(element.get("baseLine"), 85) / 100
+
+
+def _seated_in_lines(
+    paragraph: ET.Element, lines: Sequence[Any], objects: Mapping[Any, Any], page: int | None, origin: int,
+) -> dict[Any, Any]:
+    """The objects set as characters in *paragraph* the engine gives a left edge, with the top their line gives.
+
+    The engine leaves the top out where the line is taller than the object, and sets each as tall as the line at
+    the line's top. All that stands on a line shares one foot, that of the text and of each object
+    (:func:`_object_ascent`), and the line begins where the tallest above the foot does. The engine's tops are
+    kept where they agree with that; on a line too low for it the places are approximate. The lines' tops are measured from *origin* on the paper."""
+    places = _inline_places(paragraph)
+    own = {node for run in paragraph.findall(f"{_HP}run") for node in _run_objects(run)}
+    standing: dict[int, list[tuple[ET.Element, Any]]] = {}
+    for node, place in places.items():
+        obj, line = objects.get(node), _line_holding(place, lines)
+        if node in own and obj is not None and line is not None and obj.wrap == "AS_CHARACTER" and _object_size(obj) is not None:
+            standing.setdefault(id(line), []).append((node, obj))
+    found = {}
+    for line in lines:
+        held = standing.get(id(line), [])
+        ascents = {node: _object_ascent(node, obj.height) for node, obj in held}
+        if line.top is None or line.height is None or not held or (
+            all(obj.top is not None for _, obj in held) and max(ascents.values()) - min(ascents.values()) < 1
+        ):
+            continue
+        below = max(obj.height - ascents[node] for node, obj in held)
+        # The text's own height is not given apart from the line's: its foot stands no lower than what
+        # reaches below it leaves room for, and no higher than the tallest object above it needs.
+        foot = max(*ascents.values(), min(line.height * _TEXT_ASCENT, line.height - below))
+        # On a line set too low for one foot they would reach into what follows: each stays in the line, near it.
+        fits = foot + below <= line.height + 1
+        for node, obj in held:
+            if obj.x is None or obj.page not in (None, page):
+                continue
+            down = foot - ascents[node]
+            top = round(origin + line.top + (down if fits else min(down, max(0, line.height - obj.height))))
+            found[node] = replace(obj, page=page, top=top, unavailable=() if fits else (_APPROX_INLINE,))
+    return found
+
+
+def _seated_in_cells(
+    table: ET.Element, placed: Any, objects: Mapping[Any, Any],
+) -> dict[Any, Any]:
+    """:func:`_seated_in_lines` for what the cells of one engine-placed table hold in their own lines."""
+    found: dict[Any, Any] = {}
+    cells = table.findall(f"{_HP}tr/{_HP}tc")
+    for row in placed.rows:
+        if row.repeated or row.top is None:
+            continue
+        for cell in row.cells:
+            if cell.top is None or cell.source_index is None or cell.source_index >= len(cells):
+                continue
+            for number, paragraph in enumerate(cells[cell.source_index].findall(f"{_HP}subList/{_HP}p")):
+                if _has_inline_objects(paragraph):
+                    lines = [line for line in _fragment_lines(cell) if line.paragraph == number]
+                    found.update(_seated_in_lines(
+                        paragraph, lines, objects, row.page, row.top - row.table_offset + cell.top,
+                    ))
+    return found
+
+
+def _seated_floating(element: ET.Element, placed: Any, lines: Sequence[Any], pages: Sequence[Any]) -> Any:
+    """An object in front of or behind the text that stands from its paragraph, with the place its offsets give.
+
+    The engine leaves it out. It takes no room from the text, so where the paragraph's first line stands is all
+    it needs: its offsets (``hp:pos``) are measured from that line's top and from its column's left edge.
+    Measured from anything else, or from another side, the engine's placement is kept as it is."""
+    position = element.find(f"{_HP}pos")
+    if position is None or placed.wrap not in _FLOATING or not lines or _object_size(placed) is None:
+        return placed
+    stands = {name: position.get(name) for name in ("vertRelTo", "horzRelTo", "vertAlign", "horzAlign")}
+    if stands != {"vertRelTo": "PARA", "horzRelTo": "COLUMN", "vertAlign": "TOP", "horzAlign": "LEFT"}:
+        return placed
+    line = lines[0]
+    number = line.position.page
+    if line.top is None or not 0 <= number < len(pages):
+        return placed
+    left = _column_left(pages[number], line.position.column, line.top)
+    if left is None:
+        return placed
+    return replace(
+        placed, page=number, column=line.position.column, unavailable=(),
+        x=placed.x if placed.x is not None else left + _signed_hwp(position.get("horzOffset")),
+        top=placed.top if placed.top is not None else line.top + _signed_hwp(position.get("vertOffset")),
+    )
+
+
+def _seated_objects(
+    paragraph: ET.Element, objects: Mapping[Any, Any], tables: Mapping[Any, Any], lines: Sequence[Any],
+    pages: Sequence[Any],
+) -> dict[Any, Any]:
+    """A paragraph's objects, each the engine places in part standing where its line or its offsets put it."""
+    seated = dict(objects)
+    if not seated:
+        return seated
+    for number in {line.position.page for line in lines}:
+        own = [line for line in lines if line.position.page == number]
+        seated.update(_seated_in_lines(paragraph, own, seated, number, 0))
+    for table, placed in tables.items():
+        seated.update(_seated_in_cells(table, placed, seated))
+    for run in paragraph.findall(f"{_HP}run"):
+        for node in _run_objects(run):
+            if node in seated:
+                seated[node] = _seated_floating(node, seated[node], lines, pages)
+    return seated
+
+
 def _draw_engine_preview(
     document: HwpxDocument, layout: Any, mode: str, title: str,
     styles: Mapping[str, Any], warnings: list[str], parts: Mapping[str, bytes], labels: _Labels,
@@ -4559,8 +4777,9 @@ def _draw_engine_preview(
         areas = areas_by_paragraph.get(key, {})
         sources = _ParagraphSources(
             table_placements,
-            {node: objects[index] for index, node in enumerate(
+            _seated_objects(paragraph, {node: objects[index] for index, node in enumerate(
                 child for child in paragraph.iter() if child.tag in _OBJECT_TAGS) if index in objects},
+                table_placements, visible, layout.pages),
             {node: areas[index] for index, node in enumerate(
                 child for child in paragraph.iter() if child.tag in _AREA_LABELS) if index in areas},
             images,
@@ -4604,7 +4823,7 @@ def _draw_engine_preview(
             if without_text_range:
                 issues[("line", "engine text ranges are unavailable")] += len(without_text_range)
             texted = [line for line in visible if line.text is not None]
-            rooms = _inline_rooms(paragraph, texted, objects)
+            rooms = _inline_rooms(paragraph, texted, sources.objects)
             if (marked := _MARKS.get()) is not None:
                 marked.update(_line_marks(paragraph, texted))
             for line in visible:

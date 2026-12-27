@@ -12,23 +12,23 @@
     },
     {
       "source": "README.md",
-      "sourceSha256": "d77b1f0af01ed08d7d535d46bf0c3d118e5afda4635ff99c10161321a254356e",
+      "sourceSha256": "3ce6c80633d44f351366084d49ef493a9d74f39c69544ada81671fd85836bd27",
       "dest": "plugins/codex/hwpx-plugin/skills/hwpx/README.md",
-      "destSha256": "d77b1f0af01ed08d7d535d46bf0c3d118e5afda4635ff99c10161321a254356e",
+      "destSha256": "3ce6c80633d44f351366084d49ef493a9d74f39c69544ada81671fd85836bd27",
       "transformed": false
     },
     {
       "source": "CHANGELOG.md",
-      "sourceSha256": "e68632a3f4cc8471cbf5a695019010222b4e29ecca088b27664142174126916e",
+      "sourceSha256": "1610b61e2a471b468fdbe46a7c6a4df639407b92e764be9bb0c634caecfbcd92",
       "dest": "plugins/codex/hwpx-plugin/skills/hwpx/CHANGELOG.md",
-      "destSha256": "e68632a3f4cc8471cbf5a695019010222b4e29ecca088b27664142174126916e",
+      "destSha256": "1610b61e2a471b468fdbe46a7c6a4df639407b92e764be9bb0c634caecfbcd92",
       "transformed": false
     },
     {
       "source": "packaging/product-identity.json",
-      "sourceSha256": "cfd688d68d65e4b1aeb04d5625a3017b90bb1f3a9617043e251daec3b18ac4eb",
+      "sourceSha256": "ab121c47f1bf90bc4b0adc706ba06d28f585b175fca7df3aeb53f3d2456bd5c3",
       "dest": "plugins/codex/hwpx-plugin/skills/hwpx/packaging/product-identity.json",
-      "destSha256": "cfd688d68d65e4b1aeb04d5625a3017b90bb1f3a9617043e251daec3b18ac4eb",
+      "destSha256": "ab121c47f1bf90bc4b0adc706ba06d28f585b175fca7df3aeb53f3d2456bd5c3",
       "transformed": false
     },
     {
@@ -40,9 +40,9 @@
     },
     {
       "source": "references/api.md",
-      "sourceSha256": "c4d4038e605ec396596136c3d1c681bc52606682365bedec879868cdf08cf148",
+      "sourceSha256": "c94793445f54381fe17aeb446d74f03f1415a0ce67efacd00249743001eee979",
       "dest": "plugins/codex/hwpx-plugin/skills/hwpx/references/api.md",
-      "destSha256": "c4d4038e605ec396596136c3d1c681bc52606682365bedec879868cdf08cf148",
+      "destSha256": "c94793445f54381fe17aeb446d74f03f1415a0ce67efacd00249743001eee979",
       "transformed": false
     },
     {
@@ -453,23 +453,23 @@
     },
     {
       "source": "packaging/templates/codex.plugin.json",
-      "sourceSha256": "91e1e0f8f924a45d0875891f3089a2195ad580c52dd5705e3109f8afedc71709",
+      "sourceSha256": "49438b0b6af5e9b488b3327b188fe60b026112508b6a55942c457f5af02208d2",
       "dest": "plugins/codex/hwpx-plugin/.codex-plugin/plugin.json",
-      "destSha256": "91e1e0f8f924a45d0875891f3089a2195ad580c52dd5705e3109f8afedc71709",
+      "destSha256": "49438b0b6af5e9b488b3327b188fe60b026112508b6a55942c457f5af02208d2",
       "transformed": false
     },
     {
       "source": "packaging/templates/codex.mcp.json",
-      "sourceSha256": "660b1041aa49d27b32d78b11aceccbfcb4b3aa2acb58288bd50775f841dcbbab",
+      "sourceSha256": "c22f20f34b13c9b8764a868ff6848a955f97b1ed8aa702df0a1715c267ff3191",
       "dest": "plugins/codex/hwpx-plugin/.mcp.json",
-      "destSha256": "04fca59befa75a630f777637bc593fefab27e648928df68bb4a7fb9a36de72d0",
+      "destSha256": "09b1072e7223ba44de413cbe05abe84f9ce98eaee114f0effc967641c5987189",
       "transformed": true
     },
     {
       "source": "packaging/templates/hwpx-automation-mcp",
-      "sourceSha256": "91b1fb9d04021f962e4a30cb1b6560640a7820e37f272e38ea6469d45e8db4f8",
+      "sourceSha256": "eef5ebe03144e704c94f5817eb27be6c4cfb720b13c8fc016bd253b515e12a40",
       "dest": "plugins/codex/hwpx-plugin/scripts/hwpx-automation-mcp",
-      "destSha256": "91b1fb9d04021f962e4a30cb1b6560640a7820e37f272e38ea6469d45e8db4f8",
+      "destSha256": "eef5ebe03144e704c94f5817eb27be6c4cfb720b13c8fc016bd253b515e12a40",
       "transformed": false
     },
     {
