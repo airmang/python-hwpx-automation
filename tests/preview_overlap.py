@@ -248,10 +248,11 @@ def _objects_and_areas(page: Any, every: list[tuple[tuple[float, ...], bool]], f
                 found["area-room-overflow-body"] += sum(1 for _, text in body if _cross(band, text))
             continue
         found["objects"] += 1
-        # An object set as a character stands in the line holding it (as tall as it or taller).
+        # An object set as a character stands in the line it begins in. One reaching lower than its foot (an
+        # equation whose baseline is high in it) may reach under the line, not into another.
         holders = [
             line for line, _, _ in lines if item.get("data-wrap") == "AS_CHARACTER"
-            and box[1] >= line[1] - _EPSILON_MM and box[1] + box[3] <= line[1] + line[3] + _EPSILON_MM
+            and line[1] - _EPSILON_MM <= box[1] < line[1] + line[3] - _EPSILON_MM
         ]
         for line, _ in body:
             if not _cross(box, line) or line in holders:

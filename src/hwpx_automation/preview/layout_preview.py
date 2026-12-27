@@ -331,9 +331,10 @@ def _css_border_width(value: str | None, default: str = "0.1mm") -> str:
 
 def _safe_int(value: str | None, default: int = 0) -> int:
     try:
-        return int(value or default)
+        number = int(value or default)
     except ValueError:
         return default
+    return number if abs(number) < 2**63 else default  # past any size of a document, and what a float holds
 
 
 def _read_package_parts(source: str | Path | bytes) -> tuple[dict[str, bytes], list[str]]:
@@ -1007,20 +1008,23 @@ def _inline_rooms(paragraph: ET.Element, lines: Sequence[Any], placed: Mapping[A
 
     The engine's line text leaves an object set as a character out, but the object stands in the line, as wide
     as it is: the text after it begins after it. Each object the engine places (*placed*, by its element) on a
-    line keeps its width at its offset in the paragraph's text, counted as :func:`_find_text_in_run` reads a
-    run. Its line is the one whose text range holds it."""
+    line keeps its width and its outer margins at its offset in the paragraph's text, counted as :func:`_find_text_in_run` reads a
+    run. Its line is the one whose text range holds it. *lines* are all the paragraph's, from its first."""
     if not any(obj.wrap == "AS_CHARACTER" for obj in placed.values()):
         return {}
     offsets, places = _paragraph_offsets(paragraph)[0], _inline_places(paragraph)
+    own = {node for run in paragraph.findall(f"{_HP}run") for node in _run_objects(run)}
     starts = dict(zip(map(id, lines), accumulate((len(line.text or "") for line in lines), initial=0)))
     rooms: dict[int, list[tuple[int, str, str]]] = {}
     for node, at in offsets.items():
-        obj = placed.get(node)
+        obj = placed.get(node) if node in own else None  # what a table's cells hold stands in their lines
         if obj is None or obj.wrap != "AS_CHARACTER" or obj.width is None or obj.top is None:
             continue
         line = _line_holding(places.get(node), lines)
         if line is not None and 0 <= at - starts[id(line)] <= len(line.text or ""):
-            room = f"{_ROOM}{_fmt_mm(_hwp_to_mm(obj.width))}"
+            margin = node.find(f"{_HP}outMargin")
+            beside = sum(max(0, _signed_hwp(margin.get(side))) for side in ("left", "right")) if margin is not None else 0
+            room = f"{_ROOM}{_fmt_mm(_hwp_to_mm(obj.width + beside))}"
             rooms.setdefault(id(line), []).append((at - starts[id(line)], room, ""))
     return {key: tuple(sorted(value)) for key, value in rooms.items()}
 
@@ -2505,8 +2509,9 @@ def _line_frame(line: Any, page: Any) -> tuple[float, float | None, float, bool]
     area = next((area for area in reversed(page.column_areas) if area.top <= line.top), None)
     column = line.position.column
     # The first column starts at the body's left edge whatever columns are set (a header's line stands above them).
-    column_x = 0 if column == 0 else None if area is None or column >= len(area.widths) or area.gap is None else (
-        sum(area.widths[:column]) + column * area.gap
+    gaps = _area_gaps(area) if area is not None and column < len(area.widths) else None
+    column_x = 0 if column == 0 else None if area is None or gaps is None else (
+        sum(area.widths[:column]) + sum(gaps[:column])
     )
     offset = column_x + line.x if column_x is not None and line.x is not None else None
     approximate = bool(line.text) and (offset is None or line.width is None)
@@ -2761,8 +2766,8 @@ def _table_anchors(
             # The objects its cells hold stand at their own places; a flow page draws them in the flowing rows.
             # Either way a picture takes the number the flowing rows gave it.
             flowed, counter.pictures = counter.pictures, numbered
-            for node in held:
-                found = sources.objects.get(node)
+            repeats = _repeated_objects(table, placed, rows, sources.objects, pages) if held and pages else []
+            for node, found in [(node, sources.objects.get(node)) for node in held] + repeats:
                 if found is None or found.page != page:
                     continue
                 drawn: Counter[tuple[str, str]] = Counter()
@@ -2841,10 +2846,38 @@ def _floating_table(table: ET.Element, markup: str, lines: tuple[Any, ...], page
 
 def _cell_held_objects(table: ET.Element) -> list[ET.Element]:
     """The objects the cells of *table* anchor in their own paragraphs (a nested table's are its own)."""
-    return [
-        node for cell in table.findall(f"{_HP}tr/{_HP}tc") for paragraph in cell.findall(f"{_HP}subList/{_HP}p")
-        for run in paragraph.findall(f"{_HP}run") for node in _run_objects(run)
-    ]
+    return [node for cell in table.findall(f"{_HP}tr/{_HP}tc") for node in _held_objects(cell)]
+
+
+def _held_objects(cell: ET.Element) -> list[ET.Element]:
+    """The objects one cell anchors in its own paragraphs."""
+    return [node for run in cell.findall(f"{_HP}subList/{_HP}p/{_HP}run") for node in _run_objects(run)]
+
+
+def _repeated_objects(
+    table: ET.Element, placed: Any, rows: Sequence[Any], objects: Mapping[Any, Any], pages: Sequence[Any],
+) -> list[tuple[ET.Element, Any]]:
+    """The objects the heading rows repeated among *rows* hold, each where it stands in its own row: the engine
+    places an object once, on the page of the row it is written in."""
+    cells = table.findall(f"{_HP}tr/{_HP}tc")
+    first = {row.row: row for row in placed.rows if not row.repeated}
+    found = []
+    for row in rows:
+        own = first.get(row.row) if row.repeated else None
+        if own is None or None in (own.top, own.x, row.top, row.x):
+            continue
+        lefts = [_column_left(pages[at.page], at.column, at.top) for at in (own, row)]
+        if None in lefts:
+            continue
+        across, down = lefts[1] + row.x - lefts[0] - own.x, row.top - own.top
+        for cell in row.cells:
+            for node in _held_objects(cells[cell.source_index]):
+                obj = objects.get(node)
+                if obj is not None and None not in (obj.x, obj.top) and obj.page == own.page:
+                    found.append((node, replace(
+                        obj, page=row.page, column=row.column, x=obj.x + across, top=obj.top + down,
+                    )))
+    return found
 
 
 def _cell_tables(table: ET.Element) -> list[ET.Element]:
@@ -2917,9 +2950,12 @@ def _has_unplaced_cells(table: ET.Element, plans: Mapping[int, _CellPlan]) -> bo
 def _column_left(page: Any, column: int, top: int) -> int | None:
     """Paper x of the left edge of *column* on *page*, for the column configuration in force at *top*."""
     area = next((area for area in reversed(page.column_areas) if area.top <= top), None)
-    if area is None or column >= len(area.widths) or (column and area.gap is None):
+    if area is None or column >= len(area.widths):
         return None
-    left: int = page.body[0] + sum(area.widths[:column]) + column * (area.gap or 0)
+    gaps = _area_gaps(area)
+    if column and gaps is None:
+        return None
+    left: int = page.body[0] + sum(area.widths[:column]) + sum((gaps or ())[:column])
     return left
 
 
@@ -3003,6 +3039,10 @@ def _positioned_table(
     right = max(box[5] + box[1].width for box in boxes)
     bottom = max(box[6] + box[1].height for box in boxes)
     cells = []
+    parts: dict[int, list[Any]] = {}
+    for part in getattr((placements or {}).get(table), "rows", ()) if objects else ():
+        for cell in part.cells if not part.repeated else ():
+            parts.setdefault(cell.source_index, []).extend(line for line in _fragment_lines(cell) if line.text is not None)
     for row, cell, source, own, lines, cell_x, cell_top in boxes:
         border_ref = source.get("borderFillIDRef") or table.get("borderFillIDRef")
         css = _border_style(border_ref, styles, issues=issues)
@@ -3018,8 +3058,10 @@ def _positioned_table(
         })
         inserts = _line_numbers(lines, [own[line.paragraph] for line in lines], own, source) if lines else []
         rooms: dict[int, tuple] = {}
-        for number in {line.paragraph for line in lines} if objects else ():
-            rooms.update(_inline_rooms(own[number], [line for line in lines if line.paragraph == number], objects or {}))
+        # A cell set on several pages gives its lines in parts: a paragraph's text is counted from its first.
+        whole = lines if row.repeated else parts.get(cell.source_index, lines)
+        for index in {line.paragraph for line in lines} if objects else ():
+            rooms.update(_inline_rooms(own[index], [line for line in whole if line.paragraph == index], objects or {}))
         drawn = "".join(_positioned_cell_line(line, own[line.paragraph], styles, numbers + rooms.get(id(line), ()))
                         for line, numbers in zip(lines, inserts))
         cells.append(
@@ -4087,10 +4129,10 @@ def _column_flow(
     rows = []
     for number, area in enumerate(areas):
         widths = area.widths or (body_width,)
-        gap = area.gap
-        if gap is None and len(widths) > 1:
+        gaps = _area_gaps(area) if area.widths else ()
+        if gaps is None:
             issues[("page-flow", "column gap is not given: the columns are spaced evenly")] += 1
-            gap = max(0, (body_width - sum(widths)) // (len(widths) - 1))
+            gaps = (max(0, (body_width - sum(widths)) // (len(widths) - 1)),) * (len(widths) - 1)
         foot = areas[number + 1].top if number + 1 < len(areas) else body_top + body_height
         if number in across:
             rows.append(f'<div class="hwpx-engine-column-across" data-column-area="{number}">'
@@ -4099,7 +4141,7 @@ def _column_flow(
         for column, width in enumerate(widths):
             css = _style_attr({
                 "width": _fmt_mm(_hwp_to_mm(width)),
-                "margin-left": _fmt_mm(_hwp_to_mm(gap)) if column and gap else None,
+                "margin-left": _fmt_mm(_hwp_to_mm(gaps[column - 1])) if column and gaps[column - 1] else None,
             })
             columns.append(f'<div class="hwpx-engine-column" data-column="{column}" style="{css}">'
                            f'{"".join(held.get((number, column), []))}</div>')
@@ -4567,11 +4609,12 @@ def _object_ascent(element: ET.Element, height: int) -> float:
 def _seated_in_lines(
     paragraph: ET.Element, lines: Sequence[Any], objects: Mapping[Any, Any], page: int | None, origin: int,
 ) -> dict[Any, Any]:
-    """The objects set as characters in *paragraph* the engine gives a left edge but no top, with the top.
+    """The objects set as characters in *paragraph* the engine gives a left edge, with the top their line gives.
 
-    The engine leaves the top out where the line is taller than the object. The line gives it: all that stands
-    on it shares one foot, that of the text and of each object (:func:`_object_ascent`), and the line begins
-    where the tallest above the foot does. The lines' tops are measured from *origin* on the paper."""
+    The engine leaves the top out where the line is taller than the object, and sets each as tall as the line at
+    the line's top. All that stands on a line shares one foot, that of the text and of each object
+    (:func:`_object_ascent`), and the line begins where the tallest above the foot does. The engine's tops are
+    kept where they agree with that. The lines' tops are measured from *origin* on the paper."""
     places = _inline_places(paragraph)
     own = {node for run in paragraph.findall(f"{_HP}run") for node in _run_objects(run)}
     standing: dict[int, list[tuple[ET.Element, Any]]] = {}
@@ -4582,15 +4625,17 @@ def _seated_in_lines(
     found = {}
     for line in lines:
         held = standing.get(id(line), [])
-        if line.top is None or line.height is None or all(obj.top is not None for _, obj in held):
-            continue
         ascents = {node: _object_ascent(node, obj.height) for node, obj in held}
+        if line.top is None or line.height is None or not held or (
+            all(obj.top is not None for _, obj in held) and max(ascents.values()) - min(ascents.values()) < 1
+        ):
+            continue
         below = max(obj.height - ascents[node] for node, obj in held)
         # The text's own height is not given apart from the line's: its foot stands no lower than what
         # reaches below it leaves room for, and no higher than the tallest object above it needs.
         foot = max(*ascents.values(), min(line.height * _TEXT_ASCENT, line.height - below))
         for node, obj in held:
-            if obj.top is None and obj.x is not None and obj.page in (None, page):
+            if obj.x is not None and obj.page in (None, page):
                 found[node] = replace(obj, page=page, top=round(origin + line.top + foot - ascents[node]), unavailable=())
     return found
 
