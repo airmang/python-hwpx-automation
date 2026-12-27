@@ -295,6 +295,7 @@ def test_an_object_in_front_of_the_text_without_a_place_keeps_the_page_at_coordi
     shape = document.shapes.add_rectangle(6000, 4000, paragraph=document.add_paragraph("글 앞 도형 문단"),
                                           treat_as_char=False)
     shape.element.set("textWrap", "IN_FRONT_OF_TEXT")
+    shape.element.find(f"{_HP}pos").set("horzAlign", "CENTER")  # its offsets are not from its column's left edge
     payload = document.to_bytes()
     layout = experimental.estimate_layout(payload)
 

@@ -7,10 +7,10 @@
     "candidate": {
       "pythonHwpx": "7.3.1",
       "canonicalDistribution": "python-hwpx-automation",
-      "canonicalAutomation": "8.3.3",
+      "canonicalAutomation": "8.3.4",
       "compatibilityDistribution": "hwpx-mcp-server",
-      "compatibility": "8.3.3",
-      "plugin": "8.3.3",
+      "compatibility": "8.3.4",
+      "plugin": "8.3.4",
       "contractHash": "4e596c1766fce332"
     },
     "currentPublic": {
