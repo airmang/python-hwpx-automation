@@ -3541,6 +3541,9 @@ def _object_anchor(
         if approximate is not None:
             issues[(kind, approximate[2])] += 1
             rect = (approximate[0], approximate[1], *size)
+    near = rect is not None and placed is not None and _APPROX_INLINE in placed.unavailable  # _seated_in_lines
+    if near:
+        issues[(kind, _APPROX_INLINE)] += 1
     positioned = rect is not None
     flow_left: int | None = None
     overlay = ""
@@ -3556,7 +3559,7 @@ def _object_anchor(
                 column = placed.column if placed is not None and placed.column is not None else 0
                 flow_left = _column_left(pages[page], column, rect[1])
         attrs = overlay + (f' data-wrap="{html.escape(wrap)}"' if wrap else "")
-        if approximate is not None:
+        if approximate is not None or near:
             attrs += ' data-approx="place"'
         markup = _object_box(element, placed, rect, images, issues, counter, styles, objects or {}, attrs=attrs,
                              flow_left=flow_left)
@@ -4614,7 +4617,7 @@ def _seated_in_lines(
     The engine leaves the top out where the line is taller than the object, and sets each as tall as the line at
     the line's top. All that stands on a line shares one foot, that of the text and of each object
     (:func:`_object_ascent`), and the line begins where the tallest above the foot does. The engine's tops are
-    kept where they agree with that. The lines' tops are measured from *origin* on the paper."""
+    kept where they agree with that; on a line too low for it the places are approximate. The lines' tops are measured from *origin* on the paper."""
     places = _inline_places(paragraph)
     own = {node for run in paragraph.findall(f"{_HP}run") for node in _run_objects(run)}
     standing: dict[int, list[tuple[ET.Element, Any]]] = {}
@@ -4634,9 +4637,14 @@ def _seated_in_lines(
         # The text's own height is not given apart from the line's: its foot stands no lower than what
         # reaches below it leaves room for, and no higher than the tallest object above it needs.
         foot = max(*ascents.values(), min(line.height * _TEXT_ASCENT, line.height - below))
+        # On a line set too low for one foot they would reach into what follows: each stays in the line, near it.
+        fits = foot + below <= line.height + 1
         for node, obj in held:
-            if obj.x is not None and obj.page in (None, page):
-                found[node] = replace(obj, page=page, top=round(origin + line.top + foot - ascents[node]), unavailable=())
+            if obj.x is None or obj.page not in (None, page):
+                continue
+            down = foot - ascents[node]
+            top = round(origin + line.top + (down if fits else min(down, max(0, line.height - obj.height))))
+            found[node] = replace(obj, page=page, top=top, unavailable=() if fits else (_APPROX_INLINE,))
     return found
 
 
