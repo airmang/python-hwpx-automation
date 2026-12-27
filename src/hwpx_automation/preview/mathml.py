@@ -24,6 +24,8 @@ from hwpx.errors import HwpxError
 _converter: Callable[[str], str] | bool | None = None
 _LATEX_WORD_COMMAND_RE = re.compile(r"\\[A-Za-z]+")
 _TEXT_COMMAND = "\\text{"
+# Hancom sets the limits of these over and under the sign, in a line of text too.
+_LIMITS_COMMANDS = frozenset({"\\lim", "\\sum", "\\prod"})
 _ESCAPED_CHARACTER_REFERENCE = re.compile(r"&amp;(#x[0-9A-Fa-f]{1,6};)")
 
 
@@ -105,6 +107,8 @@ def eqedit_latex_to_mathml(latex: str) -> str:
         command = match.group(0)
         if command in EQEDIT_MATHML_OPERATOR_COMMANDS:
             return rf"\mathop{{{command}}}"
+        if command in _LIMITS_COMMANDS and match.string[match.end():].lstrip()[:1] in ("_", "^"):
+            return rf"{command}\limits"
         return command
 
     return latex_to_mathml(
