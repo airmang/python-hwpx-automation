@@ -1,5 +1,6 @@
 """기본 양식 6종 시안. 엔진의 디자인 보고서 부품 위에 종류별 구성을 얹어 본 것이다."""
 import sys
+from dataclasses import replace
 from datetime import date
 from pathlib import Path
 from hwpx_automation.office.authoring.designed_report import _Report, _lines, _mm
@@ -10,6 +11,13 @@ PAL = dict(_PALETTES)
 PAL["brick"] = Palette("#7A2E1D", "#B5523A", "#332926", "#7B6A64", "#E6D6CF", "#FAF2EE", ("#B5523A", "#DDA08F", "#F0D5CC"))
 PAL["plum"] = Palette("#43305F", "#6D549A", "#2C2834", "#6C6578", "#DAD4E4", "#F4F1F8", ("#6D549A", "#A996C8", "#D9CFE8"))
 
+LINE = {"ink_blue": "#A9B8C7", "teal": "#A5BDB4", "mono": "#A3ABB2", "brick": "#D3B5AA", "plum": "#BDB2CE"}
+
+
+def lines(text, width, size):
+    """표 줄 수 어림. 엔진 어림은 넉넉해서 한 줄을 두 줄로 세는 일이 있어 조금 줄인다."""
+    return _lines(text, width * 1.12, size)
+
 
 def day(y, m, d):
     return f"{y}. {m}. {d}.({'월화수목금토일'[date(y, m, d).weekday()]})"
@@ -18,7 +26,8 @@ def day(y, m, d):
 class Form(_Report):
     def __init__(self, title, palette="ink_blue", font="hancom_serif", layout="standard"):
         super().__init__({"title": title, "blocks": []}, DesignOptions(layout=layout, font_pack=font))
-        self.colors = PAL[palette]
+        # 인쇄했을 때 칸이 또렷하도록 보고서보다 표 줄을 진하게 쓴다
+        self.colors = replace(PAL[palette], line=LINE.get(palette, PAL[palette].line))
 
     def para(self, **k):
         k["words"] = True
@@ -67,16 +76,16 @@ class Form(_Report):
                   before=before, after=4, keep=True)
 
     # --- 본문 ---
-    def o(self, level, text, **k):
+    def o(self, level, text, left_mm=None, **k):
         mark, size, left, bold = {1: ("□ ", 12, 5, True), 2: ("○ ", 11.2, 10, False), 3: ("- ", 10.6, 14, False)}[level]
         self.text(mark + text, size=size, leading=size * 1.6, after=3, before=3 if level == 1 else 0,
-                  left_mm=left, hanging_mm=5 if level < 3 else 3.5, bold=bold,
+                  left_mm=left if left_mm is None else left_mm, hanging_mm=5 if level < 3 else 3.5, bold=bold,
                   role="title" if level == 1 else "body", keep=level == 1, **k)
 
     def kv(self, rows, *, label=26, size=10, height=8.8, blank=False):
         """항목·내용 표. 한 줄에 한 쌍 또는 두 쌍."""
         value = (self.WIDTH - 2 * label) / 2
-        hs = [max(height, 3.6 + max(_lines(v, (value if len(r) == 2 else self.WIDTH - label) - 5, size) * size * .5
+        hs = [max(height, 3.6 + max(lines(v, (value if len(r) == 2 else self.WIDTH - label) - 5, size) * size * .5
                                     for _, v in r)) for r in rows]
         t = self.grid([label, value, label, value], hs)
         for i, r in enumerate(rows):
@@ -89,7 +98,7 @@ class Form(_Report):
         return t
 
     def tbl(self, header, rows, widths, *, center=(), size=9.8, h=8.6, last_total=False, space=2):
-        hs = [8.5] + [max(h, 3.6 + max(_lines(str(v), widths[c] - 4.5, size) * size * .5 for c, v in enumerate(r)))
+        hs = [8.5] + [max(h, 3.6 + max(lines(str(v), widths[c] - 4.5, size) * size * .5 for c, v in enumerate(r)))
                       for r in rows]
         t = self.grid(widths, hs, repeat=True, flow=True)
         for c, v in enumerate(header):
@@ -100,6 +109,10 @@ class Form(_Report):
             for c, v in enumerate(r):
                 self.cell(t.cell(i, c), str(v), size=size, bold=total or c == 0, grid=True,
                           align="CENTER" if c in center else "LEFT", fill=self.colors.surface if total else None)
+        if last_total:  # 합계 줄의 빈칸은 이름 칸에 합친다
+            end = next(c for c, v in enumerate(rows[-1]) if c and str(v))
+            t.merge_cells(len(rows), 0, len(rows), end - 1)
+            t.cell(len(rows), 0).paragraphs[0].para_pr_id_ref = self.para(leading=size * 1.4, align="CENTER")
         self.space(space)
         return t
 
@@ -143,7 +156,7 @@ def plan():
     f.box("추진 요지", ["시민 480명을 대상으로 디지털 기초·생활·심화 과정 24개 강좌를 운영하여, 일상에서 디지털 기기를 스스로 쓰는 힘을 기른다."])
     f.chip("Ⅰ", "추진 배경 및 목적")
     f.o(1, "추진 배경")
-    f.o(2, "무인 주문기, 모바일 민원 등 비대면 서비스가 늘어 디지털 기기 이용 교육 수요가 커짐")
+    f.o(2, "무인 주문기, 모바일 민원 등 비대면 서비스가 늘어 디지털 교육 수요가 커짐")
     f.o(2, "2026년 강좌 대기자가 발생하여 강좌 수와 운영 장소를 넓힐 필요가 있음")
     f.o(1, "운영 목적")
     f.o(2, "수준별 과정으로 배우는 사람의 출발점에 맞춘 교육 제공")
@@ -155,10 +168,10 @@ def plan():
           [("소요 예산", "4,800만 원"), ("담당", "평생학습팀")]])
     f.chip("Ⅲ", "세부 운영 내용")
     f.tbl(["과정", "대상", "주요 내용", "강좌", "정원"],
-          [["기초", "처음 배우는 시민", "스마트폰 기본 조작, 문자·사진, 무선 인터넷 연결", "10", "200명"],
-           ["생활", "기본 조작이 가능한 시민", "무인 주문기, 모바일 민원, 교통·병원 예약", "8", "160명"],
+          [["기초", "처음 배우는 시민", "스마트폰 조작, 문자·사진, 무선 인터넷", "10", "200명"],
+           ["생활", "기본 조작이 되는 시민", "무인 주문기, 모바일 민원, 교통·병원 예약", "8", "160명"],
            ["심화", "생활 과정 수료자", "문서 작성, 사진·영상 편집, 생성형 AI 활용", "6", "120명"],
-           ["합계", "", "", "24", "480명"]], [22, 40, 72, 16, 20], center=(0, 3, 4), last_total=True)
+           ["합계", "", "", "24", "480명"]], [20, 42, 72, 16, 20], center=(0, 3, 4), last_total=True)
     f.chip("Ⅳ", "추진 일정")
     f.b("gantt", year=2027, rows=[
         dict(label="강사 모집·교육", start=1, end=2, checkpoints=[2]),
@@ -208,15 +221,14 @@ def result():
         dict(label="성인", target=400, actual=540)])
     f.b("heading", text="만족도 조사")
     f.b("likert", scale=["매우 불만", "불만", "보통", "만족", "매우 만족"], items=[
-        dict(label="행사 전반", counts=[4, 6, 20, 90, 180]), dict(label="프로그램 내용", counts=[3, 9, 28, 110, 150]),
-        dict(label="안내와 이동 동선", counts=[8, 22, 60, 120, 90])])
+        dict(label="행사 전반", counts=[4, 6, 20, 90, 180]), dict(label="안내와 이동 동선", counts=[8, 22, 60, 120, 90])])
     f.b("heading", text="예산 집행")
     f.b("budget", items=[dict(label="무대·부스", basis="무대 1식, 부스 10동", planned=6000000, spent=5900000),
                          dict(label="강연료", basis="8명 × 500,000원", planned=4000000, spent=4000000),
                          dict(label="운영 인력", basis="30명 × 100,000원", planned=3000000, spent=2850000),
                          dict(label="홍보물", basis="포스터·현수막 1식", planned=2000000, spent=1650000)])
     f.b("heading", text="행사 사진")
-    t = f.grid([83, 4, 83], [48, 8])
+    t = f.grid([83, 4, 83], [34, 7])
     for col, cap in ((0, "작가와의 만남"), (2, "책 체험 마당")):
         f.cell(t.cell(0, col), "사진 넣는 자리", size=9.5, align="CENTER", color=f.colors.muted, fill=f.colors.surface, grid=True)
         f.cell(t.cell(1, col), cap, size=9, align="CENTER", color=f.colors.muted)
@@ -224,8 +236,8 @@ def result():
         f.cell(t.cell(r, 1), "", size=1, padding=(0, 0, 0, 0))
     f.space(2)
     f.b("heading", text="평가와 개선 방향")
-    f.two(("잘된 점", ["체험 프로그램을 늘려 가족 단위 참여가 많았음", "강연을 두 곳에서 나누어 진행해 대기 시간을 줄임"]),
-          ("보완할 점", ["청소년 참가가 목표보다 20명 적었음", "행사장 안내 표지가 부족해 길을 묻는 사례가 많았음"]), 26)
+    f.two(("잘된 점", ["체험을 늘려 가족 단위 참여가 많았음", "강연을 두 곳에서 열어 대기를 줄임"]),
+          ("보완할 점", ["청소년 참가가 목표보다 20명 적었음", "안내 표지가 부족해 길 문의가 많았음"]), 15)
     f.tbl(["개선 과제", "추진 내용", "담당", "시기"],
           [["청소년 참여 확대", "청소년 기획단을 꾸려 프로그램을 함께 기획", "독서문화팀", "2027. 3."],
            ["안내 체계 보완", "입구와 갈림길에 안내판을 두고 안내 인력 배치", "시설관리팀", "2027. 9."]],
@@ -252,15 +264,15 @@ def minutes():
           [("참석", "평생학습팀장, 강좌 담당, 홍보 담당, 분관 담당 2명 (5명)")],
           [("불참", "시설 담당 (출장)"), ("작성자", "강좌 담당")]])
     f.head("회의 안건", 10)
-    f.o(3, "안건 1. 상반기 강좌 편성과 장소 배정")
-    f.o(3, "안건 2. 수강생 모집 방법")
+    f.o(3, "안건 1. 상반기 강좌 편성과 장소 배정", left_mm=7)
+    f.o(3, "안건 2. 수강생 모집 방법", left_mm=7)
     f.head("논의 내용과 결정 사항")
     c = f.colors
     rows = [("안건 1\n강좌 편성", ["상반기에 기초 과정을 먼저 열고, 생활 과정은 5월부터 시작하자는 의견", "분관은 강의실이 한 곳뿐이라 같은 시간에 두 강좌를 열기 어려움"],
              "기초 6개, 생활 4개 강좌를 상반기에 연다. 분관은 오전과 오후로 나누어 운영한다."),
             ("안건 2\n수강생 모집", ["온라인 신청이 어려운 시민을 위해 전화와 방문 신청이 필요함", "지난해 대기자에게 먼저 안내하자는 의견"],
              "온라인·전화·방문 신청을 함께 받는다. 지난해 대기자에게는 모집 3일 전에 문자로 안내한다.")]
-    t = f.grid([28, 80, 62], [8.5, 34, 34], repeat=True)
+    t = f.grid([28, 80, 62], [8.5, 28, 28], repeat=True)
     for i, v in enumerate(("안건", "논의 내용", "결정 사항")):
         f.cell(t.cell(0, i), v, size=9.6, bold=True, align="CENTER", fill=c.surface, grid=True, color=c.primary)
     for r, (a, talk, dec) in enumerate(rows, 1):
@@ -280,7 +292,7 @@ def minutes():
            ["분관 강의실 사용 시간 조정", "분관 담당", day(2027, 1, 22), ""],
            ["모집 안내문과 신청 양식 준비", "홍보 담당", day(2027, 1, 29), ""]], [82, 30, 38, 20], center=(1, 2, 3))
     f.head("다음 회의")
-    f.o(3, day(2027, 2, 4) + " 14:00, 평생학습관 2층 회의실 / 모집 준비 상황 점검")
+    f.o(3, day(2027, 2, 4) + " 14:00, 평생학습관 2층 회의실 / 모집 준비 상황 점검", left_mm=7)
     f.save("3-회의록.hwpx")
 
 
@@ -298,19 +310,18 @@ def apply():
     def val(r, k, v=""):
         f.cell(t.cell(r, k), v, size=10, grid=True, padding=(2.5, 2.5, 1.5, 1.5))
     lab(0, 0, "신청인")
-    lab(0, 1, "성명"); val(0, 2); lab(0, 3, "생년월일"); val(0, 4, "          .      .      .")
+    lab(0, 1, "성명"); val(0, 2); lab(0, 3, "생년월일"); val(0, 4, "        .    .    .")
     lab(1, 1, "연락처"); val(1, 2); lab(1, 3, "전자우편"); val(1, 4)
     lab(2, 1, "주소"); t.merge_cells(2, 2, 2, 4); val(2, 2)
     lab(3, 1, "비상 연락처"); t.merge_cells(3, 2, 3, 4)
-    val(3, 2, "성명:                         관계:                    전화:")
+    val(3, 2, "성명:                  관계:             전화:")
     f.space(3)
-    t = f.grid([26, 144], [16, 11, 34, 16])
+    t = f.grid([26, 144], [11, 11, 11, 34, 11])
     lab(0, 0, "신청 과정"); val(0, 1, "[  ] 기초 과정        [  ] 생활 과정        [  ] 심화 과정")
-    f.text("희망 장소:   [  ] 본관    [  ] 동부 분관    [  ] 서부 분관", parent=t.cell(0, 1), size=10, role="table", leading=15, before=3)
-    lab(1, 0, "희망 시간"); val(1, 1, "[  ] 평일 오전        [  ] 평일 오후        [  ] 토요일 오전")
-    lab(2, 0, "신청 이유"); val(2, 1)
-    lab(3, 0, "필요한 도움"); val(3, 1, "[  ] 휠체어 자리    [  ] 큰 글자 교재    [  ] 수어 통역")
-    f.text("[  ] 그 밖의 도움 (                                                  )", parent=t.cell(3, 1), size=10, role="table", leading=15, before=3)
+    lab(1, 0, "희망 장소"); val(1, 1, "[  ] 본관              [  ] 동부 분관        [  ] 서부 분관")
+    lab(2, 0, "희망 시간"); val(2, 1, "[  ] 평일 오전        [  ] 평일 오후        [  ] 토요일 오전")
+    lab(3, 0, "신청 이유"); val(3, 1)
+    lab(4, 0, "알게 된 경로"); val(4, 1, "[  ] 누리집    [  ] 문자 안내    [  ] 이웃 소개    [  ] 그 밖 (                    )")
     f.space(3)
     f.head("개인정보 수집·이용 동의", 6)
     f.tbl(["수집 항목", "이용 목적", "보유 기간"],
@@ -368,14 +379,14 @@ def onepage():
     f.header()
     f.box("결론", ["동부 분관을 4월부터 6월까지 주 2회 21시까지 여는 시범 운영을 제안합니다. 필요한 예산은 624만 원입니다."], 12)
     f.head("왜 필요한가", 7)
-    f.o(3, "평일 낮에 오기 어려운 직장인의 이용 요청이 이어지고 있음")
-    f.o(3, "지금은 모든 분관이 18시에 닫아, 퇴근 뒤 이용할 수 있는 곳이 없음")
+    f.o(3, "평일 낮에 오기 어려운 직장인의 이용 요청이 이어지고 있음", left_mm=7)
+    f.o(3, "지금은 모든 분관이 18시에 닫아, 퇴근 뒤 이용할 수 있는 곳이 없음", left_mm=7)
     f.head("대안 비교", 7)
     f.tbl(["구분", "1안. 주 2회 시범 운영 (제안)", "2안. 매일 야간 운영", "3안. 현행 유지"],
           [["운영", "화·목 21시까지, 1개 분관", "평일 21시까지, 1개 분관", "18시 종료"],
            ["예산(3개월)", "624만 원", "1,560만 원", "없음"],
            ["장점", "적은 비용으로 수요를 확인", "이용 기회가 가장 넓음", "추가 부담 없음"],
-           ["단점", "이용 요일이 제한됨", "수요가 적으면 비용 부담이 큼", "이용 요청이 해결되지 않음"]],
+           ["단점", "이용 요일이 제한됨", "수요가 적으면 부담 큼", "이용 요청 미해결"]],
           [26, 52, 48, 44], center=(0,), size=9.6)
     f.head("소요 예산", 7)
     f.tbl(["항목", "산출 근거", "금액"],
