@@ -4,7 +4,7 @@
 
 ## 문서 파일
 
-`.hwpx`·`.hwp` 파일 작업은 사용자의 ChatGPT 대화 안에 있는 코드 실행 환경에서 합니다. 개발자는 문서 파일을 받지 않으며, 개발자 서버에는 파일을 받는 기능이 없습니다.
+`.hwpx`·`.hwp` 파일 작업은 사용자의 ChatGPT 대화 안에 있는 코드 실행 환경에서 합니다. 개발자는 문서 파일을 받지 않으며, 개발자 서버에는 파일을 받는 기능이 없습니다. 이 작업에 쓰는 오픈소스 엔진은 그 환경이 Python 패키지 저장소 PyPI에서 내려받습니다. 이때 문서 내용은 보내지 않습니다.
 
 ## 표기·합계 점검
 
@@ -24,7 +24,7 @@
 
 ## Privacy Policy (English)
 
-**Document files.** Work on `.hwpx` and `.hwp` files runs in the code environment of the user's own ChatGPT conversation. The developer does not receive document files, and the developer's server has no function that accepts files.
+**Document files.** Work on `.hwpx` and `.hwp` files runs in the code environment of the user's own ChatGPT conversation. The developer does not receive document files, and the developer's server has no function that accepts files. That environment downloads the open-source engines from PyPI, the Python package index; no document content is sent with the download.
 
 **Notation and totals checks.** Using `check_official_notation` or `check_totals` sends the excerpt being checked (up to 2,000 characters) to the developer's server.
 

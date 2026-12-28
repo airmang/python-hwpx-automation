@@ -38,7 +38,10 @@ importlib.invalidate_caches()
 user_site = site.getusersitepackages()
 if os.path.isdir(user_site) and user_site not in sys.path:
     sys.path.insert(0, user_site)
-os.environ["HWPX_AUTOMATION_WORKSPACE_ROOTS"] = "/mnt/data"
+if status.get("path"):  # 시스템 Python에 설치할 수 없어 따로 받은 폴더
+    sys.path.insert(0, status["path"])
+data = "/mnt/data"
+os.environ["HWPX_AUTOMATION_WORKSPACE_ROOTS"] = data if os.path.isdir(data) else os.getcwd()
 import hwpx
 assert hwpx.__version__ == status["expected"]["core"], hwpx.__version__
 AUTOMATION = bool(status.get("automation", {}).get("ok"))
@@ -53,9 +56,13 @@ print("준비 완료: python-hwpx", hwpx.__version__, "/ 새 문서 만들기(W5
   `pydantic`(2.11 이상)이 없으면 `AUTOMATION`이 거짓이 된다.
 - `AUTOMATION`이 거짓이면 W1·W2·W4만 쓸 수 있다(W1은 표 모양 없는 일반 글로 읽는다). 표 라벨 칸 채우기(W3)와
   새 문서 요청에는 "이 환경에서는 그 기능을 쓸 수 없다"고 답한다.
+- 실행마다 Python이 새로 시작되는 환경에서는 다시 설치하지 않는다. 위 JSON에 `path`가 있으면 그 폴더를
+  `sys.path` 맨 앞에 넣고 이어서 작업한다.
 
 ## 2. 파일 규칙
 
+- `/mnt/data`가 없으면(사용자 컴퓨터에서 실행될 때) 아래의 `/mnt/data` 대신 현재 작업 폴더를 쓰고, 결과는 저장한
+  실제 경로로 알려 준다.
 - 첨부 파일은 `/mnt/data`에 있다(`os.listdir("/mnt/data")`로 확인). **원본을 덮어쓰지 않는다.**
   결과는 `/mnt/data/<원본 이름>_수정.hwpx`처럼 새 경로에 저장한다.
 - 결과 파일은 `[파일 이름](sandbox:/mnt/data/파일 이름)` 형식의 링크로 준다.

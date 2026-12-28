@@ -273,3 +273,62 @@ def test_portal_preflight_wants_english_base_listing_and_no_skills_field(tmp_pat
     problems = portal.check(str(bad))
     assert any("must be English" in p for p in problems)
     assert any("must not declare skills" in p for p in problems)
+
+
+def _directory_skill(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    lock = _fake_lock(tmp_path, monkeypatch)
+    build.build(lock)
+    plugin = build.DIST / f"{build.load_json(build.SOURCES)['pluginName']}-plugin"
+    return build.assemble_directory_plugin(plugin, lock, "https://example.org/mcp") / "skills" / "hwpx"
+
+
+def _bootstrap(skill: Path):
+    spec = importlib.util.spec_from_file_location("chatgpt_bootstrap", skill / "scripts" / "bootstrap.py")
+    module = importlib.util.module_from_spec(spec)
+    assert spec.loader is not None
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_directory_edition_ships_text_only(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The portal's skill scan ended in "Activity task failed" on the edition that carried wheels."""
+    skill = _directory_skill(tmp_path, monkeypatch)
+    names = {p.relative_to(skill).as_posix() for p in skill.rglob("*") if p.is_file()}
+    assert not [n for n in names if n.startswith(("wheels/", "agents/")) or n.endswith(".whl")]
+    assert "PyPI" in (skill / "SKILL.md").read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize("refused", [False, True])
+def test_bootstrap_uses_a_private_folder_only_when_pip_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], refused: bool
+) -> None:
+    """Homebrew and Debian Python refuse pip (PEP 668); that is what ChatGPT runs on a user's computer."""
+    bootstrap = _bootstrap(_directory_skill(tmp_path, monkeypatch))
+    system: dict[str, str] = {}
+    private: dict[str, str] = {}
+    commands = []
+
+    def pip_install(arguments: list[str]) -> tuple[int, str]:
+        commands.append(arguments)
+        if refused and "--target" not in arguments:
+            return 1, "error: externally-managed-environment"
+        site = private if "--target" in arguments else system
+        if "-r" in arguments:
+            pin = Path(arguments[-1]).read_text(encoding="utf-8")
+            name, expected = pin.split(" ")[0].split("==")
+            assert "--hash=sha256:" in pin and "--require-hashes" in arguments
+            site[{"python-hwpx": "hwpx", "python-hwpx-automation": "hwpx_automation"}[name]] = expected
+        else:
+            site.update({"lxml": "6.0", "pydantic": "2.12.0"})
+        return 0, ""
+
+    monkeypatch.setattr(bootstrap, "pip_install", pip_install)
+    monkeypatch.setattr(
+        bootstrap, "importable_version", lambda module, path=None: (private.get(module) if path else None) or system.get(module)
+    )
+    assert bootstrap.main() == 0
+    status = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
+    assert status["ok"] and status["automation"]["ok"]
+    assert status["core"]["mode"] == ("pypi-private" if refused else "pypi")
+    assert ("path" in status) is refused
+    assert "--break-system-packages" not in [a for c in commands for a in c]

@@ -39,6 +39,7 @@ LOCK_SCHEMA = "hwpx.chatgpt-skill-lock.v1"
 ZIP_EPOCH = (1980, 1, 1, 0, 0, 0)
 # Build tokens are upper-case; document-plan computed fields ({{ sum(...) }}) are left alone.
 BUILD_TOKEN = re.compile(r"\{\{[A-Z_]+\}\}")
+DIRECTORY_REFERENCE_LIMIT = 40_000  # bytes; longer core docs are linked, not shipped, in the directory edition
 TEMPLATE_SUFFIXES = {".md", ".py", ".json", ".txt", ".yaml"}
 
 
@@ -277,8 +278,42 @@ def assemble_directory_plugin(plugin_tree: Path, lock: dict, server_url: str) ->
 
     skill_md = out / "skills" / lock["skillName"] / "SKILL.md"
     section = (source / "skill-section.md").read_text(encoding="utf-8")
-    skill_md.write_text(skill_md.read_text(encoding="utf-8") + section, encoding="utf-8", newline="\n")
+    text = slim_for_directory(skill_md.parent, skill_md.read_text(encoding="utf-8"), lock)
+    skill_md.write_text(text + section, encoding="utf-8", newline="\n")
     return out
+
+
+def slim_for_directory(skill: Path, text: str, lock: dict) -> str:
+    """Text-only skill: the portal's scanner died ("Activity task failed") on the one that ships wheels.
+
+    bootstrap.py installs the same releases from PyPI by version and sha256 when ``wheels/`` is absent.
+    """
+    shutil.rmtree(skill / "wheels")
+    shutil.rmtree(skill / "agents")
+    (skill / "THIRD_PARTY_NOTICES.md").unlink()  # nothing third-party is bundled any more
+    offline = "- 설치는 스킬에 든 파일만 쓰고 인터넷에 접속하지 않는다. 실패하면"
+    if text.count(offline) != 1:
+        raise SystemExit("SKILL.md no longer has the offline-install sentence the directory edition replaces")
+    text = text.replace(
+        offline,
+        "- 설치할 때만 PyPI에 접속해 버전과 sha256을 고정한 두 패키지를 받는다. 첨부 파일은 어디에도 보내지 않는다.\n"
+        "  PyPI에 접속할 수 없으면 설치가 실패한다. 실패하면",
+    )
+    preinstalled = "스킬에는 `lxml`이 실려 있지 않아 코드 실행 환경에 있어야 한다. 없으면 설치가 실패하고,"
+    if text.count(preinstalled) != 1:
+        raise SystemExit("SKILL.md no longer has the preinstalled-lxml sentence the directory edition replaces")
+    text = text.replace(preinstalled, "`lxml`과 `pydantic`이 코드 실행 환경에 없으면 PyPI에서 함께 받는다. `lxml`을 못 받으면 설치가 실패하고,")
+    for doc in lock["coreDocs"]:
+        path = skill / doc["dest"]
+        if path.stat().st_size > DIRECTORY_REFERENCE_LIMIT:
+            path.unlink()
+            page = doc["url"].replace("raw.githubusercontent.com", "github.com").replace(f"/{doc['tag']}/", f"/blob/{doc['tag']}/")
+            for md in (skill / "references").rglob("*.md"):
+                body = md.read_text(encoding="utf-8")
+                body = body.replace(f"(core/{path.name}", f"({page}").replace(f"({path.name}", f"({page}")
+                md.write_text(body, encoding="utf-8", newline="\n")
+            text = text.replace(f"({doc['dest']})", f"({page})")
+    return text
 
 
 def write_zip(tree: Path, target: Path, *, top_folder: bool) -> Path:
