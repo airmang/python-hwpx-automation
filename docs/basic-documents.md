@@ -18,6 +18,19 @@
 
 ![기본형과 디자인형 여섯 가지](assets/basic-documents.png)
 
+## 모습을 한 번 묻기
+
+모습은 문서를 부탁한 사람이 고릅니다. AI 도구가 대신 만들 때는 이렇게 합니다.
+
+- **묻는 때**: 모습을 말하지 않고 여섯 가지 가운데 하나를 새로 만들어 달라고 했을 때, 만들기 전에 한 번만 묻습니다. 물어볼 말은
+  `list`의 `lookQuestion`에 있고, 추천하는 쪽이 표시되어 있습니다. 행사 안내문은 디자인형, 나머지는 기본형을 추천합니다.
+- **묻지 않는 때**: "공문처럼", "단정하게"(기본형)나 "예쁘게", "세련되게"(디자인형)처럼 이미 말했을 때, 형식이 정해진 공문·기안문이나 시험지를
+  만들 때, 받은 양식을 채울 때, 같은 문서를 고쳐 다시 만들 때입니다.
+- **"알아서 해 줘"**: `--look auto`로 만듭니다. 추천하는 쪽을 씁니다.
+- **색**: 묻지 않습니다. 만든 뒤에 바꿀 수 있다고만 알립니다.
+
+`create`에 `--look`을 빼면 문서를 만들지 않고 물어볼 말을 알려 줍니다. Python 함수는 `look`을 주지 않으면 추천하는 쪽으로 만듭니다.
+
 색은 `blue`(파랑), `green`(초록), `orange`(주황), `violet`(보라), `ink`(먹색) 가운데 고릅니다. 고르지 않으면 양식마다 정한 색을 씁니다.
 
 ## 쓰는 순서
@@ -27,7 +40,7 @@ hwpx basic-document list                                  # 고를 수 있는 �
 hwpx basic-document sample 회의록                         # 완성 예시의 내용(JSON)
 hwpx basic-document frame 회의록 > content.json           # 빈 내용 틀
 hwpx basic-document create 회의록 --content content.json --look 디자인형 --out 회의록.hwpx
-hwpx basic-document create 회의록 --sample --out 예시.hwpx    # 완성 예시 그대로
+hwpx basic-document create 회의록 --sample --look auto --out 예시.hwpx    # 완성 예시 그대로
 ```
 
 내용 틀에는 칸마다 무엇을 적을지가 `<…>`로 들어 있습니다. 모두 실제 내용으로 바꾸고, 필요 없는 항목은 지우면 됩니다. `<…>`가 하나라도

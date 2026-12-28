@@ -71,7 +71,7 @@ CANONICAL_AUTHORING_ROOT = "src/hwpx_automation/office/authoring"
 # 17 since the 5.0 train: report_parser joined the owner it always belonged to.
 # 18 with design.marked: profiles harvested from placeholder-marked templates.
 # 20 with the opt-in design catalog and public-API report composer.
-CANONICAL_AUTHORING_FILE_COUNT = 24
+CANONICAL_AUTHORING_FILE_COUNT = 25
 ALLOWED_AGENT_CORE_IMPORTS = (
     "hwpx.document",
     # Public, read-only layout lint: the batch warns about tables Hancom cuts at a page end.

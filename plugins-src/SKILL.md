@@ -96,7 +96,8 @@ Codex 관리 런처와 Claude Code 번들 런처(`scripts/hwpx_launch.py`)가 �
 | 생성/편집 후 레이아웃 확인 | `render_preview` self-check 루프 | [workflows-editing](references/workflows-editing.md) |
 | 한컴 없이 수식 포함 문서 스크롤 통독 검수 | `render_preview(viewer=true, screenshot="off")` | [workflows-preview](references/workflows-preview.md) |
 | 쪽 수·"N쪽 이내" 보고(프리뷰 쪽 수는 추정) | `hwpx render-pdf` (한/글 실제 렌더) | [workflows-preview](references/workflows-preview.md) |
-| 자연어 요청으로 새 문서 생성 | `validate_document_plan` → `create_document_from_plan` | [workflows-creation](references/workflows-creation.md) |
+| 운영 계획서·결과 보고서·회의록·신청서·행사 안내문·1쪽 요약 보고를 **새로** 만들기 | 모습(기본형·디자인형)을 말하지 않았으면 **한 번 묻고** → `hwpx basic-document` | [workflows-creation §0](references/workflows-creation.md) |
+| 자연어 요청으로 그 밖의 새 문서 생성 | `validate_document_plan` → `create_document_from_plan` | [workflows-creation](references/workflows-creation.md) |
 | **Markdown으로 보고서·일반 문서 만들기**(정해 둔 보고서 모양: 제목 띠·번호 상자 절 제목·□ 글머리·머리 행 색 표·쪽 번호) / 비-HWPX 원본에서 HWPX 초안 | (`document_to_markdown` →) `markdown_to_document_plan` → `create_document_from_plan` (계획의 `look`: 기본 `report`, 꾸밈 없이는 `plain`) | [workflows-creation](references/workflows-creation.md) |
 | 공문·가정통신문 (유형별 한컴 양식 프로파일 + 공문 구조 hard-gate·결문 메타·맞춤법 정직보고). 보고서(`document_type=보고서`)는 정해 둔 보고서 모양. 사용자가 고른 양식은 `designProfile` | `create_document_from_plan` (`metadata.document_type` + `gyeolmun`, 양식을 고르면 `designProfile`) | [workflows-authoring](references/workflows-authoring.md) |
 | 살아있는 목차(한컴이 재계산)·쪽 번호 상호참조 | `add_toc` · `add_cross_reference` · `verify_toc` | [workflows-toc](references/workflows-toc.md) |

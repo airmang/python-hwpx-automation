@@ -17,7 +17,7 @@ from .basic_document_content import (
     ResultReport, Schedule, Spending, Survey, Table, Task, Topic, as_date, cell_text, field_rows, money_unit, one_line,
     right_columns, show_date, weekday,
 )
-from .basic_document_standard import EMPTY, MM_PER_PT, column_widths, estimate_units, keep_rows_whole, put_photo
+from .basic_document_public import EMPTY, MM_PER_PT, column_widths, estimate_units, keep_rows_whole, put_photo
 from .designed_report import KEEP_WHOLE_MM, _mm, _Report
 from .report_design import DesignOptions, Palette, answer_shares, estimate_lines
 
@@ -106,9 +106,11 @@ def _wrapped(text: str, room: float) -> int:
 
 
 class DesignDocument(_Report):
+    LOOK = "design"
+
     def __init__(self, title: str, content: Mapping[str, Any], color: str, *, bottom: float = 10,
                  numbered: bool = True):
-        super().__init__({"title": one_line(title), "content": dict(content), "look": "design", "color": color},
+        super().__init__({"title": one_line(title), "content": dict(content), "look": self.LOOK, "color": color},
                          DesignOptions())
         self.accent = ACCENTS[color]
         main, tint = self.accent.main, self.accent.tint
@@ -135,14 +137,14 @@ class DesignDocument(_Report):
 
     # --- 칸과 색 면 ---
     def put(self, cell: Any, lines: Sequence[Line] = (), *, fill: str | None = None, top: Edge | None = None,
-            bottom: Edge | None = None, left: Edge | None = None, pad: tuple[float, float, float, float] = EMPTY,
+            bottom: Edge | None = None, left: Edge | None = None, right: Edge | None = None, pad: tuple[float, float, float, float] = EMPTY,
             v: str = "TOP", align: str = "LEFT", seal: bool = True) -> Any:
         """칸 하나를 채운다. 선은 준 쪽에만 긋는다."""
         for paragraph in tuple(cell.paragraphs)[1:]:
             paragraph.remove()
         # 색 칸끼리 맞닿은 곳에 흰 실금이 비치지 않게 같은 색 선을 두른다.
         own = (0.3, fill) if seal and fill and fill != WHITE else None
-        edges = {"left": left or own, "right": own, "top": top or own, "bottom": bottom or own}
+        edges = {"left": left or own, "right": right or own, "top": top or own, "bottom": bottom or own}
         cell.border_fill_id_ref = self.doc.styles.ensure_border_fill(
             sides={side: {"type": "SOLID", "width_mm": edge[0], "color": edge[1]} if edge else None
                    for side, edge in edges.items()}, fill_color=fill)
@@ -449,25 +451,30 @@ def _survey(page: DesignDocument, survey: Survey) -> None:
     counts = {sum(item.counts) for item in survey.items}
     note = f"{counts.pop():,}명 응답" if len(counts) == 1 else "비율은 문항별 응답 기준"
     page.put(table.cell(0, 0), page.side("만족도", note), top=RULE, pad=(0, 6, 2.2, 0))
-    ramp = ("#D5D9DF", "#B9C0C9", page.accent.pale, _mix(page.accent.main, page.accent.pale), page.accent.main)
-    shades = {2: (0, 4), 3: (0, 2, 4), 4: (0, 1, 3, 4), 5: (0, 1, 2, 3, 4)}[len(survey.scale)]
+    ramp = survey_ramp(page.accent, len(survey.scale))
     for index, item in enumerate(survey.items):
         shares = answer_shares(item.counts)
         cell = page.put(table.cell(index, 1), [Line(item.label, 10, INK, True, 15)], top=THIN if index else RULE, pad=(0, 0, 2, 1))
         host = page.text("", parent=cell, size=1, host=True, before=3)
-        for share, shade in zip(shares, shades):
+        for share, shade in zip(shares, ramp):
             if share:
-                page.bar(host, 128 * float(share) / 100, ramp[shade], height=5)
-        page.text(_scale_text(survey, shares), parent=cell, size=9, color=SUB, leading=14, before=3)
+                page.bar(host, 128 * float(share) / 100, shade, height=5)
+        page.text(scale_text(survey, shares), parent=cell, size=9, color=SUB, leading=14, before=3)
     page.space(8)
 
 
-def _scale_text(survey: Survey, shares: Sequence[Any]) -> str:
+def survey_ramp(accent: Accent, count: int) -> list[str]:
+    """낮은 답부터 높은 답까지의 색 *count* 개."""
+    ramp = ("#D5D9DF", "#B9C0C9", accent.pale, _mix(accent.main, accent.pale), accent.main)
+    return [ramp[index] for index in {2: (0, 4), 3: (0, 2, 4), 4: (0, 1, 3, 4), 5: (0, 1, 2, 3, 4)}[count]]
+
+
+def scale_text(survey: Survey, shares: Sequence[Any]) -> str:
     return "   ".join(f"{name} {share}%" for name, share in zip(survey.scale, shares))
 
 
 def _scale_lines(survey: Survey) -> int:
-    return estimate_lines(_scale_text(survey, ["00.0"] * len(survey.scale)), MAIN * 1.1, 9)
+    return estimate_lines(scale_text(survey, ["00.0"] * len(survey.scale)), MAIN * 1.1, 9)
 
 
 def _mix(first: str, second: str) -> str:

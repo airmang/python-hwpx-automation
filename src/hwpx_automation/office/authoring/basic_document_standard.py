@@ -1,577 +1,456 @@
 # SPDX-License-Identifier: Apache-2.0
-"""기본 양식의 기본형: 결재와 제출에 쓰는 공공 문서의 익숙한 모양.
+"""기본 양식의 기본형: 회사, 동아리, 개인, 기관 누구나 쓰는 깔끔한 문서 모양.
 
-보고서 부품(:mod:`.designed_report`)의 표와 도형을 그대로 쓰고, 종류마다 구성만 정한다. 길이는 mm 이다.
+위에서 아래로 읽는 한 단, 왼쪽에 맞춘 제목, 글머리 점, 가는 줄의 표만 쓴다. 로마 숫자 상자, □·○ 글머리,
+제목 띠 같은 공공 문서의 꾸밈은 :mod:`.basic_document_public` 이, 큰 색 면과 숫자는 :mod:`.basic_document_design` 이
+맡는다. 길이는 mm, 글자는 pt 이다.
 """
 from __future__ import annotations
 
-from dataclasses import replace
-from typing import Any, Callable, Mapping, Sequence
+from typing import Any, Callable, Sequence
 
 from hwpx.document import HwpxDocument
 
 from .basic_document_content import (
-    Application, Consent, Cost, EventNotice, FormField, Minutes, OnePageBrief, OperatingPlan, Photo, ResultReport,
-    Spending, Table, Task, cell_text, field_rows, money_unit, one_line, right_columns, show_date,
+    Achievements, Application, Consent, Cost, EventNotice, FormField, Metric, Minutes, OnePageBrief, OperatingPlan, Option,
+    Photo, ResultReport, Schedule, Spending, Step, Survey, Table, Task, cell_text, field_rows, money_unit, one_line,
+    right_columns, show_date,
 )
-from .designed_report import KEEP_WHOLE_MM, _mm, _number, _Report
-from .report_design import DesignOptions, Palette, estimate_lines, get_palette, load_design_image
+from .basic_document_design import (
+    HAIR, INK, PALE, SUB, WHITE, WIDTH, DesignDocument, Edge, Line, answer_shares, estimate_units, fit, need, scale_text,
+    survey_ramp,
+)
+from .basic_document_public import column_widths, put_photo
 
-# 인쇄했을 때 칸이 또렷하도록 보고서보다 표 줄을 진하게 쓴다.
-PALETTES = {
-    "blue": replace(get_palette("ink_blue"), line="#A9B8C7"),
-    "green": replace(get_palette("teal"), line="#A5BDB4"),
-    "orange": Palette("#7A2E1D", "#B5523A", "#332926", "#7B6A64", "#D3B5AA", "#FAF2EE", ("#B5523A", "#DDA08F", "#F0D5CC")),
-    "violet": Palette("#43305F", "#6D549A", "#2C2834", "#6C6578", "#BDB2CE", "#F4F1F8", ("#6D549A", "#A996C8", "#D9CFE8")),
-    "ink": replace(get_palette("mono"), line="#A3ABB2"),
-}
-ROMAN = "ⅠⅡⅢⅣⅤⅥⅦⅧⅨⅩ"
-MM_PER_PT = 25.4 / 72
-EMPTY = (0, 0, 0, 0)
+THIN: Edge = (0.12, HAIR)
+FIELD: Edge = (0.12, "#AEB6C1")  # 손으로 적는 칸은 종이에서 또렷해야 한다
+Row = Sequence[Any]
 
 
-def _lines(text: str, width: float, size: float) -> int:
-    # 보고서의 줄 수 어림은 넉넉해서 한 줄을 두 줄로 세기도 한다. 모자라면 한/글이 줄 높이를 늘린다.
-    return estimate_lines(text, width * 1.12, size)
+class StandardDocument(DesignDocument):
+    LOOK = "standard"
 
+    def title(self, title: str, under: str = "", facts: Sequence[str] = ()) -> None:
+        """왼쪽에 맞춘 제목, 한 줄 설명, 기관과 날짜, 그 아래 강조색 줄 하나."""
+        size = fit(one_line(title), WIDTH, (24, 22, 20, 18), lines=2)
+        lines = [Line(one_line(title), size, INK, True, size * 1.35)]
+        lines += [Line(under, 11, SUB, False, 17, 3)] if under else []
+        meta = "  ·  ".join(fact for fact in facts if fact)
+        lines += [Line(meta, 9, SUB, False, 14, 5)] if meta else []
+        cell = self.grid([WIDTH], [need(lines, WIDTH) + 4]).cell(0, 0)
+        self.put(cell, lines, bottom=(0.5, self.accent.main))
+        self.space(3)
 
-def photo_fit(size: tuple[int, int], width: float, height: float) -> tuple[float, float]:
-    scale = min(width / size[0], height / size[1])
-    return size[0] * scale, size[1] * scale
+    def head(self, title: str) -> None:
+        self.text(title, size=14, bold=True, leading=20, before=11, after=5, keep=True)
 
+    def sub(self, title: str) -> None:
+        self.text(title, size=11, bold=True, color=self.accent.main, leading=17, before=3, after=2, keep=True)
 
-class StandardDocument(_Report):
-    def __init__(self, title: str, content: Mapping[str, Any], color: str, *, layout: Any = "standard",
-                 font: Any = "hancom_sans", numbered: bool = True):
-        super().__init__({"title": one_line(title), "content": dict(content), "look": "standard", "color": color},
-                         DesignOptions(layout=layout, font_pack=font))
-        self.colors = PALETTES[color]
-        self.chapter = 0
-        self.numbered = numbered
-        if not numbered:  # 머리말과 꼬리말 자리를 본문에 쓴다
-            self.doc.page.setup(paper_size="A4", margin_left_mm=20, margin_right_mm=20, margin_top_mm=20,
-                                margin_bottom_mm=15, header_margin_mm=0, footer_margin_mm=0)
+    def body(self, text: str, **options: Any) -> None:
+        self.text(text, size=11, leading=18.5, after=4, **options)
 
-    def grid(self, widths: Sequence[float], heights: Sequence[float], **options: Any) -> Any:
-        return keep_rows_whole(super().grid(widths, heights, **options), heights)
-
-    def para(self, **options: Any) -> str:
-        return str(super().para(**{**options, "words": True}))
-
-    def border(self, color: str | None = None, **sides: tuple[float, str]) -> Any:
-        lines = {side: {"type": "SOLID", "width_mm": sides[side][0], "color": sides[side][1]} if side in sides else None
-                 for side in ("left", "right", "top", "bottom")}
-        return self.doc.styles.ensure_border_fill(sides=lines, fill_color=color)
-
-    # --- 제목 ---
-    def band(self, title: str, sub: str = "", *, solid: bool = False, size: float = 20) -> None:
-        """제목 띠. *solid* 는 색을 채운 띠, 아니면 위아래 굵은 줄."""
-        colors = self.colors
-        room = (self.WIDTH - 10) / MM_PER_PT
-        size = next((points for points in (size, size - 2, size - 4, size - 6) if estimate_units(one_line(title)) * points < room), size - 4)
-        sub_lines = _lines(sub, self.WIDTH - 10, 10.5) if sub else 0
-        height = (18 if solid else 16) + 7 * sub_lines + 9 * (_lines(one_line(title), self.WIDTH - 10, size) - 1)
-        cell = self.grid([self.WIDTH], [height]).cell(0, 0)
-        self.cell(cell, one_line(title), size=size, role="title", bold=True, align="CENTER",
-                  color="#FFFFFF" if solid else colors.primary, padding=(4, 4, 3, 3))
-        rule = (0.7, colors.primary)
-        cell.border_fill_id_ref = (self.border(colors.primary) if solid
-                                   else self.border(colors.surface, top=rule, bottom=rule))
-        if sub:
-            self.text(sub, parent=cell, size=10.5, role="title", align="CENTER", leading=16, before=3,
-                      color="#FFFFFF" if solid else colors.muted)
-
-    def meta(self, text: str, align: str = "RIGHT") -> None:
-        self.text(text, size=9.5, role="caption", color=self.colors.muted, leading=14, before=5, after=6, align=align)
-
-    def chip(self, title: str) -> None:
-        """번호 상자와 제목. 계획서의 장 구분."""
-        self.text("", size=1, leading=9)
-        table = self.grid([10, 2, 158], [8.5], keep=True)
-        colors = self.colors
-        self.cell(table.cell(0, 0), ROMAN[self.chapter], size=12, role="title", bold=True, align="CENTER",
-                  color="#FFFFFF", fill=colors.primary, padding=(0, 0, 1, 1))
-        self.chapter += 1
-        self.cell(table.cell(0, 1), "", size=1, padding=EMPTY)
-        self.cell(table.cell(0, 2), title, size=13, role="title", bold=True, color=colors.primary, padding=(1, 1, 1, 1))
-        table.cell(0, 2).border_fill_id_ref = self.border(bottom=(0.4, colors.primary))
-        self.text("", size=1, leading=6, keep=True)
-
-    def head(self, title: str, before: float = 9) -> None:
-        self.text("■ " + title, size=12, role="title", bold=True, color=self.colors.primary, leading=17,
-                  before=before, after=4, keep=True)
-
-    # --- 본문 ---
-    def item(self, text: str, mark: str = "- ", *, size: float = 10.6, left: float = 7, **options: Any) -> None:
-        self.text(mark + text, size=size, leading=size * 1.6, after=3, left_mm=left, hanging_mm=5, **options)
-
-    def outline(self, title: str, items: Sequence[str]) -> None:
-        if items:
-            self.item(title, "□ ", size=12, left=5, bold=True, role="title", keep=True, before=3)
+    def points(self, items: Sequence[str], mark: str = "•  ") -> None:
         for text in items:
-            self.item(text, "○ ", size=11.2, left=10)
+            self.text(mark + text, size=11, leading=18.5, after=2, left_mm=1.5, hanging_mm=4)
 
-    def label(self, cell: Any, text: str, size: float = 9.7) -> None:
-        self.cell(cell, text, size=size, bold=True, align="CENTER", grid=True, color=self.colors.primary,
-                  fill=self.colors.surface)
-
-    def pairs(self, pairs: Sequence[tuple[str, str]], *, label: float = 26) -> None:
-        """항목과 내용의 표. 짧은 것은 한 줄에 두 쌍, 긴 것은 한 쌍."""
-        value = (self.WIDTH - 2 * label) / 2
-        rows: list[list[tuple[str, str]]] = []
-        for pair in pairs:
-            short = estimate_lines(pair[1], value - 5, 10) == 1
-            if short and rows and len(rows[-1]) == 1 and estimate_lines(rows[-1][0][1], value - 5, 10) == 1:
-                rows[-1].append(pair)
-            else:
-                rows.append([pair])
-        heights = [max(8.8, 3.6 + 5 * max(_lines(text, (value if len(row) == 2 else self.WIDTH - label) - 5, 10)
-                                         for _, text in row)) for row in rows]
-        table = self.grid([label, value, label, value], heights, flow=True)
-        for index, row in enumerate(rows):
-            if len(row) == 1:
-                table.merge_cells(index, 1, index, 3)
-            for place, (name, text) in enumerate(row):
-                self.label(table.cell(index, 2 * place), name)
-                self.cell(table.cell(index, 2 * place + 1), text, size=10, grid=True, padding=(2.5, 2.5, 1.5, 1.5))
-        self.space(2)
-
-    def rows(self, header: Sequence[str], rows: Sequence[Sequence[str]], widths: Sequence[float], *,
-             center: Sequence[int] = (), right: Sequence[int] = (), total: bool = False, size: float = 9.8,
-             names: bool = True) -> None:
-        heights = [8.5] + [max(8.6, 3.6 + size * 0.5 * max(_lines(text, widths[c] - 4.5, size)
-                                                          for c, text in enumerate(row))) for row in rows]
-        table = self.grid(widths, heights, repeat=True, flow=True)
-        for column, text in enumerate(header):
-            self.label(table.cell(0, column), text, size - 0.2)
-        for index, row in enumerate(rows, 1):
-            last = total and index == len(rows)
-            for column, text in enumerate(row):
-                align = "CENTER" if column in center else "RIGHT" if column in right else "LEFT"
-                self.cell(table.cell(index, column), text, size=size, bold=last or (names and column == 0), grid=True, align=align,
-                          fill=self.colors.surface if last else None)
-        if total:  # 합계 줄의 빈칸은 이름 칸에 합친다
-            blank = next((c for c, text in enumerate(rows[-1]) if c and text), 1)
+    # --- 표 ---
+    def rows(self, widths: Sequence[float], rows: Sequence[Row], *, header: Sequence[str] = (), right: Sequence[int] = (),
+             total: bool = False, names: bool = True) -> None:
+        """가로줄만 있는 표. 머리행과 합계 줄은 옅은 바탕이다."""
+        drawn = [[value if isinstance(value, list) else [Line(value, 9.5, INK, (names and c == 0) or (total and r == len(rows) - 1), 15)]
+                  for c, value in enumerate(row)] for r, row in enumerate(rows)]
+        pad = (2.5, 2.5, 1.6, 1.6)
+        heights = [max(8.8, max(need(cell, widths[c], pad) for c, cell in enumerate(row))) for row in drawn]
+        if header:
+            drawn.insert(0, [[Line(text, 9, INK, True, 14)] for text in header])
+            heights.insert(0, 8.4)
+        table = self.grid(widths, heights, repeat=bool(header), flow=True)
+        for r, row in enumerate(drawn):
+            shaded = (header and r == 0) or (total and r == len(drawn) - 1)
+            for c, cell in enumerate(row):
+                self.put(table.cell(r, c), cell, v="CENTER", pad=pad, top=THIN, bottom=THIN, seal=False,
+                         fill=self.accent.tint if shaded else None, align="RIGHT" if c in right else "LEFT")
+        if total:
+            blank = next((c for c, value in enumerate(rows[-1]) if c and value), 1)
             if blank > 1:
-                table.merge_cells(len(rows), 0, len(rows), blank - 1)
+                table.merge_cells(len(drawn) - 1, 0, len(drawn) - 1, blank - 1)
         self.space(2)
 
-    def table_of(self, table: Table) -> None:
+    def pairs(self, pairs: Sequence[tuple[str, Any]]) -> None:
+        self.rows([32, WIDTH - 32], pairs)
+
+    def table(self, table: Table) -> None:
         rows = [[cell_text(value) for value in row] for row in [*table.rows, *([table.total] if table.total else [])]]
-        self.rows(table.header, rows, column_widths([table.header, *rows], self.WIDTH, 9.8), center=(0,),
+        self.rows(column_widths([table.header, *rows], WIDTH, 10.5), rows, header=table.header,
                   right=right_columns(table), total=bool(table.total))
 
-    def money(self, items: Sequence[Cost]) -> None:
+    def costs(self, items: Sequence[Cost]) -> None:
         spent = [item.spent for item in items if isinstance(item, Spending)]
         size, unit = money_unit([item.amount for item in items] + spent)
-        self.text(f"단위: {unit}", size=8.3, role="caption", color=self.colors.muted, align="RIGHT", leading=12,
-                  after=3, keep=True)
         rows = [[item.label, item.basis, f"{item.amount // size:,}"]
                 + ([f"{item.spent // size:,}"] if isinstance(item, Spending) else []) for item in items]
         planned = sum(item.amount for item in items)
         rows.append(["합계", "", f"{planned // size:,}"] + ([f"{sum(spent) // size:,}"] if spent else []))
-        widths = [38, 80, 26, 26] if spent else [42, 98, 30]
-        self.rows(["항목", "산출 근거", "계획액"] + (["집행액"] if spent else []), rows, widths, right=(2, 3), total=True)
-        if spent and planned:
-            self.text(f"집행률 {_number(round(sum(spent) * 1000 / planned) / 10)}%  ·  "
-                      f"잔액 {(planned - sum(spent)) // size:,}{unit}", size=9.3, role="numbers", bold=True,
-                      color=self.colors.primary, leading=14, before=2, after=3)
+        names = ["항목", "계산", f"계획 ({unit})"] + ([f"사용 ({unit})"] if spent else [])
+        self.rows([40, 66, 32, 32] if spent else [42, 94, 34], rows, header=names, right=(2, 3), total=True)
 
-    def tasks(self, tasks: Sequence[Task]) -> None:
-        self.rows(["할 일", "담당", "기한"], [[task.task, task.owner, show_date(task.due)] for task in tasks],
-                  [104, 32, 34], center=(1, 2))
+    def jobs(self, tasks: Sequence[Task]) -> None:
+        self.rows([106, 32, 32], [[task.task, task.owner, show_date(task.due)] for task in tasks],
+                  header=("내용", "담당", "기한"), names=False)
 
-    def box(self, title: str, lines: Sequence[str], size: float = 11) -> None:
-        height = 10.5 + sum(_lines(line, self.WIDTH - 12, size) for line in lines) * size * 0.57
-        cell = self.grid([self.WIDTH], [height]).cell(0, 0)
-        self.cell(cell, title, size=9.5, bold=True, color=self.colors.accent, fill=self.colors.surface, left=True,
-                  padding=(5, 4, 2.5, 2.5))
-        for line in lines:
-            self.text(line, parent=cell, size=size, role="body", leading=size * 1.6, before=2)
-        self.space(2)
+    def note(self, lines: Sequence[Line]) -> None:
+        """옅은 바탕의 강조 글 한 칸."""
+        pad = (5.0, 5.0, 3.5, 3.5)
+        self.put(self.grid([WIDTH], [need(lines, WIDTH, pad)]).cell(0, 0), lines, fill=self.accent.tint, v="CENTER", pad=pad)
+        self.space(3)
 
-    def bullets_in(self, cell: Any, items: Sequence[str]) -> None:
-        for index, text in enumerate(items):
-            if index:
-                self.text("· " + text, parent=cell, size=9.8, role="table", leading=15.5, before=2, left_mm=3, hanging_mm=3)
-            else:
-                self.cell(cell, "· " + text, size=9.8, grid=True, padding=(3, 3, 2.5, 2.5))
-                cell.paragraphs[0].para_pr_id_ref = self.para(leading=15.5, left_mm=3, hanging_mm=3)
-        cell.vertical_alignment = "TOP"
-
-    def two(self, left: tuple[str, Sequence[str]], right: tuple[str, Sequence[str]]) -> None:
-        sides = [side for side in (left, right) if side[1]]
-        width = 83.0 if len(sides) == 2 else self.WIDTH
-        height = max(sum(_lines(text, width - 9, 9.8) for text in items) * 5.6 + len(items) * 0.8 for _, items in sides) + 5
-        table = self.grid([83, 4, 83] if len(sides) == 2 else [self.WIDTH], [8.5, height])
-        for index, (title, items) in enumerate(sides):
-            self.label(table.cell(0, 2 * index), title, 10)
-            self.bullets_in(table.cell(1, 2 * index), items)
-        if len(sides) == 2:
-            for row in (0, 1):
-                self.cell(table.cell(row, 1), "", size=1, padding=EMPTY)
-        self.space(2)
-
-    def photos(self, photos: Sequence[Photo]) -> None:
-        count = len(photos)
-        width = (self.WIDTH - 4 * (count - 1)) / count
-        height = 30.0 if count > 1 else 60.0
-        widths = [width if index % 2 == 0 else 4.0 for index in range(2 * count - 1)]
-        table = self.grid(widths, [height + 2, 7])
-        for index, photo in enumerate(photos):
-            cell = table.cell(0, 2 * index)
-            self.cell(cell, "" if photo.path else "사진 넣는 자리", size=9.5, align="CENTER", color=self.colors.muted,
-                      fill=None if photo.path else self.colors.surface, grid=True, padding=(1, 1, 1, 1))
-            if photo.path:
-                put_photo(self, cell, photo.path, width - 2, height)
-            self.cell(table.cell(1, 2 * index), photo.caption, size=9, align="CENTER", color=self.colors.muted)
-            if index:
-                for row in (0, 1):
-                    self.cell(table.cell(row, 2 * index - 1), "", size=1, padding=EMPTY)
-        self.space(2)
-
-    def finish(self) -> HwpxDocument:
-        self._gap = 0.0
-        if self.numbered:
-            self.footer()
-        return self.doc
+    def figures(self, metrics: Sequence[Metric]) -> None:
+        """숫자를 한 줄에 나란히. 옅은 바탕 하나를 나눠 쓴다."""
+        width = WIDTH / len(metrics)
+        pad = (5.0, 2.0, 3.5, 3.0)
+        size = min(fit(item.value, width - 9 - estimate_units(" " + item.unit) * 4.2, (20, 18, 16, 14)) for item in metrics)
+        cells = [[Line(item.label, 8.5, SUB, False, 13), Line(item.value, size, INK, True, 28)]
+                 + ([Line(item.note, 8.5, SUB, False, 13)] if item.note else []) for item in metrics]
+        table = self.grid([width] * len(metrics), [max(need(cell, width, pad) for cell in cells)])
+        for index, (cell, item) in enumerate(zip(cells, metrics)):
+            self.unit(self.put(table.cell(0, index), cell, fill=self.accent.tint, pad=pad), 1, item.unit, 11)
+        self.space(3)
 
 
-def keep_rows_whole(table: Any, heights: Sequence[float]) -> Any:
-    """쪽을 넘어 이어지는 표는 줄과 줄 사이에서만 나뉘게 한다. 한 줄이 아주 높으면 줄 안에서도 나뉜다."""
-    if sum(heights) > KEEP_WHOLE_MM and max(heights) <= KEEP_WHOLE_MM:
-        table.page_split = "TABLE"
-    return table
+def _survey(page: StandardDocument, survey: Survey) -> None:
+    ramp = survey_ramp(page.accent, len(survey.scale))
+    rows = []
+    for item in survey.items:
+        shares = answer_shares(item.counts)
+        rows.append((item.label, shares, f"{scale_text(survey, shares)}   ({sum(item.counts):,}명)"))
+    table = page.grid([WIDTH], [18.5 if estimate_units(text) * 9 * 0.353 < WIDTH else 23.5 for _, _, text in rows])
+    for index, (label, shares, text) in enumerate(rows):
+        cell = page.put(table.cell(index, 0), [Line(label, 9.5, INK, True, 15)], pad=(0, 0, 1, 1))
+        host = page.text("", parent=cell, size=1, host=True, before=2)
+        for share, color in zip(shares, ramp):
+            if share:
+                page.bar(host, (WIDTH - 2) * float(share) / 100, color, height=4)
+        page.text(text, parent=cell, size=9, color=SUB, leading=14, before=2)
+    page.space(2)
 
 
-def put_photo(report: _Report, cell: Any, path: str, width: float, height: float, *, align: str = "CENTER") -> None:
-    """사진 한 장을 비율을 지켜 칸에 넣는다."""
-    data, kind, size = load_design_image(path)
-    wide, high = photo_fit(size, width, height)
-    host = report.text("", parent=cell, first=True, size=1, align=align, host=True)
-    host.add_picture(report.doc.media.add_image(data, kind), width=_mm(wide), height=_mm(high))
+def _achievements(page: StandardDocument, goals: Achievements) -> None:
+    rows = [[item.label, f"{item.target:,}{goals.unit}", f"{item.actual:,}{goals.unit}", f"{item.actual * 100 / item.target:.0f}%"]
+            for item in goals.items]
+    page.rows([62, 36, 36, 36], rows, header=(goals.title, "목표", "실적", "달성률"), right=(1, 2, 3))
 
 
-def column_widths(rows: Sequence[Sequence[str]], total: float, size: float) -> list[float]:
-    """열마다 한 줄로 적을 너비를 주고, 남거나 모자란 만큼은 가장 넓은 열이 받는다."""
-    def wanted(column: int) -> float:
-        units = max(estimate_units(row[column]) for row in rows)
-        return max(16.0, min(units * size * MM_PER_PT + 6, total * 0.6))
+def _gantt(page: StandardDocument, schedule: Schedule) -> None:
+    table = page.grid([50] + [10.0] * 12, [8.0] + [8.6] * len(schedule.rows))
+    page.put(table.cell(0, 0), [Line(f"{schedule.year}년", 9, INK, True, 14)], fill=page.accent.tint, v="CENTER", pad=(2.5, 1, 0, 0))
+    for month in range(1, 13):
+        page.put(table.cell(0, month), [Line(f"{month}월", 8, INK, False, 13)], fill=page.accent.tint, v="CENTER", align="CENTER")
+    for index, row in enumerate(schedule.rows, 1):
+        size = 9.5 if estimate_units(row.label) < 12.5 else 8
+        page.put(table.cell(index, 0), [Line(row.label, size, INK, True)], bottom=THIN, v="CENTER", pad=(2.5, 1, 0, 0))
+        if row.end > row.start:
+            table.merge_cells(index, row.start, index, row.end)
+        for month in range(1, 13):
+            if month < row.start or month > row.end:
+                page.put(table.cell(index, month), bottom=THIN)
+        page.put(table.cell(index, row.start), top=(1.5, WHITE), bottom=(1.5, WHITE), seal=False,
+                 fill=page.accent.pale if row.support else page.accent.main)
+    page.space(2)
 
-    widths = [round(wanted(column), 1) for column in range(len(rows[0]))]
-    widest = max(range(len(widths)), key=widths.__getitem__)
-    rest = total - sum(widths) + widths[widest]
-    if rest >= total * 0.3:
-        widths[widest] = round(rest, 1)
-        return widths
-    scale = total / sum(widths)
-    return [round(width * scale, 2) for width in widths]
 
-
-def estimate_units(text: str) -> float:
-    """글자 크기를 1로 본 한 줄의 너비."""
-    return sum(1.0 if ord(letter) > 0x2E7F else 0.32 if letter.isspace() else 0.58 for letter in text)
+def _photos(page: StandardDocument, photos: Sequence[Photo]) -> None:
+    count = len(photos)
+    width = (WIDTH - 4 * (count - 1)) / count
+    height = 35.0 if count > 1 else 70.0
+    table = page.grid([width if index % 2 == 0 else 4.0 for index in range(2 * count - 1)], [height, 7.5])
+    for index, photo in enumerate(photos):
+        cell = page.put(table.cell(0, 2 * index), [Line("" if photo.path else "사진 넣는 자리", 9, SUB)],
+                        fill=None if photo.path else PALE, v="CENTER", align="CENTER")
+        if photo.path:
+            put_photo(page, cell, photo.path, width, height, align="LEFT")
+        page.put(table.cell(1, 2 * index), [Line(photo.caption, 8.5, SUB)] if photo.caption else (), v="CENTER")
+        if index:
+            page.blanks(table, [(0, 2 * index - 1), (1, 2 * index - 1)])
+    page.space(2)
 
 
 # --- 종류별 구성 -------------------------------------------------------------------------------
 def _operating_plan(content: OperatingPlan, color: str) -> HwpxDocument:
-    page = StandardDocument(content.title, content.model_dump(), color, font="hancom_serif")
-    page.band(content.title, one_line(content.tagline))
-    page.meta("  |  ".join(part for part in (content.date, f"{content.organization} {content.department}".strip()) if part))
+    page = StandardDocument(content.title, content.model_dump(), color, bottom=12)
+    page.title(content.title, one_line(content.tagline), (content.organization, content.department, content.date))
     if content.summary:
-        page.box("추진 요지", [content.summary])
+        page.body(content.summary, before=2)
     if content.metrics:
-        page.metrics({"items": [metric.model_dump() for metric in content.metrics]})
+        page.figures(content.metrics)
     if content.background or content.purpose:
-        page.chip("추진 배경 및 목적")
-        page.outline("추진 배경", content.background)
-        page.outline("운영 목적", content.purpose)
+        page.head("배경과 목적" if content.background and content.purpose else "배경" if content.background else "목적")
+        page.points([*content.background, *content.purpose])
     if content.overview:
-        page.chip("운영 개요")
+        page.head("개요")
         page.pairs([(pair.label, pair.text) for pair in content.overview])
     if content.programs:
-        page.chip("세부 운영 내용")
-        page.table_of(content.programs)
+        page.head("세부 내용")
+        page.table(content.programs)
     if content.schedule:
-        page.chip("추진 일정")
-        page.gantt({"year": content.schedule.year, "rows": [
-            {"label": row.label, "start": row.start, "end": row.end, "group": int(row.support)}
-            for row in content.schedule.rows]})
+        page.head("일정")
+        _gantt(page, content.schedule)
     _plan_end(page, content)
     return page.finish()
 
 
 def _plan_end(page: StandardDocument, content: OperatingPlan) -> None:
     if content.roles:
-        page.chip("추진 체계")
-        page.rows(["담당", "역할"], [[role.name, role.duty] for role in content.roles], [44, 126], center=(0,))
+        page.head("담당")
+        page.pairs([(role.name, role.duty) for role in content.roles])
     if content.budget:
-        page.chip("소요 예산")
-        page.money(content.budget)
-    if content.goals or content.effects:
-        page.chip("기대 효과 및 평가" if content.effects else "성과 목표")
-        for effect in content.effects:
-            page.item(effect, "○ ", size=11.2, left=10, keep=bool(content.goals))
+        page.head("예산")
+        page.costs(content.budget)
     if content.goals:
-        page.rows(["성과 지표", "목표", "확인 방법"], [[goal.label, goal.value, goal.note] for goal in content.goals],
-                  [40, 40, 90], center=(0, 1))
+        page.head("목표")
+        page.rows([52, 38, 80], [[goal.label, goal.value, goal.note] for goal in content.goals], header=("지표", "목표", "확인 방법"))
+    if content.effects:
+        page.head("기대하는 점")
+        page.points(content.effects)
+
+
+def _review(page: StandardDocument, content: ResultReport) -> None:
+    """잘된 점과 보완할 점을 나란히."""
+    sides = [(name, items) for name, items in (("잘된 점", content.good), ("보완할 점", content.improve)) if items]
+    if not sides:
+        return
+    page.head("돌아보기")
+    width = WIDTH / len(sides)
+    cells = [[Line(name, 10, page.accent.main, True, 16)] + [Line("•  " + text, 10, INK, False, 16, 2) for text in items]
+             for name, items in sides]
+    table = page.grid([width] * len(sides), [max(need(cell, width - 6) for cell in cells) + 2])
+    for index, cell in enumerate(cells):
+        page.put(table.cell(0, index), cell, pad=(0, 5, 0, 0))
+    page.space(1)
 
 
 def _result_report(content: ResultReport, color: str) -> HwpxDocument:
-    page = StandardDocument(content.title, content.model_dump(), color, layout="brief")
+    page = StandardDocument(content.title, content.model_dump(), color, bottom=12)
     title = one_line(content.title)
-    page.plan = {**page.plan, "title": title if "보고" in title else f"{title} 결과 보고",
-                 "subtitle": content.headline, "metadata": {
-        "document_type": "결과 보고서", "date": content.date,
-        "organization": f"{content.organization} {content.department}".strip()}}
-    page.header()
+    page.title(title if "보고" in title else f"{title} 결과 보고", content.headline,
+               (content.organization, content.department, content.date))
     if content.summary:
-        page.summary({"title": "한눈에 보기", "text": content.summary})
+        page.body(content.summary, before=2)
     if content.metrics:
-        page.metrics({"items": [metric.model_dump() for metric in content.metrics]})
+        page.figures(content.metrics)
     if content.overview:
-        page.heading({"text": "개요"})
+        page.head("개요")
         page.pairs([(pair.label, pair.text) for pair in content.overview])
-    if content.programs or content.achievements:
-        page.heading({"text": "추진 실적"})
     if content.programs:
-        page.table_of(content.programs)
+        page.head("한 일")
+        page.table(content.programs)
     if content.achievements:
-        page.comparison({**content.achievements.model_dump(), "title": f"{content.achievements.title}: 목표와 실적"})
+        page.head("목표와 실적")
+        _achievements(page, content.achievements)
     if content.survey:
-        page.heading({"text": "만족도 조사"})
-        page.likert(content.survey.model_dump())
-    _result_end(page, content)
-    return page.finish()
-
-
-def _result_end(page: StandardDocument, content: ResultReport) -> None:
+        page.head("만족도")
+        _survey(page, content.survey)
     if content.budget:
-        page.heading({"text": "예산 집행"})
-        page.money(content.budget)
+        page.head("예산")
+        page.costs(content.budget)
     if content.photos:
-        page.heading({"text": "사진"})
-        page.photos(content.photos)
-    if content.good or content.improve or content.actions:
-        page.heading({"text": "평가와 개선 방향"})
-    if content.good or content.improve:
-        page.two(("잘된 점", content.good), ("보완할 점", content.improve))
+        page.head("사진")
+        _photos(page, content.photos)
+    _review(page, content)
     if content.actions:
-        page.tasks(content.actions)
-
-
-def _minutes_title(page: StandardDocument, signatures: Sequence[str]) -> None:
-    """제목과 서명 칸을 한 줄에 둔다."""
-    side = 26.0 * len(signatures)
-    table = page.grid([page.WIDTH - side] + [26.0] * len(signatures), [7, 15])
-    table.merge_cells(0, 0, 1, 0)
-    page.cell(table.cell(0, 0), "회 의 록", size=24, role="title", bold=True, color=page.colors.primary, padding=(1, 1, 1, 1))
-    for column, name in enumerate(signatures, 1):
-        page.cell(table.cell(0, column), name, size=9, align="CENTER", fill=page.colors.surface, grid=True, padding=(1, 1, 1, 1))
-        page.cell(table.cell(1, column), "", grid=True)
-    page.space(4)
+        page.head("다음에 할 일")
+        page.jobs(content.actions)
+    return page.finish()
 
 
 def _minutes(content: Minutes, color: str) -> HwpxDocument:
-    page = StandardDocument(f"{content.title} 회의록", content.model_dump(), color, numbered=len(content.topics) > 5)
-    _minutes_title(page, content.signatures)
-    attendees = content.attendees + (f" ({content.attendee_count}명)" if content.attendee_count else "")
-    pairs = [("회의명", one_line(content.title) + (f" ({content.number})" if content.number else "")),
-             ("일시", f"{show_date(content.date)} {content.time}"), ("장소", content.place), ("참석", attendees)]
-    pairs += [("불참", content.absent)] if content.absent else []
-    page.pairs([*pairs, ("작성", content.writer)])
-    page.head("논의 내용과 결정 사항", 10)
-    widths = [30.0, 78.0, 62.0]
-    table = page.grid(widths, [8.5] + [_topic_height(topic, widths) for topic in content.topics], repeat=True, flow=True)
-    for column, name in enumerate(("안건", "논의 내용", "결정 사항")):
-        page.label(table.cell(0, column), name)
+    page = StandardDocument(f"{content.title} 회의록", content.model_dump(), color, bottom=12, numbered=len(content.topics) > 4)
+    title = one_line(content.title)
+    page.title(title if title.endswith("회의록") else f"{title}록" if title.endswith("회의") else f"{title} 회의록", content.number)
+    count = f" ({content.attendee_count}명)" if content.attendee_count else ""
+    facts = [("일시", f"{show_date(content.date)} {content.time}"), ("장소", content.place), ("참석", content.attendees + count),
+             ("불참", content.absent), ("작성", content.writer)]
+    page.pairs([fact for fact in facts if fact[1]])
     for index, topic in enumerate(content.topics, 1):
-        page.cell(table.cell(index, 0), topic.title, size=9.8, bold=True, align="CENTER", grid=True)
-        page.bullets_in(table.cell(index, 1), topic.discussion)
-        cell = table.cell(index, 2)
-        page.cell(cell, topic.decision or "결정 없음", size=9.8, bold=bool(topic.decision), grid=True, padding=(3, 3, 2.5, 2.5),
-                  color=None if topic.decision else page.colors.muted)
-        if topic.detail:
-            page.text(topic.detail, parent=cell, size=9.8, role="table", leading=15.5, before=3)
-        cell.vertical_alignment = "TOP"
-    page.space(2)
+        page.head(f"{index}. {topic.title}")
+        page.points(topic.discussion)
+        if topic.decision:
+            page.space(1.5)
+            page.note([Line(f"결정  {topic.decision}", 10.5, INK, True, 17)]
+                      + ([Line(topic.detail, 9.5, INK, False, 15, 2)] if topic.detail else []))
+        elif topic.detail:
+            page.body(topic.detail)
     if content.actions:
         page.head("할 일")
-        page.tasks(content.actions)
+        page.jobs(content.actions)
     if content.next_meeting:
         page.head("다음 회의")
         meeting = content.next_meeting
-        page.item(" / ".join(part for part in (show_date(meeting.when), meeting.place, meeting.topic) if part))
+        page.body(", ".join(part for part in (show_date(meeting.when), meeting.place, meeting.topic) if part))
+    if content.signatures:
+        _signers(page, content.signatures)
     return page.finish()
 
 
-def _topic_height(topic: Any, widths: Sequence[float]) -> float:
-    talk = sum(_lines(text, widths[1] - 9, 9.8) * 5.6 + 0.8 for text in topic.discussion)
-    decided = sum(_lines(text, widths[2] - 6, 9.8) * 5.6 + 0.8 for text in (topic.decision, topic.detail) if text)
-    return max(14.0, talk + 5, decided + 5)
+def _signers(page: StandardDocument, names: Sequence[str]) -> None:
+    """서명할 사람마다 밑줄 하나. 오른쪽에 모은다."""
+    width = 46.0
+    table = page.grid([WIDTH - width * len(names)] + [14.0, width - 14] * len(names), [12.0])
+    page.blanks(table, [(0, 0)])
+    for index, name in enumerate(names):
+        page.put(table.cell(0, 1 + 2 * index), [Line(name, 9, SUB)], v="BOTTOM", align="RIGHT", pad=(0, 2, 0, 1))
+        page.put(table.cell(0, 2 + 2 * index), bottom=FIELD)
 
 
-def _choice_table(page: StandardDocument, fields: Sequence[FormField], label: float) -> None:
-    """고르는 칸이 이어진 묶음. 고를 것마다 칸을 나눠 위아래가 나란하다."""
-    columns = min(4, max(len(field.options) for field in fields))
-    columns = 3 if columns == 4 and any(len(field.options) > 4 for field in fields) else columns
-    rows = [(field, field.options[start:start + columns], start) for field in fields
-            for start in range(0, len(field.options), columns)]
-    width = (page.WIDTH - label) / columns
-    table = page.grid([label] + [width] * columns, [10.0] * len(rows))
-    for index, (field, options, start) in enumerate(rows):
-        if start == 0:
-            more = (len(field.options) - 1) // columns
-            if more:
-                table.merge_cells(index, 0, index + more, 0)
-            page.label(table.cell(index, 0), field.label)
-        for column in range(columns):
-            text = f"[  ] {options[column]}" if column < len(options) else ""
-            page.cell(table.cell(index, column + 1), text, size=10, grid=True, padding=(2.5, 1, 1.5, 1.5))
+# --- 신청서 ---
+def _entry(page: StandardDocument, fields: Sequence[FormField]) -> None:
+    """칸 이름을 칸 안 왼쪽 위에 작게 적고, 그 아래를 적는 자리로 비운다."""
+    parts = {"full": 1, "half": 2, "third": 3}
+    shares = [1.0 if field.type == "long" else 1 / parts[field.width] for field in fields]
+    widths = [WIDTH * share for share in shares]
+    if sum(widths) < WIDTH - 1:
+        widths.append(WIDTH - sum(widths))
+    table = page.grid(widths, [23.0 if fields[0].type == "long" else 13.0])
+    for index in range(len(widths)):
+        field = fields[index] if index < len(fields) else None
+        lines = [Line(field.label, 8.5, SUB, False, 12)] if field else []
+        lines += [Line("년          월          일", 10, INK, False, 15, 2)] if field and field.type == "date" else []
+        page.put(table.cell(0, index), lines, top=FIELD, bottom=FIELD, left=FIELD, right=FIELD, pad=(2.5, 2.5, 1.3, 0.5))
 
 
-def _entry_table(page: StandardDocument, rows: Sequence[Sequence[FormField]], label: float) -> None:
-    value = (page.WIDTH - 2 * label) / 2
-    table = page.grid([label, value, label, value], [21.0 if row[0].type == "long" else 10.5 for row in rows])
-    for index, row in enumerate(rows):
-        if len(row) == 1:
-            table.merge_cells(index, 1, index, 3)
-        for place, field in enumerate(row):
-            page.label(table.cell(index, 2 * place), field.label)
-            page.cell(table.cell(index, 2 * place + 1), "년        월        일" if field.type == "date" else "", size=10,
-                      grid=True, align="RIGHT" if field.type == "date" else "LEFT", padding=(2.5, 3, 1.5, 1.5))
-
-
-def _form_group(page: StandardDocument, fields: Sequence[FormField]) -> None:
-    """적는 칸과 고르는 칸은 칸 나눔이 달라 표를 나누고, 순서는 그대로 둔다."""
-    label = 30.0
-    pending: list[FormField] = []
-
-    def write() -> None:
-        if not pending:
-            return
-        if pending[0].type == "choice":
-            _choice_table(page, pending, label)
-        else:
-            _entry_table(page, field_rows(pending, {"full": 1, "half": 2, "third": 2}), label)
-        page.space(1.5)
-        pending.clear()
-
-    for field in fields:
-        if pending and (pending[0].type == "choice") != (field.type == "choice"):
-            write()
-        pending.append(field)
-    write()
+def _choice(page: StandardDocument, field: FormField) -> None:
+    """고를 것을 같은 너비의 칸에 놓아 위아래가 나란하다."""
+    columns = 4 if len(field.options) == 4 else 3
+    rows = -(-len(field.options) // columns)
+    table = page.grid([WIDTH / columns] * columns, [6.4] + [7.0] * rows)
+    for column in range(columns):
+        edges: dict[str, Any] = {"left": FIELD if column == 0 else None, "right": FIELD if column == columns - 1 else None}
+        page.put(table.cell(0, column), top=FIELD, **edges)
+        for row in range(rows):
+            index = row * columns + column
+            text = [Line(f"[  ]  {field.options[index]}", 10, INK, False, 15)] if index < len(field.options) else []
+            page.put(table.cell(row + 1, column), text, v="CENTER", pad=(2.5, 1, 0, 1), bottom=FIELD if row == rows - 1 else None, **edges)
+    table.merge_cells(0, 0, 0, columns - 1)
+    page.put(table.cell(0, 0), [Line(field.label, 8.5, SUB, False, 12)], top=FIELD, left=FIELD, right=FIELD, pad=(2.5, 2, 1.3, 0))
 
 
 def _consent(page: StandardDocument, consent: Consent) -> None:
-    page.head("개인정보 수집·이용 동의", 5)
-    page.rows(["수집 항목", "이용 목적", "보관 기간"], [[consent.items, consent.purpose, consent.period]], [74, 56, 40],
-              center=(2,), size=9.5, names=False)
-    page.text(consent.refusal, size=9.3, role="caption", color=page.colors.muted, leading=14, before=1, after=3)
-    page.text("개인정보를 수집·이용하는 데 동의합니까?      [  ] 동의함      [  ] 동의하지 않음", size=10.3, role="title",
-              bold=True, leading=16, after=9)
+    page.head("개인정보 수집과 이용 동의")
+    for name, text in (("모으는 정보", consent.items), ("쓰는 곳", consent.purpose), ("보관 기간", consent.period)):
+        page.text(f"{name}: {text}", size=10, leading=15.5, left_mm=0)
+    page.text(consent.refusal, size=9.5, color=SUB, leading=15)
+    page.text("[  ]  동의합니다          [  ]  동의하지 않습니다", size=11, bold=True, leading=17, before=5, after=4)
 
 
 def _application(content: Application, color: str) -> HwpxDocument:
-    page = StandardDocument(content.title, content.model_dump(), color, numbered=False)
-    page.band(content.title, content.program, size=21)
-    if any(field.type == "choice" for group in content.groups for field in group.fields) or content.consent:
-        page.meta("※ 고르는 곳은 [  ] 안에 √ 표시를 해 주세요.", "LEFT")
+    page = StandardDocument(content.title, content.model_dump(), color, bottom=12, numbered=False)
+    choices = any(field.type == "choice" for group in content.groups for field in group.fields) or content.consent
+    page.title(content.title, content.program, ("고르는 곳은 [  ] 안에 √ 표시를 해 주세요.",) if choices else ())
     for group in content.groups:
-        page.head(group.title, 5)
-        _form_group(page, group.fields)
+        page.head(group.title)
+        for row in field_rows(group.fields, {"full": 1, "half": 2, "third": 3}):
+            if row[0].type == "choice":
+                _choice(page, row[0])
+            else:
+                _entry(page, row)
+        page.space(1)
     if content.consent:
         _consent(page, content.consent)
-    page.text(content.statement, size=11.5, leading=18, align="CENTER", after=8, before=4, keep=True)
-    page.text("년          월          일", size=11.5, leading=18, align="CENTER", after=8, keep=True)
-    page.text("신청인:                                   (서명 또는 인)", size=11.5, leading=18, align="RIGHT", after=10, keep=True)
-    page.text(content.recipient, size=15, role="title", bold=True, leading=22, color=page.colors.primary)
+    table = page.grid([64, 56, 16, 34], [12.0, 9.0])
+    page.put(table.cell(0, 0), [Line(content.statement, 10, INK, False, 15)], v="BOTTOM", pad=(0, 1, 0, 1))
+    page.put(table.cell(0, 1), [Line("년        월        일", 10, INK, False, 15)], v="BOTTOM", align="CENTER", pad=(0, 0, 0, 1))
+    page.put(table.cell(0, 2), [Line("신청인", 10, INK, False, 15)], v="BOTTOM", pad=(0, 0, 0, 1))
+    page.put(table.cell(0, 3), [Line("(서명)", 8.5, SUB, False, 14)], v="BOTTOM", align="RIGHT", bottom=FIELD, pad=(0, 1, 0, 1))
+    table.merge_cells(1, 0, 1, 3)
+    page.put(table.cell(1, 0), [Line(content.recipient, 11, INK, True, 17)], v="BOTTOM")
     return page.finish()
-
-
-def _event_facts(page: StandardDocument, content: EventNotice) -> None:
-    """언제, 어디서, 누가를 크게."""
-    colors = page.colors
-    table = page.grid([54, 4, 54, 4, 54], [31])
-    facts = (("언제", show_date(content.date), content.time), ("어디서", content.place, content.place_note),
-             ("누가", content.audience, content.fee))
-    for index, (name, value, note) in enumerate(facts):
-        cell = table.cell(0, 2 * index)
-        page.cell(cell, name, size=10, bold=True, align="CENTER", color=colors.accent, fill=colors.surface, padding=(2, 2, 3, 3))
-        page.text(value, parent=cell, size=13 if estimate_lines(value, 50, 13) == 1 else 11, role="title", bold=True,
-                  align="CENTER", color=colors.primary, leading=19, before=3)
-        page.text(note, parent=cell, size=10, role="table", align="CENTER", leading=15, before=2)
-        if index:
-            page.cell(table.cell(0, 2 * index - 1), "", size=1, padding=EMPTY)
-    page.space(3)
 
 
 def _event_notice(content: EventNotice, color: str) -> HwpxDocument:
-    page = StandardDocument(content.title, content.model_dump(), color, numbered=False)
-    page.band(content.title, one_line(content.tagline), solid=True, size=26)
-    page.text("", size=1, leading=10)
-    _event_facts(page, content)
+    page = StandardDocument(content.title, content.model_dump(), color, bottom=12, numbered=False)
+    page.title(content.title, one_line(content.tagline), (content.organization,))
     if content.intro:
-        page.text(content.intro, size=11.5, leading=19, after=4)
+        page.body(content.intro, before=2)
+    place = content.place + (f" ({content.place_note})" if content.place_note else "")
+    big = [("일시", f"{show_date(content.date)} {content.time}"), ("장소", place), ("대상", f"{content.audience}, {content.fee}")]
+    page.space(1)
+    contact = content.contact
+    asks = "   ".join(part for part in (contact.name, contact.phone, contact.web) if part)
+    page.pairs([(name, [Line(text, 11, INK, True, 18)]) for name, text in [*big, ("문의", asks)]])
     if content.programs:
         page.head("프로그램")
-        page.rows(["시간", "프로그램", "장소", "참여 방법"],
-                  [[item.time, item.name, item.place, item.how] for item in content.programs], [32, 70, 34, 34],
-                  center=(0, 2, 3), size=10.2)
+        page.rows([34, 68, 36, 32], [[item.time, item.name, item.place, item.how] for item in content.programs],
+                  header=("시간", "프로그램", "장소", "참여 방법"))
     if content.guides:
         page.head("안내")
-        page.rows(["구분", "내용", "자세히"], [[guide.label, guide.title, guide.text] for guide in content.guides],
-                  [26, 48, 96], center=(0,), size=10.2)
+        page.pairs([(guide.label, [Line(guide.title, 10, INK, True, 15.5), Line(guide.text, 9.5, INK, False, 15)])
+                    for guide in content.guides])
     if content.notes:
-        page.head("알려 드립니다")
+        page.space(1)
         for note in content.notes:
-            page.item(note, "· ", size=10.8, left=5)
-    page.text("", size=1, leading=9)
-    cell = page.grid([page.WIDTH], [18]).cell(0, 0)
-    contact = content.contact
-    page.cell(cell, f"문의  {contact.name}  ☎ {contact.phone}" + (f"  |  누리집 {contact.web}" if contact.web else ""),
-              size=11, bold=True, align="CENTER", color=page.colors.primary, fill=page.colors.surface, top=True)
-    page.text(content.organization, parent=cell, size=12, role="title", bold=True, align="CENTER",
-              color=page.colors.primary, leading=18, before=3)
+            page.text("•  " + note, size=10, color=SUB, leading=16, after=1, left_mm=1.5, hanging_mm=4)
     return page.finish()
 
 
-def _compare(page: StandardDocument, content: OnePageBrief) -> None:
-    names = [f"{index}안. {option.title}" + (" (제안)" if option.proposed else "")
-             for index, option in enumerate(content.options, 1)]
-    lines = [("운영", "detail"), ("예산", "cost"), ("좋은 점", "good"), ("아쉬운 점", "bad")]
-    rows = [[name, *(getattr(option, key) for option in content.options)] for name, key in lines
-            if any(getattr(option, key) for option in content.options)]
-    width = (page.WIDTH - 26) / len(names)
-    page.head("대안 비교", 7)
-    page.rows(["구분", *names], rows, [26] + [width] * len(names), center=(0,), size=9.6)
+def _options(page: StandardDocument, options: Sequence[Option]) -> None:
+    """대안을 열로 놓고 같은 물음에 답한 표. 제안하는 안은 옅은 바탕."""
+    count = len(options)
+    first = 24.0
+    width = (WIDTH - first) / count
+    questions = [("방식", [option.detail for option in options]), ("비용", [option.cost for option in options]),
+                 ("좋은 점", [option.good for option in options]), ("아쉬운 점", [option.bad for option in options])]
+    questions = [(name, texts) for name, texts in questions if any(texts)]
+    table = page.grid([first] + [width] * count, [10.0] + [
+        max(8.8, max(need([Line(text, 9.5, INK, False, 15)], width, (2.5, 2.5, 1.6, 1.6)) for text in texts)) for _, texts in questions])
+    page.put(table.cell(0, 0), bottom=THIN)
+    for row, (name, _) in enumerate(questions, 1):
+        page.put(table.cell(row, 0), [Line(name, 9.5, SUB, False, 15)], bottom=THIN, v="CENTER")
+    for column, option in enumerate(options, 1):
+        fill = page.accent.tint if option.proposed else None
+        name = option.title + (" (제안)" if option.proposed else "")
+        size = fit(name, width - 5, (10.5, 9.5, 8.5))
+        page.put(table.cell(0, column), [Line(name, size, page.accent.main if option.proposed else INK, True, 16)], fill=fill, seal=False,
+                 bottom=THIN, v="CENTER", pad=(2.5, 2.5, 0, 0))
+        for row, (_, texts) in enumerate(questions, 1):
+            page.put(table.cell(row, column), [Line(texts[column - 1], 9.5, INK, False, 15)], fill=fill, seal=False, bottom=THIN,
+                     v="CENTER", pad=(2.5, 2.5, 1.6, 1.6))
+    page.space(2)
+
+
+def _steps(page: StandardDocument, steps: Sequence[Step]) -> None:
+    """때를 왼쪽에서 오른쪽으로. 가장 중요한 때만 강조색이다."""
+    width = WIDTH / len(steps)
+    pad = (2.5, 2.0, 1.6, 1.6)
+    cells = [[Line(step.what, 9.5, INK, step.main, 15)] for step in steps]
+    table = page.grid([width] * len(steps), [8.4, max(8.8, max(need(cell, width, pad) for cell in cells))])
+    for index, (step, cell) in enumerate(zip(steps, cells)):
+        page.put(table.cell(0, index), [Line(show_date(step.when), 9.5, page.accent.main if step.main else INK, True, 14)],
+                 fill=page.accent.tint, seal=False, top=THIN, bottom=THIN, v="CENTER", pad=pad)
+        page.put(table.cell(1, index), cell, bottom=THIN, pad=pad)
+    page.space(2)
 
 
 def _one_page_brief(content: OnePageBrief, color: str) -> HwpxDocument:
-    page = StandardDocument(content.title, content.model_dump(), color, layout="brief", numbered=False)
-    page.plan = {**page.plan, "metadata": {"document_type": "1쪽 요약 보고", "date": show_date(content.date),
-                                           "organization": content.organization}}
-    page.header()
-    lead = [one_line(content.headline)] if content.headline else []
-    page.box("결론", [*lead, content.conclusion], 11.5)
+    page = StandardDocument(content.title, content.model_dump(), color, bottom=12, numbered=False)
+    page.title(content.title, "", (content.organization, show_date(content.date)))
+    page.space(1)
+    headline = [Line(one_line(content.headline), 13, INK, True, 20)] if content.headline else []
+    page.note([*headline, Line(content.conclusion, 10.5, INK, False, 17, 2 if headline else 0)])
     if content.reasons:
-        page.head("왜 필요한가", 7)
-        for reason in content.reasons:
-            page.item(reason)
+        page.head("필요한 까닭")
+        page.points(content.reasons)
     if content.options:
-        _compare(page, content)
+        page.head("대안 비교")
+        _options(page, content.options)
     if content.budget:
-        page.head("소요 예산", 7)
-        page.money(content.budget)
+        page.head("예산")
+        page.costs(content.budget)
     if content.schedule:
-        page.head("추진 일정", 7)
-        page.rows([show_date(step.when) for step in content.schedule], [[step.what for step in content.schedule]],
-                  [page.WIDTH / len(content.schedule)] * len(content.schedule),
-                  center=range(len(content.schedule)), size=9.6, names=False)
+        page.head("일정")
+        _steps(page, content.schedule)
     if content.decisions:
-        numbered = [f"{'①②③④'[index]} {text}" for index, text in enumerate(content.decisions)]
-        page.box("결정이 필요한 사항", ["    ".join(numbered)], 11)
+        page.head("결정할 것")
+        page.points([f"{index}. {text}" for index, text in enumerate(content.decisions, 1)], "")
     return page.finish()
 
 

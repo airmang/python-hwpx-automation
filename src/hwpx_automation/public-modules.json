@@ -1,10 +1,10 @@
 {
   "schemaVersion": "python-hwpx-automation.public-modules/v1",
   "scope": "All Python modules shipped by the canonical distribution. Base-public modules must import without the optional MCP SDK; the four adapter modules require the mcp extra by design, and the two framework adapters require their framework's extra (langchain, llamaindex).",
-  "moduleCount": 245,
-  "moduleSha256": "d272271668a0d7f287b0c0239a31e0f0eb2c8c392caba2f371c3a9249a937c14",
-  "basePublicModuleCount": 239,
-  "basePublicModuleSha256": "4e0b07c15d44e8b0de4741ad13aa5f37dd7283339b5b5c09d0208ba0c82bf99d",
+  "moduleCount": 246,
+  "moduleSha256": "e2305b2d649c6e00c214995b354699a05d7b1b0da8f6520764028c1c9524dd44",
+  "basePublicModuleCount": 240,
+  "basePublicModuleSha256": "90b320820972f8890ee67b9716d3de150084b43a4c6f738704170ebd556b5c2d",
   "basePublicModules": [
     "hwpx_automation",
     "hwpx_automation.__main__",
@@ -104,6 +104,7 @@
     "hwpx_automation.office.authoring.advanced_generators",
     "hwpx_automation.office.authoring.basic_document_content",
     "hwpx_automation.office.authoring.basic_document_design",
+    "hwpx_automation.office.authoring.basic_document_public",
     "hwpx_automation.office.authoring.basic_document_samples",
     "hwpx_automation.office.authoring.basic_document_standard",
     "hwpx_automation.office.authoring.builder",

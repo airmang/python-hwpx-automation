@@ -338,6 +338,7 @@ class DocumentKind:
     model: type[_Model]
     colors: tuple[str, str]  # 기본형, 디자인형의 기본 색
     pages: int | None  # 이 쪽수를 넘으면 알린다
+    look: str = "standard"  # 이 양식에 권하는 모양
 
 
 KINDS = {kind.key: kind for kind in (
@@ -349,7 +350,7 @@ KINDS = {kind.key: kind for kind in (
     DocumentKind("application", "신청서", "이름, 연락처, 고를 것, 개인정보 동의와 서명을 받을 때",
                  Application, ("blue", "blue"), 1),
     DocumentKind("event_notice", "행사 안내문", "행사의 때, 곳, 프로그램, 신청 방법을 알릴 때",
-                 EventNotice, ("orange", "orange"), 1),
+                 EventNotice, ("orange", "orange"), 1, "design"),
     DocumentKind("one_page_brief", "1쪽 요약 보고", "결론, 대안 비교, 예산, 일정을 한 쪽에 담아 결정을 받을 때",
                  OnePageBrief, ("violet", "violet"), 1),
 )}

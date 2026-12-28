@@ -19,7 +19,7 @@ from hwpx_automation.office.authoring.basic_document_content import (
 from hwpx_automation.office.authoring.basic_document_design import ACCENTS
 
 KINDS = [item["kind"] for item in list_basic_documents()]
-LOOKS = ["standard", "design"]
+LOOKS = ["standard", "design", "public"]
 
 
 def _texts(value):
@@ -213,16 +213,32 @@ def test_command_lists_frames_and_creates(tmp_path):
     assert code == 0 and result["look"] == "design" and Path(result["output"]) == target
     assert HwpxDocument.open(target).validate().ok
     before = target.read_bytes()
-    code, _, error = _run("create", "회의록", "--sample", "--out", str(target))
+    code, _, error = _run("create", "회의록", "--sample", "--look", "auto", "--out", str(target))
     assert code == 2 and error and target.read_bytes() == before
 
 
 def test_command_reports_unfilled_frame(tmp_path):
     content = tmp_path / "frame.json"
     content.write_text(json.dumps(document_frame("minutes"), ensure_ascii=False), encoding="utf-8")
-    code, _, error = _run("create", "minutes", "--content", str(content), "--out", str(tmp_path / "x.hwpx"))
+    code, _, error = _run("create", "minutes", "--content", str(content), "--look", "추천", "--out", str(tmp_path / "x.hwpx"))
     assert code == 2 and "아직 채우지 않은 칸" in error
     assert not (tmp_path / "x.hwpx").exists()
+
+
+def test_command_asks_for_the_look_instead_of_choosing_silently(tmp_path):
+    target = tmp_path / "안내.hwpx"
+    code, _, error = _run("create", "행사 안내문", "--sample", "--out", str(target))
+    assert code == 2 and not target.exists()
+    assert "단정한 기본형으로" in error and "세련된 디자인형(추천)으로" in error and "--look auto" in error
+
+
+def test_each_kind_recommends_a_look_and_auto_uses_it(tmp_path):
+    listed = {item["kind"]: item for item in list_basic_documents()}
+    assert {kind for kind, item in listed.items() if item["recommendedLook"] == "design"} == {"event_notice"}
+    assert all(item["lookQuestion"].count("(추천)") == 1 for item in listed.values())
+    for kind in ("event_notice", "minutes"):
+        result = write_basic_document(kind, sample_content(kind), str(tmp_path / f"{kind}.hwpx"))
+        assert result["look"] == listed[kind]["recommendedLook"]
 
 
 def test_the_hwpx_command_knows_it():
