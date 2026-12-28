@@ -224,7 +224,7 @@ def result():
 
 
 def minutes():
-    f = Doc("회의록", "#F0441E", tint="#FFF0EB")
+    f = Doc("회의록", "#D63A12", tint="#FFF0EB")
     f.text("회의록  1차", size=10, color=f.a, bold=True, role="title", leading=15)
     f.text("디지털 배움터 운영 준비", size=30, bold=True, role="title", leading=40, before=4, after=12)
     t = f.grid([48, 44, 46, 32], [20])
@@ -304,7 +304,7 @@ def notice():
     f.bleed(0, 0, 210, 146, f.a, t.paragraph)
     f.bleed(110, 34, 108, 108, "#FFC53D", t.paragraph, shape="ellipse")
     f.bleed(0, 262, 210, 35, INK, t.paragraph)
-    f.put(t.cell(0, 0), [("한빛시 평생학습관", 10.5, WHITE, True, 16), ("가족", 50, WHITE, True, 62, 20), ("책 축제", 50, WHITE, True, 62),
+    f.put(t.cell(0, 0), [("한빛시 평생학습관", 14, WHITE, True, 20), ("가족", 50, WHITE, True, 62, 16), ("책 축제", 50, WHITE, True, 62),
                          ("책과 함께 걷는 토요일,", 14, WHITE, True, 22, 26), ("온 가족을 초대합니다", 14, WHITE, True, 22)])
     c = f.put(t.cell(0, 1), [("토요일", 13, INK, True, 19), ("4.17", 46, INK, True, 58), ("10:00~16:00", 13, INK, True, 19, 2), ("평생학습관 앞마당", 10.5, INK, False, 17, 5), ("비가 오면 1층 강당", 10.5, INK, False, 16)],
               v="CENTER", align="CENTER", pad=(0, 0, 22, 0))
