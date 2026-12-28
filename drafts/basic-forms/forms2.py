@@ -289,10 +289,12 @@ def apply():
     f.put(t.cell(0, 1), [("성명, 생년월일, 전화번호, 전자우편, 주소, 비상 연락처를 참가자 선정과 안내에 쓰고 과정이 끝난 뒤 1년간 보관합니다. 동의하지 않을 수 있으며, 이 경우 참가가 제한될 수 있습니다.", 9, INK, False, 14),
                          ("[  ]  동의합니다          [  ]  동의하지 않습니다", 10.5, INK, True, 16, 4)], top=(0.4, INK), pad=(0, 0, 2.2, 0))
     f.gap(3)
-    t = f.grid([70, 48, 52], [16])
+    t = f.grid([68, 42, 18, 28, 14], [16])
     f.put(t.cell(0, 0), [("한빛시 평생학습관장 귀하", 13, INK, True, 19)], top=(0.7, INK), v="CENTER")
-    f.put(t.cell(0, 1), [("년        월        일", 10, INK, False, 15)], top=(0.7, INK), v="CENTER", align="RIGHT")
-    f.put(t.cell(0, 2), [("신청인                    (서명)", 10, INK, False, 15)], top=(0.7, INK), v="CENTER", align="RIGHT")
+    f.put(t.cell(0, 1), [("년      월      일", 10, INK, False, 15)], top=(0.7, INK), v="CENTER", align="RIGHT")
+    f.put(t.cell(0, 2), [("신청인", 10, INK, True, 15)], top=(0.7, INK), v="CENTER", align="RIGHT")
+    f.put(t.cell(0, 3), None, top=(0.7, INK))
+    f.put(t.cell(0, 4), [("(서명)", 9, SUB, False, 14)], top=(0.7, INK), v="CENTER", align="RIGHT")
     f.save("apply.hwpx")
 
 
@@ -315,7 +317,7 @@ def notice():
             f.put(t.cell(r, c), [(v, (17, 13, 10, 10)[c], f.a if c == 0 else INK if c == 1 else SUB, c < 2 or v.startswith("신청"))], top=line, v="CENTER", align="RIGHT" if c == 3 else "LEFT")
     f.gap(7)
     t = f.grid([54, 4, 54, 4, 54], [34])
-    for i, (k, a, b) in enumerate((("신청", "3. 22. ~ 4. 9.", "누리집이나 전화로 신청하고 4월 13일까지 문자로 결과를 받습니다."), ("준비물", "나눌 책 10권까지", "한 가족이 책 10권까지 가져와 바꿀 수 있습니다."), ("오는 길", "대중교통으로", "주차 공간이 넉넉하지 않습니다. 참가비는 없습니다."))):
+    for i, (k, a, b) in enumerate((("신청", "3. 22. ~ 4. 9.", "누리집이나 전화로 신청합니다. 결과는 문자로 알립니다."), ("준비물", "나눌 책 10권까지", "한 가족이 책 10권까지 가져와 바꿀 수 있습니다."), ("오는 길", "대중교통으로", "주차 공간이 넉넉하지 않습니다. 참가비는 없습니다."))):
         f.put(t.cell(0, 2 * i), [(k, 9, "#C43A10", True, 14), (a, 13, INK, True, 19, 2), (b, 9.3, INK, False, 14.5, 3)], fill=f.tint, pad=(4, 3, 4, 3))
         if i:
             f.put(t.cell(0, 2 * i - 1), None)
@@ -347,7 +349,7 @@ def onepage():
     t = f.grid([SIDE] + [32.5] * 4, [3, 22])
     t.merge_cells(0, 0, 1, 0)
     f.put(t.cell(0, 0), f.side("03", "일정"), top=(0.4, INK), pad=(0, 4, 2.2, 0))
-    for i, (m, d) in enumerate((("2월", "운영안, 인력 모집"), ("3월", "안내, 시설 점검"), ("4~6월", "시범 운영, 집계"), ("7월", "보고, 계속 여부 결정"))):
+    for i, (m, d) in enumerate((("2월", "운영안, 인력 모집"), ("3월", "안내, 시설 점검"), ("4~6월", "시범 운영, 집계"), ("7월", "보고, 지속 결정"))):
         f.put(t.cell(0, i + 1), None, fill=f.a if i == 2 else "#CFC3FA")
         f.put(t.cell(1, i + 1), [(m, 14, f.a if i == 2 else INK, True, 20), (d, 9.2, INK, False, 14, 2)], pad=(0, 3, 3, 0))
     f.gap(5)
