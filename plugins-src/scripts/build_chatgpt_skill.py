@@ -17,6 +17,7 @@ Usage::
 from __future__ import annotations
 
 import argparse
+import ast
 import hashlib
 import io
 import json
@@ -40,6 +41,13 @@ ZIP_EPOCH = (1980, 1, 1, 0, 0, 0)
 # Build tokens are upper-case; document-plan computed fields ({{ sum(...) }}) are left alone.
 BUILD_TOKEN = re.compile(r"\{\{[A-Z_]+\}\}")
 DIRECTORY_REFERENCE_LIMIT = 40_000  # bytes; longer core docs are linked, not shipped, in the directory edition
+# The directory edition ships the engines as source.  These are the modules the skill may import.
+ENGINE_ENTRY_POINTS = ("hwpx", "hwpx_automation.api", "hwpx_automation.markdown", "hwpx_automation.forms")
+ENGINE_SKIPPED = (".md", ".ps1", ".applescript")  # docs, and scripts that drive an installed Hangul
+ENGINE_NOTICE = (
+    "`engine/` holds unmodified files from the releases below, downloaded from PyPI and verified by sha256.\n"
+    "{dropped} files that this skill cannot reach (command-line tools, desktop automation, docs) were left out."
+)
 TEMPLATE_SUFFIXES = {".md", ".py", ".json", ".txt", ".yaml"}
 
 
@@ -283,26 +291,88 @@ def assemble_directory_plugin(plugin_tree: Path, lock: dict, server_url: str) ->
     return out
 
 
-def slim_for_directory(skill: Path, text: str, lock: dict) -> str:
-    """Text-only skill: the portal's scanner died ("Activity task failed") on the one that ships wheels.
+def reachable_modules(tree: Path) -> set[Path]:
+    """Python files that the public entry points can import, lazily or not."""
+    def locate(name: str) -> list[Path]:
+        parts, found = name.split("."), []
+        for end in range(1, len(parts) + 1):
+            base = tree.joinpath(*parts[:end])
+            found += [p for p in (base.with_suffix(".py") if parts[end - 1] else base, base / "__init__.py") if p.is_file()]
+        return found
 
-    bootstrap.py installs the same releases from PyPI by version and sha256 when ``wheels/`` is absent.
+    pending = [path for name in ENGINE_ENTRY_POINTS for path in locate(name)]
+    seen = set(pending)
+    while pending:
+        path = pending.pop()
+        package = list(path.relative_to(tree).parts[:-1])
+        names = []
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            if isinstance(node, ast.Import):
+                names += [alias.name for alias in node.names]
+            elif isinstance(node, ast.ImportFrom):
+                base = package[: len(package) - node.level + 1] if node.level else []
+                base = ".".join(base + ([node.module] if node.module else []))
+                names += [base, *(f"{base}.{alias.name}" for alias in node.names)]
+            elif isinstance(node, ast.Constant) and isinstance(node.value, str):  # lazy import tables
+                if re.fullmatch(r"\.*[A-Za-z_]\w*(\.[A-Za-z_]\w*)*", node.value):
+                    dots = len(node.value) - len(node.value.lstrip("."))
+                    base = package[: len(package) - dots + 1] if dots else []
+                    names.append(".".join([*base, node.value.lstrip(".")]))
+        for found in (p for name in names if name for p in locate(name)):
+            if found not in seen:
+                seen.add(found)
+                pending.append(found)
+    return seen
+
+
+def unpack_engine(skill: Path) -> int:
+    """Unpack ``wheels/`` into ``engine/`` and return how many files were left out."""
+    engine = skill / "engine"
+    for wheel in sorted((skill / "wheels").glob("*.whl")):
+        with zipfile.ZipFile(wheel) as archive:
+            archive.extractall(engine)
+    modules = reachable_modules(engine)
+    folders = {path.parent for path in modules}
+    dropped = 0
+    for path in [p for p in engine.rglob("*") if p.is_file()]:
+        if path.relative_to(engine).parts[0].endswith(".dist-info"):
+            keep = path.name != "RECORD"  # it lists the files left out
+        elif path.suffix == ".py":
+            keep = path in modules
+        else:
+            keep = path.suffix not in ENGINE_SKIPPED and any(parent in folders for parent in path.parents)
+        if not keep:
+            path.unlink()
+            dropped += 1
+    for folder in sorted((p for p in engine.rglob("*") if p.is_dir()), reverse=True):
+        if not any(folder.iterdir()):
+            folder.rmdir()
+    return dropped
+
+
+def slim_for_directory(skill: Path, text: str, lock: dict) -> str:
+    """Swap ``wheels/`` for ``engine/``, the same releases unpacked and cut to what the public API can reach.
+
+    The portal's scanner died ("Activity task failed") on the edition that ships wheels, and the ChatGPT
+    desktop app runs code without network access, so a download at install time is no substitute.
     """
+    dropped = unpack_engine(skill)
     shutil.rmtree(skill / "wheels")
     shutil.rmtree(skill / "agents")
-    (skill / "THIRD_PARTY_NOTICES.md").unlink()  # nothing third-party is bundled any more
+    notices = skill / "THIRD_PARTY_NOTICES.md"
+    old = "The wheels in `wheels/` are unmodified releases downloaded from PyPI and verified by sha256.\nEach wheel carries"
+    body = notices.read_text(encoding="utf-8")
+    if body.count(old) != 1:
+        raise SystemExit("THIRD_PARTY_NOTICES.md no longer has the wheel sentence the directory edition replaces")
+    notices.write_text(body.replace(old, ENGINE_NOTICE.format(dropped=dropped) + "\nEach release carries"),
+                       encoding="utf-8", newline="\n")
     offline = "- 설치는 스킬에 든 파일만 쓰고 인터넷에 접속하지 않는다. 실패하면"
     if text.count(offline) != 1:
         raise SystemExit("SKILL.md no longer has the offline-install sentence the directory edition replaces")
     text = text.replace(
         offline,
-        "- 설치할 때만 PyPI에 접속해 버전과 sha256을 고정한 두 패키지를 받는다. 첨부 파일은 어디에도 보내지 않는다.\n"
-        "  PyPI에 접속할 수 없으면 설치가 실패한다. 실패하면",
+        "- 엔진은 스킬의 `engine/`에 소스로 들어 있어 설치하지 않고 바로 쓰며, 인터넷에 접속하지 않는다. 실패하면",
     )
-    preinstalled = "스킬에는 `lxml`이 실려 있지 않아 코드 실행 환경에 있어야 한다. 없으면 설치가 실패하고,"
-    if text.count(preinstalled) != 1:
-        raise SystemExit("SKILL.md no longer has the preinstalled-lxml sentence the directory edition replaces")
-    text = text.replace(preinstalled, "`lxml`과 `pydantic`이 코드 실행 환경에 없으면 PyPI에서 함께 받는다. `lxml`을 못 받으면 설치가 실패하고,")
     for doc in lock["coreDocs"]:
         path = skill / doc["dest"]
         if path.stat().st_size > DIRECTORY_REFERENCE_LIMIT:

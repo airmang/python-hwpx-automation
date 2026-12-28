@@ -31,6 +31,8 @@ boot = subprocess.run([sys.executable, os.path.join(SKILL_DIR, "scripts", "boots
 lines = boot.stdout.strip().splitlines()
 status = json.loads(lines[-1]) if lines else {"ok": False, "error": boot.stderr[-800:]}
 print(json.dumps(status, ensure_ascii=False, indent=1))
+if status.get("usePython"):
+    raise SystemExit(f"이 Python에는 필요한 라이브러리가 없다. {status['usePython']} 로 이 블록과 이후 작업을 실행한다.")
 if not status.get("ok"):
     raise SystemExit("설치 실패: 위 JSON을 사용자에게 그대로 보여 주고 멈춘다.")
 
@@ -38,7 +40,7 @@ importlib.invalidate_caches()
 user_site = site.getusersitepackages()
 if os.path.isdir(user_site) and user_site not in sys.path:
     sys.path.insert(0, user_site)
-if status.get("path"):  # 시스템 Python에 설치할 수 없어 따로 받은 폴더
+if status.get("path"):  # 시스템 Python에 설치하지 않고 따로 둔 엔진 폴더
     sys.path.insert(0, status["path"])
 data = "/mnt/data"
 os.environ["HWPX_AUTOMATION_WORKSPACE_ROOTS"] = data if os.path.isdir(data) else os.getcwd()
@@ -56,6 +58,8 @@ print("준비 완료: python-hwpx", hwpx.__version__, "/ 새 문서 만들기(W5
   `pydantic`(2.11 이상)이 없으면 `AUTOMATION`이 거짓이 된다.
 - `AUTOMATION`이 거짓이면 W1·W2·W4만 쓸 수 있다(W1은 표 모양 없는 일반 글로 읽는다). 표 라벨 칸 채우기(W3)와
   새 문서 요청에는 "이 환경에서는 그 기능을 쓸 수 없다"고 답한다.
+- 사용자 컴퓨터에서 실행될 때(ChatGPT 데스크톱 앱)는 시스템 Python 대신 앱이 제공하는 문서 작업용 Python을 쓴다.
+  위 JSON에 `usePython`이 있으면 그 경로의 Python으로 처음부터 다시 실행한다. 설치 실패가 아니다.
 - 실행마다 Python이 새로 시작되는 환경에서는 다시 설치하지 않는다. 위 JSON에 `path`가 있으면 그 폴더를
   `sys.path` 맨 앞에 넣고 이어서 작업한다.
 

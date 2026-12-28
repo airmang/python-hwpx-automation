@@ -5,19 +5,17 @@ Run once per conversation from the Python tool, with the kernel's own interprete
 
     subprocess.run([sys.executable, "<skill>/scripts/bootstrap.py"], ...)
 
-Where ``wheels/`` ships with the skill, only those files are installed and the
-package index is never contacted (``--no-index``).  The directory edition ships no
-wheels: it takes the same two releases from PyPI, pinned by version and sha256.
-python-hwpx needs only lxml; the automation layer also needs pydantic 2.11 or
-later.  If the sandbox cannot satisfy the automation layer, the core is still
-installed and the status says so.
+The package index is never contacted.  Where ``wheels/`` ships with the skill, those
+files are installed (``--no-index``); an interpreter that refuses pip (PEP 668: Homebrew
+and Debian Python) gets them in a new private folder instead.  The directory edition
+ships ``engine/``, the unpacked releases, and installs nothing: the status names that
+folder in ``path``.  Put ``path`` first on ``sys.path``.
 
-Some interpreters refuse pip installs (PEP 668: Homebrew and Debian Python, which is
-what ChatGPT runs on a user's own computer).  Then the engines go into a new private
-folder, the interpreter stays untouched, and the status names the folder in ``path``:
-put it first on ``sys.path``.  Only there, and only in the directory edition, are a
-missing lxml or pydantic fetched from PyPI too.  The last line of output is always
-one JSON status record.
+python-hwpx needs only lxml; the automation layer also needs pydantic 2.11 or later.
+If this interpreter lacks them but the document Python that the ChatGPT desktop app
+provides has them, the status names it in ``usePython``: run everything there.  If only
+pydantic is missing, the core still works and the status says so.  The last line of
+output is always one JSON status record.
 """
 
 from __future__ import annotations
@@ -33,39 +31,48 @@ from pathlib import Path
 
 SKILL = Path(__file__).resolve().parents[1]
 WHEELS = SKILL / "wheels"
+ENGINE = SKILL / "engine"
 MANIFEST = json.loads((SKILL / "skill-manifest.json").read_text(encoding="utf-8"))
 PACKAGES = {
     "core": ("python-hwpx", "hwpx", MANIFEST["core"]),
     "automation": ("python-hwpx-automation", "hwpx_automation", MANIFEST["automation"]),
 }
 PREINSTALLED = ("lxml", "pydantic", "pydantic-core", "typing_extensions")
-RUNTIME = {"core": ["lxml"], "automation": ["lxml", "pydantic>=2.11,<3"]}
+# The engines import their dependencies lazily, so a bare import does not prove they can run.
+NEEDS = {
+    "hwpx": "import lxml.etree",
+    "hwpx_automation": "import lxml.etree, pydantic; assert (2, 11) <= tuple(map(int, pydantic.VERSION.split('.')[:2])) < (3,)",
+}
+# Where the ChatGPT desktop app keeps the Python it provides for document work.
+APP_RUNTIMES = Path.home() / ".cache" / "codex-runtimes"
+APP_PYTHONS = ("*/dependencies/python/bin/python3", "*/dependencies/python/python.exe")
 PIP_TIMEOUT = 180
 
 
-def importable_version(module: str, path: str | None = None) -> str | None:
+def importable_version(module: str, path: str | None = None, python: str = sys.executable) -> str | None:
     """Version importable from a fresh interpreter (user site and ``path`` included), or None."""
     env = {**os.environ, "PYTHONPATH": os.pathsep.join(filter(None, [path, os.environ.get("PYTHONPATH")]))}
-    code = f"import {module}; print({module}.__version__)"
+    code = f"{NEEDS[module]}; import {module}; print({module}.__version__)"
     try:
-        proc = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=60, env=env)
-    except subprocess.TimeoutExpired:
+        proc = subprocess.run([python, "-c", code], capture_output=True, text=True, timeout=60, env=env)
+    except (OSError, subprocess.TimeoutExpired):
         return None
     return proc.stdout.strip().splitlines()[-1] if proc.returncode == 0 and proc.stdout.strip() else None
 
 
-def runtime_ok(spec: str, path: str) -> bool:
-    name = spec.split(">")[0]
-    if name != "pydantic":
-        return importable_version(name, path) is not None
-    found = importable_version(name, path)
-    return found is not None and (2, 11) <= tuple(int(part) for part in found.split(".")[:2]) < (3,)
+def app_python() -> str | None:
+    """The desktop app's own Python, if it can run both shipped engines."""
+    for pattern in APP_PYTHONS:
+        for python in sorted(APP_RUNTIMES.glob(pattern)):
+            if all(importable_version(m, str(ENGINE), str(python)) == v for _, m, v in PACKAGES.values()):
+                return str(python)
+    return None
 
 
 def verify_wheels() -> list[str]:
     bad = []
     if not WHEELS.is_dir():
-        return bad  # pip checks the downloaded files against the same hashes
+        return bad
     for wheel in MANIFEST["wheels"]:
         path = WHEELS / wheel["filename"]
         if not path.is_file() or hashlib.sha256(path.read_bytes()).hexdigest() != wheel["sha256"]:
@@ -87,24 +94,14 @@ def install(key: str, private: Path) -> dict:
     distribution, module, expected = PACKAGES[key]
     if importable_version(module) == expected:
         return {"ok": True, "mode": "already-installed"}
-    if WHEELS.is_dir():
-        origin, source = "offline", ["--no-index", "--find-links", str(WHEELS), f"{distribution}=={expected}"]
-    else:
-        prefix = distribution.replace("-", "_") + "-"
-        digest = next(w["sha256"] for w in MANIFEST["wheels"] if w["filename"].startswith(f"{prefix}{expected}-"))
-        pins = Path(tempfile.mkdtemp()) / "requirements.txt"
-        pins.write_text(f"{distribution}=={expected} --hash=sha256:{digest}\n", encoding="utf-8")
-        origin, source = "pypi", ["--no-deps", "--only-binary", ":all:", "--require-hashes", "-r", str(pins)]
+    if ENGINE.is_dir():
+        if importable_version(module, str(ENGINE)) == expected:
+            return {"ok": True, "mode": "bundled", "path": str(ENGINE)}
+        return {"ok": False, "attempts": [{"mode": "bundled", "importable": None}]}
+    source = ["--no-index", "--find-links", str(WHEELS), f"{distribution}=={expected}"]
     attempts = []
-    for mode, extra in ((origin, []), (f"{origin}-user", ["--user"]), (f"{origin}-private", ["--target", str(private)])):
-        path = str(private) if mode.endswith("-private") else None
-        if path and origin == "pypi" and importable_version(module, path) != expected:
-            missing = [spec for spec in RUNTIME[key] if not runtime_ok(spec, path)]
-            if missing:
-                returncode, log = pip_install([*extra, "--only-binary", ":all:", *missing])
-                if returncode != 0:
-                    attempts.append({"mode": f"{mode}-runtime", "returncode": returncode, "log": log})
-                    continue
+    for mode, extra in (("offline", []), ("offline-user", ["--user"]), ("offline-private", ["--target", str(private)])):
+        path = str(private) if mode == "offline-private" else None
         returncode, log = pip_install([*extra, *source])
         found = importable_version(module, path)
         attempts.append({"mode": mode, "returncode": returncode, "importable": found})
@@ -138,18 +135,18 @@ def main() -> int:
 
     private = Path(tempfile.mkdtemp(prefix="hwpx-engine-"))
     core = install("core", private)
+    automation = install("automation", private) if core["ok"] else {"ok": False}
     status["core"] = core
+    if ENGINE.is_dir() and not automation["ok"]:
+        python = app_python()
+        if python and Path(python) != Path(sys.executable):
+            status["usePython"] = python
     if not core["ok"]:
-        status["error"] = (
-            "python-hwpx could not be installed (lxml missing or incompatible?)"
-            if WHEELS.is_dir()
-            else "python-hwpx could not be installed (PyPI unreachable from this sandbox, or lxml missing?)"
-        )
+        status["error"] = "python-hwpx could not be loaded (lxml missing or incompatible?)"
         print(json.dumps(status, ensure_ascii=False))
         return 1
     status["ok"] = True
 
-    automation = install("automation", private)
     status["automation"] = automation
     path = core.get("path") or automation.get("path")
     if path:
