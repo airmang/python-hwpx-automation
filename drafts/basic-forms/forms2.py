@@ -38,10 +38,10 @@ class Doc(_Report):
         return super().para(**k)
 
     # 칸 하나: 선은 그린 쪽만, 글은 (글, 크기, 색, 굵게[, 줄 높이, 앞 간격, 정렬]) 목록
-    def put(self, cell, lines, *, fill=None, top=None, bottom=None, left=None, pad=(0, 0, 0, 0), v="TOP", align="LEFT"):
+    def put(self, cell, lines, *, fill=None, top=None, bottom=None, left=None, pad=(0, 0, 0, 0), v="TOP", align="LEFT", seal=True):
         for p in tuple(cell.paragraphs)[1:]:
             p.remove()
-        own = (0.12, fill) if fill and fill != WHITE else None  # 색 칸끼리 맞닿은 곳에 흰 실금이 비치지 않게
+        own = (0.12, fill) if seal and fill and fill != WHITE else None  # 색 칸끼리 맞닿은 곳에 흰 실금이 비치지 않게
         top, bottom, left = top or own, bottom or own, left or own
         side = lambda s: None if s is None else {"type": "SOLID", "width_mm": s[0], "color": s[1]}
         cell.border_fill_id_ref = self.doc.styles.ensure_border_fill(
@@ -116,6 +116,8 @@ def plan():
     f = Doc("디지털 배움터 운영 계획", "#1F45FF", tint="#EEF1FF")
     t = f.grid([120, 50], [84])
     f.bleed(0, 0, 210, 110, f.a, t.paragraph)
+    f.bleed(126, 14, 96, 96, "#4666FF", t.paragraph, shape="ellipse")
+    f.bleed(112, 74, 30, 30, "#D8FF45", t.paragraph, shape="ellipse")
     f.put(t.cell(0, 0), [("운영 계획 2027", 10, "#C9D3FF", True, 15), ("디지털 배움터", 36, WHITE, True, 46, 16),
                          ("운영 계획", 36, WHITE, True, 46), ("누구나 디지털 기기를 스스로 쓰는 도시", 12.5, WHITE, False, 19, 12)])
     f.put(t.cell(0, 1), [("한빛시 평생학습관", 9.5, WHITE, True, 15), ("평생학습팀", 9.5, "#C9D3FF", False, 15), ("2027. 1.", 9.5, "#C9D3FF", False, 15)], align="RIGHT")
@@ -149,7 +151,7 @@ def plan():
         f.put(t.cell(r, 1), [(name, 9.5, INK, True)], top=(0.12, HAIR), v="CENTER")
         for m in range(1, 13):
             f.put(t.cell(r, m + 1), None, top=(1, WHITE) if s <= m <= e else (0.12, HAIR), bottom=(1, WHITE) if s <= m <= e else None,
-                  fill=("#A9B8FF" if light else f.a) if s <= m <= e else None)
+                  fill=("#A9B8FF" if light else f.a) if s <= m <= e else None, seal=False)
     f.gap(8)
     f.section("06", "예산", [34, 66, 30], [
         ["강사료", "24강좌 × 10회 × 120,000원", "2,880"], ["보조강사 수당", "24강좌 × 10회 × 40,000원", "960"],
