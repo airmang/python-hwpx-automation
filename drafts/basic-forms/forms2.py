@@ -240,12 +240,14 @@ def minutes():
     # 결정은 몇 개든 줄로 늘린다
     decided = [("상반기에 10개 강좌를 연다", "기초 6개, 생활 4개. 분관은 오전과 오후로 나누어 운영한다."),
                ("신청 길을 세 가지로 넓힌다", "온라인, 전화, 방문. 지난해 대기자에게는 모집 3일 전에 문자로 알린다.")]
-    t = f.grid([26, 144], [11] + [20] * len(decided))
+    t = f.grid([26, 144], [14] + [21] * len(decided) + [3])
     t.merge_cells(0, 0, 0, 1)
-    f.put(t.cell(0, 0), [("결정한 것", 10, "#FF9A7A", True, 15)], fill=INK, v="BOTTOM", pad=(7, 0, 0, 0))
+    f.put(t.cell(0, 0), [("결정한 것", 10, "#FF9A7A", True, 15)], fill=INK, v="CENTER", pad=(7, 0, 2, 0))
     for r, (a, b) in enumerate(decided, 1):
         f.put(t.cell(r, 0), [(str(r), 26, "#FF9A7A", True, 32)], fill=INK, v="CENTER", pad=(7, 0, 0, 0))
         f.put(t.cell(r, 1), [(a, 15, WHITE, True, 22), (b, 10, "#D5D9DF", False, 16, 2)], fill=INK, v="CENTER", pad=(2, 5, 0, 0))
+    t.merge_cells(len(decided) + 1, 0, len(decided) + 1, 1)
+    f.put(t.cell(len(decided) + 1, 0), None, fill=INK)
     f.gap(9)
     talk = lambda *xs: [[(x, 10, INK, False, 16.5, 3 if i else 0) for i, x in enumerate(xs)]]
     f.section("안건 1", "강좌 편성과 장소", [130], [talk("기초 과정을 먼저 열고 생활 과정은 5월에 시작하자는 의견이 나왔다.", "분관은 강의실이 한 곳뿐이라 같은 시간에 두 강좌를 열기 어렵다.")], heights=25, gap=9)
