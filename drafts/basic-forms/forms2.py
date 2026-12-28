@@ -120,7 +120,7 @@ def plan():
     f.bleed(112, 74, 30, 30, "#D8FF45", t.paragraph, shape="ellipse")
     f.put(t.cell(0, 0), [("운영 계획 2027", 10, "#C9D3FF", True, 15), ("디지털 배움터", 36, WHITE, True, 46, 16),
                          ("운영 계획", 36, WHITE, True, 46), ("누구나 디지털 기기를 스스로 쓰는 도시", 12.5, WHITE, False, 19, 12)])
-    f.put(t.cell(0, 1), [("한빛시 평생학습관", 9.5, WHITE, True, 15), ("평생학습팀", 9.5, "#C9D3FF", False, 15), ("2027. 1.", 9.5, "#C9D3FF", False, 15)], align="RIGHT")
+    f.put(t.cell(0, 1), [("한빛시 평생학습관", 9.5, WHITE, True, 15), ("평생학습팀", 9.5, WHITE, False, 15), ("2027. 1.", 9.5, WHITE, False, 15)], align="RIGHT")
     f.gap(14)
     t = f.grid([56, 56, 58], [25])
     for i, (n, u, d) in enumerate((("480", "명", "모집하는 시민"), ("24", "강좌", "기초·생활·심화 세 과정"), ("4,800", "만 원", "한 해 예산"))):
@@ -149,7 +149,8 @@ def plan():
         f.put(t.cell(0, m + 1), [(str(m), 8.5, SUB, False)], top=(0.4, INK), v="CENTER", align="CENTER")
     for r, (name, s, e, light) in enumerate(tasks, 1):
         f.put(t.cell(r, 1), [(name, 9.5, INK, True)], top=(0.12, HAIR), v="CENTER")
-        for m in range(1, 13):
+        t.merge_cells(r, s + 1, r, e + 1)
+        for m in [m for m in range(1, 13) if not s < m <= e]:
             f.put(t.cell(r, m + 1), None, top=(1, WHITE) if s <= m <= e else (0.12, HAIR), bottom=(1, WHITE) if s <= m <= e else None,
                   fill=("#A9B8FF" if light else f.a) if s <= m <= e else None, seal=False)
     f.gap(8)
