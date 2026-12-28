@@ -595,6 +595,7 @@ _DELEGATED = {
     "remove-photo-location": "...image_location_removal",
     "tidy-lines": "...line_tidy",
     "render-template": "...template",
+    "basic-document": "...basic_documents",
 }
 
 
