@@ -311,7 +311,7 @@ def _plan_end(page: StandardDocument, content: OperatingPlan) -> None:
     if content.goals or content.effects:
         page.chip("기대 효과 및 평가" if content.effects else "성과 목표")
         for effect in content.effects:
-            page.item(effect, "○ ", size=11.2, left=10)
+            page.item(effect, "○ ", size=11.2, left=10, keep=bool(content.goals))
     if content.goals:
         page.rows(["성과 지표", "목표", "확인 방법"], [[goal.label, goal.value, goal.note] for goal in content.goals],
                   [40, 40, 90], center=(0, 1))

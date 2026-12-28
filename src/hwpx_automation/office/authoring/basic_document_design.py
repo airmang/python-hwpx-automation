@@ -24,6 +24,7 @@ from .report_design import DesignOptions, Palette, answer_shares, estimate_lines
 FONT = "맑은 고딕"  # 한/글이 깔린 윈도우에 늘 있다. 다른 환경에서는 대신 쓰는 글꼴로 보인다.
 INK, SUB, HAIR, PALE, WHITE = "#14171C", "#667080", "#D5D9DF", "#F4F5F7", "#FFFFFF"
 SIDE, MAIN, WIDTH = 40.0, 130.0, 170.0
+PAPER = 211.0  # 종이 오른쪽 끝에 흰 줄이 남지 않게 1mm 넘긴다
 RULE, THIN = (0.4, INK), (0.12, HAIR)
 Edge = tuple[float, str]
 
@@ -297,7 +298,7 @@ def _cover(page: DesignDocument, content: OperatingPlan) -> None:
         lines.append(Line(content.tagline, 12.5, WHITE, False, 19, 12))
     height = max(84.0, need(lines, 120))
     table = page.grid([120, 50], [height])
-    page.bleed(0, 0, 210, height + 26, accent.main, table.paragraph)
+    page.bleed(0, 0, PAPER, height + 26, accent.main, table.paragraph)
     page.bleed(126, 14, 96, 96, accent.second, table.paragraph, round_=True)
     page.bleed(112, 74, 30, 30, accent.spark, table.paragraph, round_=True)
     page.put(table.cell(0, 0), lines)
@@ -619,17 +620,28 @@ def _choices(field: FormField) -> list[list[Slot]]:
             for start in range(0, len(field.options), columns)]
 
 
-def _panel(page: DesignDocument, number: int, title: str, fields: Sequence[FormField]) -> None:
+def _row_heights(rows: Sequence[Sequence[Slot]], index: int, squeeze: float) -> list[float]:
+    """칸 한 줄의 표 줄 높이: (묶음 이름), 칸 이름, 적는 칸, 아래 여백. *squeeze* 만큼 적는 칸과 여백을 줄인다."""
+    row, last = rows[index], index == len(rows) - 1
+    follows = not last and not any(slot.label for slot in rows[index + 1])
+    named = any(slot.label for slot in row)
+    return ([10.0] if index == 0 else []) + [6.0 if named else 1.0, row[0].height - 1.4 * squeeze,
+                                             (4.0 if last else 0.8 if follows else 2.5) - (0 if follows else 1.2 * squeeze)]
+
+
+def _panel_height(fields: Sequence[FormField], squeeze: float = 0.0) -> float:
+    rows = _slots(fields)
+    return sum(sum(_row_heights(rows, index, squeeze)) for index in range(len(rows))) + 2.5
+
+
+def _panel(page: DesignDocument, number: int, title: str, fields: Sequence[FormField], squeeze: float) -> None:
     """옅은 바탕 위에 적을 칸만 희게 둔다."""
     rows = _slots(fields)
     tint = page.accent.tint
     for index, row in enumerate(rows):
         widths = [4.0] + [size for slot in row for size in (slot.width, 4.0)]
         widths[-1] += WIDTH - sum(widths)
-        named = any(slot.label for slot in row)
-        follows = index + 1 < len(rows) and not any(slot.label for slot in rows[index + 1])
-        heights = ([10.0] if index == 0 else []) + [6.0 if named else 1.0, row[0].height,
-                                                   4.0 if index == len(rows) - 1 else 0.8 if follows else 2.5]
+        heights = _row_heights(rows, index, squeeze)
         table = page.grid(widths, heights, keep=index < len(rows) - 1)
         for r in range(len(heights)):
             for c in range(len(widths)):
@@ -649,10 +661,15 @@ def _panel(page: DesignDocument, number: int, title: str, fields: Sequence[FormF
     page.space(2.5)
 
 
-def _consent(page: DesignDocument, number: int, consent: Consent) -> None:
+def _consent_lines(consent: Consent) -> list[Line]:
     facts = [Line(f"받는 정보  {consent.items}", 9, INK, False, 14),
              Line(f"쓰는 목적  {consent.purpose}     보관 기간  {consent.period}", 9, INK, False, 14)]
-    lines = [*facts, Line(consent.refusal, 9, SUB, False, 14), Line("[  ]  동의합니다          [  ]  동의하지 않습니다", 10.5, INK, True, 16, 4)]
+    return [*facts, Line(consent.refusal, 9, SUB, False, 14),
+            Line("[  ]  동의합니다          [  ]  동의하지 않습니다", 10.5, INK, True, 16, 4)]
+
+
+def _consent(page: DesignDocument, number: int, consent: Consent) -> None:
+    lines = _consent_lines(consent)
     table = page.grid([SIDE, MAIN], [need(lines, MAIN) + 3])
     page.put(table.cell(0, 0), [Line(f"{number}  개인정보 동의", 11.5, page.accent.main, True, 16)], top=RULE, pad=(0, 2, 2.2, 0))
     page.put(table.cell(0, 1), lines, top=RULE, pad=(0, 0, 2.2, 0))
@@ -677,14 +694,19 @@ def _application(content: Application, color: str) -> HwpxDocument:
     size = fit(content.title, 108, (32, 28, 24, 20))
     title = [Line(content.program, 10, page.accent.main, True, 15)] if content.program else []
     title.append(Line(content.title, size, INK, True, size * 1.3, 4 if title else 0))
-    table = page.grid([110, 60], [max(20.0, need(title, 110) + 2)])
+    head = max(20.0, need(title, 110) + 2)
+    table = page.grid([110, 60], [head])
     page.put(table.cell(0, 0), title)
     choices = any(field.type == "choice" for group in content.groups for field in group.fields) or content.consent
     page.put(table.cell(0, 1), [Line("색 바탕의 흰 칸을 채워 주세요.", 9, INK, False, 14)]
              + ([Line("고르는 곳은 [  ] 안에 √ 표시", 9, SUB, False, 14)] if choices else []),
              align="RIGHT", v="BOTTOM", pad=(0, 0, 0, 3))
+    # 서명만 다음 쪽으로 밀리지 않게, 조금 넘치면 칸과 여백을 줄여 한 쪽에 담는다.
+    room = 297 - 18 - 10 - head - 34 - (need(_consent_lines(content.consent), MAIN) + 5 if content.consent else 0)
+    full, small = (sum(_panel_height(group.fields, squeeze) for group in content.groups) for squeeze in (0.0, 1.0))
+    squeeze = min(1.0, max(0.0, (full - room) / (full - small))) if small <= room else 0.0
     for index, group in enumerate(content.groups, 1):
-        _panel(page, index, group.title, group.fields)
+        _panel(page, index, group.title, group.fields, squeeze)
     if content.consent:
         _consent(page, len(content.groups) + 1, content.consent)
     _signature(page, content)
@@ -709,10 +731,10 @@ def _invitation(content: EventNotice, accent: Accent) -> list[Line]:
 def _hero(page: DesignDocument, content: EventNotice, height: float) -> None:
     accent = page.accent
     table = page.grid([TITLE_MM, WIDTH - TITLE_MM - 52, 52], [height])
-    page.bleed(0, 0, 210, height + 28, accent.cover, table.paragraph)
+    page.bleed(0, 0, PAPER, height + 28, accent.cover, table.paragraph)
     radius = height / 2 - 5  # 색 면이 낮아지면 원도 작아져 아래로 삐져나오지 않는다
     page.bleed(164 - radius, height / 2 + 29 - radius, 2 * radius, 2 * radius, accent.spark, table.paragraph, round_=True)
-    page.bleed(0, 297 - BAND_MM, 210, BAND_MM, INK, table.paragraph)
+    page.bleed(0, 297 - BAND_MM, PAPER, BAND_MM, INK, table.paragraph)
     _contact(page, content, table.paragraph)
     page.blanks(table, [(0, 1)])
     page.put(table.cell(0, 0), _invitation(content, accent))
