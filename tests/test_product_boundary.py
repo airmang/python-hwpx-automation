@@ -27,7 +27,7 @@ def test_real_tree_satisfies_mcp_boundary() -> None:
     # 17 since the 5.0 train: report_parser joined the owner it always belonged to.
     # 18 with design.marked: profiles harvested from placeholder-marked templates.
     # 20 with the opt-in design catalog and public-API report composer.
-    assert report["canonicalAuthoringPythonFiles"] == 25
+    assert report["canonicalAuthoringPythonFiles"] == 24
 
 
 def test_new_direct_render_discovery_fails_closed(tmp_path) -> None:

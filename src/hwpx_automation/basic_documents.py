@@ -27,7 +27,7 @@ import sys
 from typing import TYPE_CHECKING, Any, Mapping, Sequence, TextIO
 
 from .office.authoring.basic_document_content import (
-    KINDS, BasicDocumentError, DocumentKind, check_content, content_frame, find_kind,
+    KINDS, SAMPLES, BasicDocumentError, DocumentKind, check_content, content_frame, find_kind,
 )
 
 if TYPE_CHECKING:
@@ -84,8 +84,6 @@ def document_schema(kind: str) -> dict[str, Any]:
 
 def sample_content(kind: str) -> dict[str, Any]:
     """*kind* 의 완성 예시에 쓴 내용. 모두 지어낸 것이다."""
-    from .office.authoring.basic_document_samples import SAMPLES
-
     return deepcopy(SAMPLES[find_kind(kind).key])
 
 

@@ -17,7 +17,7 @@ from .basic_document_content import (
     right_columns, show_date,
 )
 from .basic_document_design import (
-    HAIR, INK, PALE, SUB, WHITE, WIDTH, DesignDocument, Edge, Line, answer_shares, estimate_units, fit, need, scale_text,
+    HAIR, INK, PALE, SUB, WIDTH, DesignDocument, Edge, Line, answer_shares, estimate_units, fit, need, scale_text,
     survey_ramp,
 )
 from .basic_document_public import column_widths, put_photo
@@ -50,9 +50,9 @@ class StandardDocument(DesignDocument):
     def body(self, text: str, **options: Any) -> None:
         self.text(text, size=11, leading=18.5, after=4, **options)
 
-    def points(self, items: Sequence[str], mark: str = "•  ") -> None:
+    def points(self, items: Sequence[str], mark: str = "•  ", *, keep: bool = False) -> None:
         for text in items:
-            self.text(mark + text, size=11, leading=18.5, after=2, left_mm=1.5, hanging_mm=4)
+            self.text(mark + text, size=11, leading=18.5, after=2, left_mm=1.5, hanging_mm=4, keep=keep)
 
     # --- 표 ---
     def rows(self, widths: Sequence[float], rows: Sequence[Row], *, header: Sequence[str] = (), right: Sequence[int] = (),
@@ -130,7 +130,7 @@ def _survey(page: StandardDocument, survey: Survey) -> None:
         host = page.text("", parent=cell, size=1, host=True, before=2)
         for share, color in zip(shares, ramp):
             if share:
-                page.bar(host, (WIDTH - 2) * float(share) / 100, color, height=4)
+                page.bar(host, (WIDTH - 0.6) * float(share) / 100, color, height=4)
         page.text(text, parent=cell, size=9, color=SUB, leading=14, before=2)
     page.space(2)
 
@@ -154,8 +154,8 @@ def _gantt(page: StandardDocument, schedule: Schedule) -> None:
         for month in range(1, 13):
             if month < row.start or month > row.end:
                 page.put(table.cell(index, month), bottom=THIN)
-        page.put(table.cell(index, row.start), top=(1.5, WHITE), bottom=(1.5, WHITE), seal=False,
-                 fill=page.accent.pale if row.support else page.accent.main)
+        host = page.text("", parent=page.put(table.cell(index, row.start), bottom=THIN, v="CENTER"), first=True, size=1, host=True)
+        page.bar(host, 10.0 * (row.end - row.start + 1) - 0.6, page.accent.pale if row.support else page.accent.main, height=4.6)
     page.space(2)
 
 
@@ -186,6 +186,9 @@ def _operating_plan(content: OperatingPlan, color: str) -> HwpxDocument:
     if content.background or content.purpose:
         page.head("배경과 목적" if content.background and content.purpose else "배경" if content.background else "목적")
         page.points([*content.background, *content.purpose])
+    if content.effects:
+        page.head("기대하는 점")
+        page.points(content.effects)
     if content.overview:
         page.head("개요")
         page.pairs([(pair.label, pair.text) for pair in content.overview])
@@ -209,9 +212,6 @@ def _plan_end(page: StandardDocument, content: OperatingPlan) -> None:
     if content.goals:
         page.head("목표")
         page.rows([52, 38, 80], [[goal.label, goal.value, goal.note] for goal in content.goals], header=("지표", "목표", "확인 방법"))
-    if content.effects:
-        page.head("기대하는 점")
-        page.points(content.effects)
 
 
 def _review(page: StandardDocument, content: ResultReport) -> None:
@@ -273,7 +273,7 @@ def _minutes(content: Minutes, color: str) -> HwpxDocument:
     page.pairs([fact for fact in facts if fact[1]])
     for index, topic in enumerate(content.topics, 1):
         page.head(f"{index}. {topic.title}")
-        page.points(topic.discussion)
+        page.points(topic.discussion, keep=bool(topic.decision))
         if topic.decision:
             page.space(1.5)
             page.note([Line(f"결정  {topic.decision}", 10.5, INK, True, 17)]
@@ -316,6 +316,8 @@ def _entry(page: StandardDocument, fields: Sequence[FormField]) -> None:
         lines = [Line(field.label, 8.5, SUB, False, 12)] if field else []
         lines += [Line("년          월          일", 10, INK, False, 15, 2)] if field and field.type == "date" else []
         page.put(table.cell(0, index), lines, top=FIELD, bottom=FIELD, left=FIELD, right=FIELD, pad=(2.5, 2.5, 1.3, 0.5))
+        if field and field.type == "date":
+            table.cell(0, index).paragraphs[1].para_pr_id_ref = page.para(leading=16.5, before=2, align="RIGHT")
 
 
 def _choice(page: StandardDocument, field: FormField) -> None:
