@@ -2,6 +2,7 @@
 """The remote text checks of the ChatGPT directory plugin, and the package built around them."""
 
 import importlib.util
+import io
 import json
 import logging
 import zipfile
@@ -132,9 +133,17 @@ def test_server_pins_the_engines_the_skill_ships() -> None:
 def test_directory_package_passes_the_portal_preflight(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     lock = build.load_json(build.LOCK)
     monkeypatch.setattr(build, "DIST", tmp_path)
-    plugin = tmp_path / "base"
-    build.copy_source_tree(build.SOURCE / "plugin", plugin, lock)
-    build.copy_source_tree(build.SOURCE / "skill", plugin / "skills" / "hwpx", lock)
+
+    def local_bytes(url: str, sha256: str) -> bytes:  # instead of a download
+        if not url.endswith(".whl"):
+            return b"stand-in"
+        buffer = io.BytesIO()
+        with zipfile.ZipFile(buffer, "w") as wheel:
+            wheel.writestr("engine.dist-info/METADATA", "License-Expression: MIT\nProject-URL: Source, https://example.org\n")
+        return buffer.getvalue()
+
+    monkeypatch.setattr(build, "cached", local_bytes)
+    plugin = build.assemble_plugin(build.assemble(lock), lock)
     tree = build.assemble_directory_plugin(plugin, lock, URL)
     archive = build.write_zip(tree, tmp_path / "directory.zip", top_folder=False)
 
