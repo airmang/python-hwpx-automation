@@ -337,7 +337,7 @@ def _operating_plan(content: OperatingPlan, color: str) -> HwpxDocument:
     _cover(page, content)
     if content.metrics:
         _figures(page, content.metrics)
-    why = [("요지", [content.summary] if content.summary and not (content.background or content.purpose) else []),
+    why = [("요지", [content.summary] if content.summary else []),
            ("배경", content.background), ("목적", content.purpose), ("효과", content.effects)]
     rows = [[name, _prose(texts)] for name, texts in why if texts]
     if rows:
@@ -744,11 +744,11 @@ def _event_notice(content: EventNotice, color: str) -> HwpxDocument:
     page = DesignDocument(content.title, content.model_dump(), color, bottom=BAND_MM + 4)
     width, cells = _guide_cells(content, page.accent) if content.guides else (0.0, [])
     guides = max((need(cell, width, (4, 3, 4, 3)) for cell in cells), default=0.0)
-    prose = _prose([content.intro], 10.5, 17) if content.intro else []
+    prose: list[Line] = _prose([content.intro], 10.5, 17) if content.intro else []
     notes = [Line("· " + note, 9, SUB, False, 14) for note in content.notes]
     # 한 쪽에 담기게 색 면과 프로그램 줄의 높이를 남은 자리에 맞춘다.
     count = len(content.programs)
-    room = 297 - 18 - BAND_MM - 4 - 15 - 3 - sum(size + 6 for size in (guides, need(prose, WIDTH), need(notes, WIDTH)) if size)
+    room = 297 - 18 - BAND_MM - 4 - 15 - 3 - sum(size + 6 for size in (guides, need(prose, WIDTH), need(notes, WIDTH)) if size > 0)
     hero = min(118.0, max(98.0, need(_invitation(content, page.accent), 118) + 2, room - 7 - 11.0 * count))
     row = min(13.0, max(9.0, (room - 7 - hero) / count)) if count else 0.0
     _hero(page, content, hero)

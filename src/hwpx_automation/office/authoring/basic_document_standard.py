@@ -261,10 +261,12 @@ def estimate_units(text: str) -> float:
 # --- 종류별 구성 -------------------------------------------------------------------------------
 def _operating_plan(content: OperatingPlan, color: str) -> HwpxDocument:
     page = StandardDocument(content.title, content.model_dump(), color, font="hancom_serif")
-    page.band(content.title)
+    page.band(content.title, one_line(content.tagline))
     page.meta("  |  ".join(part for part in (content.date, f"{content.organization} {content.department}".strip()) if part))
     if content.summary:
         page.box("추진 요지", [content.summary])
+    if content.metrics:
+        page.metrics({"items": [metric.model_dump() for metric in content.metrics]})
     if content.background or content.purpose:
         page.chip("추진 배경 및 목적")
         page.outline("추진 배경", content.background)
@@ -303,12 +305,13 @@ def _plan_end(page: StandardDocument, content: OperatingPlan) -> None:
 def _result_report(content: ResultReport, color: str) -> HwpxDocument:
     page = StandardDocument(content.title, content.model_dump(), color, layout="brief")
     title = one_line(content.title)
-    page.plan = {**page.plan, "title": title if "보고" in title else f"{title} 결과 보고", "metadata": {
+    page.plan = {**page.plan, "title": title if "보고" in title else f"{title} 결과 보고",
+                 "subtitle": content.headline, "metadata": {
         "document_type": "결과 보고서", "date": content.date,
         "organization": f"{content.organization} {content.department}".strip()}}
     page.header()
-    if content.summary or content.headline:
-        page.summary({"title": "한눈에 보기", "text": content.summary or content.headline})
+    if content.summary:
+        page.summary({"title": "한눈에 보기", "text": content.summary})
     if content.metrics:
         page.metrics({"items": [metric.model_dump() for metric in content.metrics]})
     if content.overview:

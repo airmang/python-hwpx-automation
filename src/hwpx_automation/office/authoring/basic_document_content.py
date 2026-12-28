@@ -14,6 +14,7 @@ from typing import Annotated, Any, Iterator, Literal, Mapping, Sequence, Union, 
 
 from pydantic import BaseModel, ConfigDict, Field, StrictFloat, StrictInt, StringConstraints, ValidationError, model_validator
 
+from .report_design import load_design_image
 
 class BasicDocumentError(ValueError):
     """The kind, look, colour or content of a basic document is not usable. ``problems`` lists each one."""
@@ -23,11 +24,12 @@ class BasicDocumentError(ValueError):
         self.problems = tuple(problems) or (message,)
 
 
-def _text(most: int) -> Any:
-    return Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=most)]
-
-
-T12, T24, T40, T80, T200, T500 = (_text(most) for most in (12, 24, 40, 80, 200, 500))
+T12 = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=12)]
+T24 = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=24)]
+T40 = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=40)]
+T80 = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=80)]
+T200 = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]
+T500 = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=500)]
 Won = Annotated[StrictInt, Field(ge=0)]
 Count = Annotated[StrictInt, Field(ge=0)]
 Cell = Union[Annotated[str, Field(max_length=200)], StrictInt, Annotated[StrictFloat, Field(allow_inf_nan=False)]]
@@ -372,7 +374,7 @@ def _blank(annotation: Any, description: str | None) -> Any:
     """The value a frame shows for one field: its hint as text, zero for a number, one item for a list."""
     if get_origin(annotation) is Annotated:
         return _blank(get_args(annotation)[0], description)
-    if isinstance(annotation, type) and issubclass(annotation, BaseModel):
+    if isinstance(annotation, type) and issubclass(annotation, _Model):
         return {name: _blank_field(name, field) for name, field in annotation.model_fields.items()}
     choices = [item for item in get_args(annotation) if item is not type(None)]
     if get_origin(annotation) is list:
@@ -426,9 +428,22 @@ def check_content(kind: DocumentKind, content: Any) -> Any:
         checked = kind.model.model_validate(dict(content))
     except ValidationError as error:
         problems += [f"{_where(item['loc'])}: {item['msg'].removeprefix('Value error, ')}" for item in error.errors()]
+    else:
+        problems += _photo_problems(getattr(checked, "photos", ()))
     if problems:
         raise BasicDocumentError(f"{kind.name}의 내용을 고쳐 주세요. " + "; ".join(problems), problems)
     return checked
+
+
+def _photo_problems(photos: Sequence[Photo]) -> list[str]:
+    problems = []
+    for index, photo in enumerate(photos):
+        try:
+            if photo.path:
+                load_design_image(photo.path)
+        except Exception as error:  # noqa: BLE001 - 없거나, 작업 폴더 밖이거나, 그림이 아니다
+            problems.append(f"photos[{index}].path: {photo.path}: {error}")
+    return problems
 
 
 # --- 두 모양이 함께 쓰는 표기 ------------------------------------------------------------------
