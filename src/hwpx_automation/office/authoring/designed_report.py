@@ -74,8 +74,8 @@ class _Report:
             )
         return self._char_cache[key]
 
-    def para(self, *, leading: float | None = 17.0, after=0, before=0, align="LEFT", keep=False,
-             left_mm=0, hanging_mm=0, words=False):
+    def para(self, *, leading: float | None = 17.0, after: float = 0, before: float = 0, align="LEFT", keep=False,
+             left_mm: float = 0, hanging_mm: float = 0, words=False):
         # leading=None: a paragraph that carries a table or drawing object. Hancom
         # does not grow a FIXED line around an inline object, so the next text
         # would be drawn over it; a PERCENT line takes the object's height.
@@ -99,8 +99,8 @@ class _Report:
         return self._para_cache[key]
 
     def text(self, value, *, parent=None, first=False, size=11.0, role="body",
-             color=None, bold=False, leading=None, after=0, before=0,
-             align="LEFT", keep=False, left_mm=0, hanging_mm=0, host=False):
+             color=None, bold=False, leading=None, after: float = 0, before: float = 0,
+             align="LEFT", keep=False, left_mm: float = 0, hanging_mm: float = 0, host=False):
         parent = self.doc if parent is None else parent
         if parent is self.doc:
             self.flush_gap()

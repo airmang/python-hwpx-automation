@@ -3,6 +3,36 @@
 새 HWPX를 만드는 모든 경로의 상세 절차. 증거 요건(openSafety·visual-review·hard gates)은
 [`evidence-contract.md`](evidence-contract.md) 한 곳을 따른다.
 
+## 0. 기본 양식 6종 — 모습을 한 번 묻고 만든다
+
+운영 계획서, 결과 보고서, 회의록, 신청서, 행사 안내문, 1쪽 요약 보고를 새로 만들 때 먼저 본다. 같은 내용으로
+**기본형**(누구나 쓰는 깔끔한 문서), **디자인형**(홍보·발표용, 세련된 편집 디자인), **공공기관형**(관공서·학교의
+결재·제출용, 익숙한 공공 문서 모양)을 만들 수 있다.
+
+1. **모습을 정한다.** 사용자가 모습을 말하지 않았으면 만들기 전에 **한 번만** 묻는다. 추천하는 쪽을 함께 적는다
+   (행사 안내문은 디자인형, 나머지는 기본형). 선택 단추를 보여 주는 도구가 있으면 그것으로 묻는다. 예:
+   "어떤 모습으로 만들까요? 누구나 쓰는 깔끔한 기본형(추천), 홍보·발표용으로 세련된 디자인형, 관공서 결재·제출용 공공기관형"
+   - 묻지 않는다: "깔끔하게"(기본형), "예쁘게"·"세련되게"·"모던하게"(디자인형), "공문처럼"·"관공서 보고서로"(공공기관형)처럼 이미 말했을 때, 이 대화에서
+     이미 골랐을 때, 같은 문서를 고쳐 다시 만들 때.
+   - "알아서 해 줘"라고 하거나 답을 받을 수 없는 자동 실행이면 `--look auto`(추천하는 쪽)로 만든다.
+   - 색은 묻지 않는다. 만든 뒤 바꿀 수 있다고 한 줄로 알린다(파랑·초록·주황·보라·먹색).
+2. **내용 틀을 채운다.** 틀의 `<…>`를 사용자가 준 내용으로 바꾸고, 필요 없는 항목은 지운다. 모르는 사실을 지어내지 않는다.
+
+   ```bash
+   uvx --from "python-hwpx-automation" hwpx basic-document list
+   uvx --from "python-hwpx-automation" hwpx basic-document frame 회의록 > content.json
+   uvx --from "python-hwpx-automation" hwpx basic-document --json create 회의록 --content content.json --look standard --out 회의록.hwpx
+   ```
+
+   `--look`은 `standard`(기본형), `design`(디자인형), `public`(공공기관형), `auto`(추천)다. 빼면 만들지 않고 물어볼 말을 알려 준다. 종료 코드 `2`면 `problems`에 적힌 칸을 고쳐 다시 만든다.
+3. **보고한다.** `warnings`와 쪽수가 추정이라는 점을 알리고, 결과는 readback으로 확인한다.
+
+이 길로 가지 않는 요청: 형식이 정해진 **공문·기안문**([workflows-authoring](workflows-authoring.md)), 시험지·평가계획, 받은 양식
+채우기([workflows-forms](workflows-forms.md)), 사용자가 보고서 원고(Markdown)를 그대로 옮겨 달라고 한 경우(§2),
+제출 기관의 심사 기준에 맞춰야 하는 운영 계획서(§5). 이때는 모습을 묻지 않는다.
+
+`hwpx basic-document`를 모른다는 오류가 나면 설치된 판이 낮은 것이다. 모습을 묻지 말고 아래 경로로 만든다.
+
 ## 1. document-plan 기반 생성 (기본 경로)
 
 사용자가 데이터·구조를 주고 새 문서를 요청하면 저수준 XML 대신 `hwpx.document_plan.v1`
