@@ -23,9 +23,9 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/airmang/python-hwpx-automation/blob/main/docs/assets/design-showcase.png"><img src="https://raw.githubusercontent.com/airmang/python-hwpx-automation/main/docs/assets/design-showcase.png" width="980" alt="JSON 스펙(document_plan.v1)으로 생성한 추진계획서 1·2쪽과 결과보고서 1쪽을 한컴오피스 한글이 그린 화면. 요약 박스, 지표, 업무 단계, 12개월 간트, 예산표, 전후 비교 막대가 보인다"></a>
+  <a href="https://github.com/airmang/python-hwpx-automation/blob/main/docs/assets/basic-documents.png"><img src="https://raw.githubusercontent.com/airmang/python-hwpx-automation/main/docs/assets/basic-documents.png" width="980" alt="기본 양식 여섯 가지(운영 계획서, 결과 보고서, 회의록, 신청서, 행사 안내문, 1쪽 요약 보고)를 기본형, 디자인형, 공공기관형 세 모습으로 만들어 한컴오피스 한글이 그린 화면"></a>
 </p>
-<p align="center"><sub>JSON 스펙(<code>document_plan.v1</code>)으로 생성한 HWPX를 <b>한컴오피스 한글 12.30.0(macOS)</b>으로 렌더한 결과입니다. 문서에 지정한 함초롬바탕·함초롬돋움 그대로이며, 기관·수치는 가상 예시입니다.</sub></p>
+<p align="center"><sub>내용만 적으면 나오는 <b>기본 양식 6종, 세 가지 모습</b>입니다. <b>한컴오피스 한글 2024(Windows)</b>로 렌더한 결과이며, 기관·행사·수치는 가상 예시입니다. <a href="#기본-양식-6종--모습만-고르면-완성">쓰는 법</a></sub></p>
 
 ## 지금 바로 자동화할 수 있는 세 가지
 
@@ -45,12 +45,38 @@
 - **입력 데이터 기반 자동 계산** — 일정 기간, 예산 합계·집행률·잔액, 전후 비교 막대 길이를 데이터에서 계산해 채웁니다.
 - **`design` 스펙 옵션** — 레이아웃(`standard`·`brief`), 색상(`ink_blue`·`teal`·`mono`), 본문 서체(`hancom_serif`·`hancom_sans`)를 옵션 객체 하나로 지정합니다.
 
-용도에 따라 두 가지 방식을 고르세요.
+<p align="center">
+  <a href="https://github.com/airmang/python-hwpx-automation/blob/main/docs/assets/design-showcase.png"><img src="https://raw.githubusercontent.com/airmang/python-hwpx-automation/main/docs/assets/design-showcase.png" width="980" alt="JSON 스펙(document_plan.v1)으로 생성한 추진계획서 1·2쪽과 결과보고서 1쪽을 한컴오피스 한글이 그린 화면. 요약 박스, 지표, 업무 단계, 12개월 간트, 예산표, 전후 비교 막대가 보인다"></a>
+</p>
+<p align="center"><sub>JSON 스펙(<code>document_plan.v1</code>)으로 생성한 HWPX를 <b>한컴오피스 한글 12.30.0(macOS)</b>으로 렌더한 결과입니다. 문서에 지정한 함초롬바탕·함초롬돋움 그대로이며, 기관·수치는 가상 예시입니다.</sub></p>
+
+용도에 따라 세 가지 방식을 고르세요.
 
 | 이런 상황이라면 | 쓰는 API |
 |---|---|
+| 회의록·신청서·안내문처럼 자주 쓰는 문서를 내용만 적어 바로 만들고 싶다 | `create_basic_document("회의록", content)` |
 | 이미 쓴 Markdown 원고를 보고서 서식의 한/글 문서로 변환하고 싶다 | `from_markdown(md, style="report")` |
 | 일정·예산·실적 JSON 데이터를 간트·예산표·비교 도표가 든 HWPX로 빌드하고 싶다 | `create_document_from_plan(plan)` + `design` |
+
+#### 기본 양식 6종 — 모습만 고르면 완성
+
+운영 계획서, 결과 보고서, 회의록, 신청서, 행사 안내문, 1쪽 요약 보고를 만듭니다. 같은 내용으로 세 모습을 모두 만들 수 있습니다.
+
+| 모습 | 어울리는 곳 |
+|---|---|
+| **기본형** `standard` | 회사, 동아리, 개인 누구나 쓰는 깔끔한 문서 |
+| **디자인형** `design` | 홍보와 발표에 쓰는 세련된 편집 디자인 |
+| **공공기관형** `public` | 관공서와 학교에서 결재받거나 제출하는 문서 |
+
+AI 플러그인을 쓰면 "오늘 회의 메모로 회의록 만들어 줘"라고 부탁하면 됩니다. 모습을 말하지 않았으면 만들기 전에 한 번 묻습니다.
+명령으로는 이렇게 만듭니다.
+
+```bash
+hwpx basic-document frame 회의록 > content.json    # 빈 내용 틀. <…>를 채웁니다
+hwpx basic-document create 회의록 --content content.json --look design --out 회의록.hwpx
+```
+
+완성 예시, 색 고르기, Python 사용법은 [안내](https://github.com/airmang/python-hwpx-automation/blob/main/docs/basic-documents.md)에 있습니다.
 
 ### 3. Claude · Codex · ChatGPT에게 한/글 업무 맡기기
 
