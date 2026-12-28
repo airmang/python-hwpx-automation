@@ -1,7 +1,7 @@
 """기본 양식 확인용 문서: 완성 예시 12개와 길거나 짧은 내용, 사진, 다른 색."""
 from copy import deepcopy
 from pathlib import Path
-import struct, sys, zlib
+import struct, zlib
 from hwpx_automation.basic_documents import create_basic_document, list_basic_documents, sample_content
 out = Path(__file__).parent / "out"; out.mkdir(exist_ok=True)
 def png(name, w, h, c):

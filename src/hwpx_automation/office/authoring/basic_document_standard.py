@@ -14,7 +14,7 @@ from .basic_document_content import (
     Application, Consent, Cost, EventNotice, FormField, Minutes, OnePageBrief, OperatingPlan, Photo, ResultReport,
     Spending, Table, Task, cell_text, field_rows, money_unit, one_line, right_columns, show_date,
 )
-from .designed_report import _mm, _number, _Report
+from .designed_report import KEEP_WHOLE_MM, _mm, _number, _Report
 from .report_design import DesignOptions, Palette, estimate_lines, get_palette, load_design_image
 
 # 인쇄했을 때 칸이 또렷하도록 보고서보다 표 줄을 진하게 쓴다.
@@ -42,11 +42,18 @@ def photo_fit(size: tuple[int, int], width: float, height: float) -> tuple[float
 
 class StandardDocument(_Report):
     def __init__(self, title: str, content: Mapping[str, Any], color: str, *, layout: Any = "standard",
-                 font: Any = "hancom_sans"):
+                 font: Any = "hancom_sans", numbered: bool = True):
         super().__init__({"title": one_line(title), "content": dict(content), "look": "standard", "color": color},
                          DesignOptions(layout=layout, font_pack=font))
         self.colors = PALETTES[color]
         self.chapter = 0
+        self.numbered = numbered
+        if not numbered:  # 머리말과 꼬리말 자리를 본문에 쓴다
+            self.doc.page.setup(paper_size="A4", margin_left_mm=20, margin_right_mm=20, margin_top_mm=20,
+                                margin_bottom_mm=15, header_margin_mm=0, footer_margin_mm=0)
+
+    def grid(self, widths: Sequence[float], heights: Sequence[float], **options: Any) -> Any:
+        return keep_rows_whole(super().grid(widths, heights, **options), heights)
 
     def para(self, **options: Any) -> str:
         return str(super().para(**{**options, "words": True}))
@@ -60,7 +67,8 @@ class StandardDocument(_Report):
     def band(self, title: str, sub: str = "", *, solid: bool = False, size: float = 20) -> None:
         """제목 띠. *solid* 는 색을 채운 띠, 아니면 위아래 굵은 줄."""
         colors = self.colors
-        size = size if estimate_lines(one_line(title), self.WIDTH - 10, size) == 1 else size - 4
+        room = (self.WIDTH - 10) / MM_PER_PT
+        size = next((points for points in (size, size - 2, size - 4, size - 6) if estimate_units(one_line(title)) * points < room), size - 4)
         sub_lines = _lines(sub, self.WIDTH - 10, 10.5) if sub else 0
         height = (18 if solid else 16) + 7 * sub_lines + 9 * (_lines(one_line(title), self.WIDTH - 10, size) - 1)
         cell = self.grid([self.WIDTH], [height]).cell(0, 0)
@@ -222,18 +230,25 @@ class StandardDocument(_Report):
                     self.cell(table.cell(row, 2 * index - 1), "", size=1, padding=EMPTY)
         self.space(2)
 
-    def finish(self, *, numbered: bool = True) -> HwpxDocument:
+    def finish(self) -> HwpxDocument:
         self._gap = 0.0
-        if numbered:
+        if self.numbered:
             self.footer()
         return self.doc
 
 
-def put_photo(report: _Report, cell: Any, path: str, width: float, height: float) -> None:
-    """사진 한 장을 비율을 지켜 칸 가운데에 넣는다."""
+def keep_rows_whole(table: Any, heights: Sequence[float]) -> Any:
+    """쪽을 넘어 이어지는 표는 줄과 줄 사이에서만 나뉘게 한다. 한 줄이 아주 높으면 줄 안에서도 나뉜다."""
+    if sum(heights) > KEEP_WHOLE_MM and max(heights) <= KEEP_WHOLE_MM:
+        table.page_split = "TABLE"
+    return table
+
+
+def put_photo(report: _Report, cell: Any, path: str, width: float, height: float, *, align: str = "CENTER") -> None:
+    """사진 한 장을 비율을 지켜 칸에 넣는다."""
     data, kind, size = load_design_image(path)
     wide, high = photo_fit(size, width, height)
-    host = report.text("", parent=cell, first=True, size=1, align="CENTER", host=True)
+    host = report.text("", parent=cell, first=True, size=1, align=align, host=True)
     host.add_picture(report.doc.media.add_image(data, kind), width=_mm(wide), height=_mm(high))
 
 
@@ -358,7 +373,7 @@ def _minutes_title(page: StandardDocument, signatures: Sequence[str]) -> None:
 
 
 def _minutes(content: Minutes, color: str) -> HwpxDocument:
-    page = StandardDocument(f"{content.title} 회의록", content.model_dump(), color)
+    page = StandardDocument(f"{content.title} 회의록", content.model_dump(), color, numbered=len(content.topics) > 5)
     _minutes_title(page, content.signatures)
     attendees = content.attendees + (f" ({content.attendee_count}명)" if content.attendee_count else "")
     pairs = [("회의명", one_line(content.title) + (f" ({content.number})" if content.number else "")),
@@ -387,7 +402,7 @@ def _minutes(content: Minutes, color: str) -> HwpxDocument:
         page.head("다음 회의")
         meeting = content.next_meeting
         page.item(" / ".join(part for part in (show_date(meeting.when), meeting.place, meeting.topic) if part))
-    return page.finish(numbered=False)
+    return page.finish()
 
 
 def _topic_height(topic: Any, widths: Sequence[float]) -> float:
@@ -459,7 +474,7 @@ def _consent(page: StandardDocument, consent: Consent) -> None:
 
 
 def _application(content: Application, color: str) -> HwpxDocument:
-    page = StandardDocument(content.title, content.model_dump(), color)
+    page = StandardDocument(content.title, content.model_dump(), color, numbered=False)
     page.band(content.title, content.program, size=21)
     if any(field.type == "choice" for group in content.groups for field in group.fields) or content.consent:
         page.meta("※ 고르는 곳은 [  ] 안에 √ 표시를 해 주세요.", "LEFT")
@@ -472,7 +487,7 @@ def _application(content: Application, color: str) -> HwpxDocument:
     page.text("년          월          일", size=11.5, leading=18, align="CENTER", after=8, keep=True)
     page.text("신청인:                                   (서명 또는 인)", size=11.5, leading=18, align="RIGHT", after=10, keep=True)
     page.text(content.recipient, size=15, role="title", bold=True, leading=22, color=page.colors.primary)
-    return page.finish(numbered=False)
+    return page.finish()
 
 
 def _event_facts(page: StandardDocument, content: EventNotice) -> None:
@@ -493,7 +508,7 @@ def _event_facts(page: StandardDocument, content: EventNotice) -> None:
 
 
 def _event_notice(content: EventNotice, color: str) -> HwpxDocument:
-    page = StandardDocument(content.title, content.model_dump(), color)
+    page = StandardDocument(content.title, content.model_dump(), color, numbered=False)
     page.band(content.title, one_line(content.tagline), solid=True, size=26)
     page.text("", size=1, leading=10)
     _event_facts(page, content)
@@ -519,7 +534,7 @@ def _event_notice(content: EventNotice, color: str) -> HwpxDocument:
               size=11, bold=True, align="CENTER", color=page.colors.primary, fill=page.colors.surface, top=True)
     page.text(content.organization, parent=cell, size=12, role="title", bold=True, align="CENTER",
               color=page.colors.primary, leading=18, before=3)
-    return page.finish(numbered=False)
+    return page.finish()
 
 
 def _compare(page: StandardDocument, content: OnePageBrief) -> None:
@@ -534,7 +549,7 @@ def _compare(page: StandardDocument, content: OnePageBrief) -> None:
 
 
 def _one_page_brief(content: OnePageBrief, color: str) -> HwpxDocument:
-    page = StandardDocument(content.title, content.model_dump(), color, layout="brief")
+    page = StandardDocument(content.title, content.model_dump(), color, layout="brief", numbered=False)
     page.plan = {**page.plan, "metadata": {"document_type": "1쪽 요약 보고", "date": show_date(content.date),
                                            "organization": content.organization}}
     page.header()
@@ -557,7 +572,7 @@ def _one_page_brief(content: OnePageBrief, color: str) -> HwpxDocument:
     if content.decisions:
         numbered = [f"{'①②③④'[index]} {text}" for index, text in enumerate(content.decisions)]
         page.box("결정이 필요한 사항", ["    ".join(numbered)], 11)
-    return page.finish(numbered=False)
+    return page.finish()
 
 
 BUILDERS: dict[str, Callable[[Any, str], HwpxDocument]] = {

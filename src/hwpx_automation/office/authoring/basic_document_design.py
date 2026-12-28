@@ -17,7 +17,7 @@ from .basic_document_content import (
     ResultReport, Schedule, Spending, Survey, Table, Task, Topic, as_date, cell_text, field_rows, money_unit, one_line,
     right_columns, show_date, weekday,
 )
-from .basic_document_standard import EMPTY, MM_PER_PT, column_widths, estimate_units, put_photo
+from .basic_document_standard import EMPTY, MM_PER_PT, column_widths, estimate_units, keep_rows_whole, put_photo
 from .designed_report import KEEP_WHOLE_MM, _mm, _Report
 from .report_design import DesignOptions, Palette, answer_shares, estimate_lines
 
@@ -81,6 +81,10 @@ def need(lines: Sequence[Line], width: float, pad: tuple[float, float, float, fl
 
 def fit(text: str, width: float, sizes: Sequence[float], *, lines: int = 1) -> float:
     """*text* 가 *lines* 줄 안에 들어가는 가장 큰 글자 크기."""
+    if lines > 1 and "\n" not in text:  # 조금 줄여 한 줄이 되면 끝 낱말만 떨어지지 않는다
+        size = fit(text, width, [size for size in sizes if size >= sizes[0] * 0.8])
+        if _wrapped(text, width / (size * MM_PER_PT)) == 1:
+            return size
     for size in sizes:
         room = width / (size * MM_PER_PT)
         if sum(_wrapped(part, room) for part in text.split("\n")) <= lines:
@@ -101,15 +105,20 @@ def _wrapped(text: str, room: float) -> int:
 
 
 class DesignDocument(_Report):
-    def __init__(self, title: str, content: Mapping[str, Any], color: str, *, top: float = 18, bottom: float = 16):
+    def __init__(self, title: str, content: Mapping[str, Any], color: str, *, bottom: float = 10,
+                 numbered: bool = True):
         super().__init__({"title": one_line(title), "content": dict(content), "look": "design", "color": color},
                          DesignOptions())
         self.accent = ACCENTS[color]
         main, tint = self.accent.main, self.accent.tint
         self.colors = Palette(INK, main, INK, SUB, HAIR, tint, (main, self.accent.pale, tint))
-        self.doc.page.setup(paper_size="A4", margin_left_mm=20, margin_right_mm=20, margin_top_mm=top,
-                            margin_bottom_mm=bottom, header_margin_mm=0, footer_margin_mm=8)
+        self.doc.page.setup(paper_size="A4", margin_left_mm=20, margin_right_mm=20, margin_top_mm=18,
+                            margin_bottom_mm=bottom, header_margin_mm=0, footer_margin_mm=8 if numbered else 0)
         self.sections = 0
+        self.numbered = numbered
+
+    def grid(self, widths: Sequence[float], heights: Sequence[float], **options: Any) -> Any:
+        return keep_rows_whole(super().grid(widths, heights, **options), heights)
 
     def char(self, *, size: float = 10.0, role: str = "body", color: str | None = None, bold: bool = False) -> str:
         # 큰 글자일수록 자간을 조인다.
@@ -131,7 +140,7 @@ class DesignDocument(_Report):
         for paragraph in tuple(cell.paragraphs)[1:]:
             paragraph.remove()
         # 색 칸끼리 맞닿은 곳에 흰 실금이 비치지 않게 같은 색 선을 두른다.
-        own = (0.12, fill) if seal and fill and fill != WHITE else None
+        own = (0.3, fill) if seal and fill and fill != WHITE else None
         edges = {"left": left or own, "right": own, "top": top or own, "bottom": bottom or own}
         cell.border_fill_id_ref = self.doc.styles.ensure_border_fill(
             sides={side: {"type": "SOLID", "width_mm": edge[0], "color": edge[1]} if edge else None
@@ -177,23 +186,47 @@ class DesignDocument(_Report):
         """왼쪽 이름 단과 오른쪽 표. 세로줄은 없고 가로줄만 쓴다. 칸은 글이거나 ``Line`` 의 목록이다."""
         side = self.side(title, note, number)
         drawn = [self._cells(row, size, total and index == len(rows) - 1) for index, row in enumerate(rows)]
-        heights = [max(least, max(need(cell, widths[c] - 4) for c, cell in enumerate(row)) + 2.6) for row in drawn]
+        heights = self._heights(drawn, widths, least)
+        if sum(heights) > KEEP_WHOLE_MM:
+            self._long_section(side, widths, drawn, header, right, least, total, gap)
+            return
         if header:
             drawn.insert(0, [[Line(text, 8.5, SUB)] for text in header])
             heights.insert(0, 7.5)
         heights[-1] += max(0.0, need(side, SIDE - 4) + 3 - sum(heights))
-        table = self.grid([SIDE, *widths], heights, flow=True)
-        if len(heights) > 1 and sum(heights) <= KEEP_WHOLE_MM:
+        table = self.grid([SIDE, *widths], heights)
+        if len(heights) > 1:
             table.merge_cells(0, 0, len(heights) - 1, 0)
-        elif len(heights) > 1:  # 쪽을 넘는 표는 이름 칸을 첫 줄들에만 걸친다
-            table.merge_cells(0, 0, _rows_covering(heights, need(side, SIDE - 4) + 3), 0)
         self.put(table.cell(0, 0), side, top=RULE, pad=(0, 4, 2.2, 0))
+        self._fill(table, drawn, right, total, 1)
+        self.space(gap)
+
+    def _long_section(self, side: Sequence[Line], widths: Sequence[float], drawn: list[list[list[Line]]],
+                      header: Sequence[str], right: Sequence[int], least: float, total: bool, gap: float) -> None:
+        """쪽을 넘을 만큼 긴 표. 이름을 표 위로 올리고 너비를 다 쓰며, 쪽마다 머리행을 되풀이한다."""
+        for line in side:
+            self.text(line.text, size=line.points, color=line.color, bold=line.bold, leading=line.leading,
+                      before=line.before, keep=True)
+        self.text("", size=1, leading=5, keep=True)
+        wide = [width * WIDTH / MAIN for width in widths]
+        heights = self._heights(drawn, wide, least)
+        if header:
+            drawn = [[[Line(text, 8.5, SUB)] for text in header], *drawn]
+            heights.insert(0, 7.5)
+        table = self.grid(wide, heights, repeat=bool(header), flow=True)
+        self._fill(table, drawn, right, total, 0)
+        self.space(gap)
+
+    @staticmethod
+    def _heights(drawn: Sequence[Sequence[Sequence[Line]]], widths: Sequence[float], least: float) -> list[float]:
+        return [max(least, max(need(cell, widths[c] - 4) for c, cell in enumerate(row)) + 2.6) for row in drawn]
+
+    def _fill(self, table: Any, drawn: Sequence[Sequence[Sequence[Line]]], right: Sequence[int], total: bool, first: int) -> None:
         for r, row in enumerate(drawn):
             strong = r == 0 or (total and r == len(drawn) - 1)
             for c, cell in enumerate(row):
-                self.put(table.cell(r, c + 1), cell, v="CENTER", align="RIGHT" if c in right else "LEFT",
+                self.put(table.cell(r, c + first), cell, v="CENTER", align="RIGHT" if c in right else "LEFT",
                          top=RULE if strong else THIN, pad=(2 if c else 0, 2 if c < len(row) - 1 else 0, 1.2, 1.2))
-        self.space(gap)
 
     @staticmethod
     def _cells(row: Sequence[Any], size: float, last: bool) -> list[list[Line]]:
@@ -229,9 +262,9 @@ class DesignDocument(_Report):
             for run in paragraph.runs:
                 run.char_pr_id_ref = self.char(size=8.5, color=SUB)
 
-    def finish(self, *, numbered: bool = True) -> HwpxDocument:
+    def finish(self) -> HwpxDocument:
         self._gap = 0.0
-        if numbered:
+        if self.numbered:
             self.number_pages()
         return self.doc
 
@@ -245,16 +278,6 @@ class DesignDocument(_Report):
         self.put(table.cell(0, 0), left)
         self.put(table.cell(0, 1), [Line(text, 9.5, INK if index == 0 else SUB, index == 0, 15)
                                     for index, text in enumerate(right)], align="RIGHT")
-
-
-def _rows_covering(heights: Sequence[float], wanted: float) -> int:
-    """이름 단의 글이 들어가려면 걸쳐야 하는 마지막 줄."""
-    covered = 0.0
-    for index, height in enumerate(heights):
-        covered += height
-        if covered >= wanted:
-            return index
-    return len(heights) - 1
 
 
 def _names(*names: str) -> list[str]:
@@ -286,7 +309,7 @@ def _cover(page: DesignDocument, content: OperatingPlan) -> None:
 def _figures(page: DesignDocument, metrics: Sequence[Metric]) -> None:
     """상자 없이 큰 숫자만 나란히."""
     width = WIDTH / len(metrics)
-    size = min(fit(item.value + item.unit, width - 8, (34, 28, 22, 18)) for item in metrics)
+    size = min(fit(item.value, width - 8 - estimate_units(" " + item.unit) * 13 * MM_PER_PT, (34, 28, 22, 18)) for item in metrics)
     table = page.grid([width] * len(metrics), [25 + (5 if any(item.note for item in metrics) else 0)])
     for index, item in enumerate(metrics):
         lines = [Line(item.label, 9, SUB, False, 14), Line(item.value, size, INK, True, 42, 2)]
@@ -458,7 +481,7 @@ def _photos(page: DesignDocument, photos: Sequence[Photo]) -> None:
         cell = page.put(table.cell(0, 2 * index), [Line("" if photo.path else "사진 넣는 자리", 9, SUB)],
                         fill=None if photo.path else PALE, v="CENTER", align="CENTER")
         if photo.path:
-            put_photo(page, cell, photo.path, widths[2 * index], height)
+            put_photo(page, cell, photo.path, widths[2 * index], height, align="LEFT")
         page.put(table.cell(1, 2 * index), [Line(photo.caption, 8.5, SUB)] if photo.caption else (), v="CENTER")
         if index:
             page.blanks(table, [(0, 2 * index - 1), (1, 2 * index - 1)])
@@ -548,7 +571,7 @@ def _meeting_end(page: DesignDocument, content: Minutes) -> None:
 
 
 def _minutes(content: Minutes, color: str) -> HwpxDocument:
-    page = DesignDocument(f"{content.title} 회의록", content.model_dump(), color)
+    page = DesignDocument(f"{content.title} 회의록", content.model_dump(), color, numbered=len(content.topics) > 3)
     page.text("  ".join(_names("회의록", content.number)), size=11, color=page.accent.main, bold=True, leading=16)
     size = fit(content.title, WIDTH, (30, 26, 22, 18), lines=2)
     page.text(content.title, size=size, bold=True, leading=size * 1.33, before=4, after=12)
@@ -559,7 +582,7 @@ def _minutes(content: Minutes, color: str) -> HwpxDocument:
     if content.actions:
         page.tasks("누가 언제까지", content.actions, number="할 일", boxes=True)
     _meeting_end(page, content)
-    return page.finish(numbered=len(content.topics) > 3)
+    return page.finish()
 
 
 # --- 신청서 ------------------------------------------------------------------------------------
@@ -650,7 +673,7 @@ def _signature(page: DesignDocument, content: Application) -> None:
 
 
 def _application(content: Application, color: str) -> HwpxDocument:
-    page = DesignDocument(content.title, content.model_dump(), color, bottom=10)
+    page = DesignDocument(content.title, content.model_dump(), color, numbered=False)
     size = fit(content.title, 108, (32, 28, 24, 20))
     title = [Line(content.program, 10, page.accent.main, True, 15)] if content.program else []
     title.append(Line(content.title, size, INK, True, size * 1.3, 4 if title else 0))
@@ -665,15 +688,16 @@ def _application(content: Application, color: str) -> HwpxDocument:
     if content.consent:
         _consent(page, len(content.groups) + 1, content.consent)
     _signature(page, content)
-    return page.finish(numbered=False)
+    return page.finish()
 
 
 # --- 행사 안내문 -------------------------------------------------------------------------------
 BAND_MM = 35.0
+TITLE_MM = 90.0  # 제목이 오른쪽 원에 닿지 않는 너비
 
 
 def _invitation(content: EventNotice, accent: Accent) -> list[Line]:
-    size = fit(content.title, 116, (50, 42, 34, 28), lines=2)
+    size = fit(content.title, TITLE_MM, (50, 42, 36, 30, 26), lines=2)
     lines = [Line(content.organization, 14, WHITE, True, 20), Line(content.title, size, WHITE, True, size * 1.24, 16)]
     if content.tagline:
         lines.append(Line(content.tagline, 14, WHITE, True, 22, 24))
@@ -684,18 +708,20 @@ def _invitation(content: EventNotice, accent: Accent) -> list[Line]:
 
 def _hero(page: DesignDocument, content: EventNotice, height: float) -> None:
     accent = page.accent
-    table = page.grid([118, 52], [height])
+    table = page.grid([TITLE_MM, WIDTH - TITLE_MM - 52, 52], [height])
     page.bleed(0, 0, 210, height + 28, accent.cover, table.paragraph)
     radius = height / 2 - 5  # 색 면이 낮아지면 원도 작아져 아래로 삐져나오지 않는다
     page.bleed(164 - radius, height / 2 + 29 - radius, 2 * radius, 2 * radius, accent.spark, table.paragraph, round_=True)
     page.bleed(0, 297 - BAND_MM, 210, BAND_MM, INK, table.paragraph)
+    _contact(page, content, table.paragraph)
+    page.blanks(table, [(0, 1)])
     page.put(table.cell(0, 0), _invitation(content, accent))
     day = as_date(content.date)
     big = f"{day.month}.{day.day}" if day else content.date
     small = f"{day.year}년 {weekday(day)}요일" if day else "일시"
     when = [Line(small, 13, INK, True, 19), Line(big, fit(big, 48, (46, 36, 28, 20, 15)), INK, True, 58),
             Line(content.time, 13, INK, True, 19, 2), Line(content.place, 10.5, INK, False, 17, 5)]
-    page.put(table.cell(0, 1), when + ([Line(content.place_note, 10.5, INK, False, 16)] if content.place_note else []),
+    page.put(table.cell(0, 2), when + ([Line(content.place_note, 10.5, INK, False, 16)] if content.place_note else []),
              v="CENTER", align="CENTER", pad=(0, 0, 22, 0))
     page.space(15)
 
@@ -720,10 +746,9 @@ def _guide_cells(content: EventNotice, accent: Accent) -> tuple[float, list[list
                     Line(guide.text, 9.3, INK, False, 14.5, 3)] for guide in content.guides]
 
 
-def _contact(page: DesignDocument, content: EventNotice) -> None:
+def _contact(page: DesignDocument, content: EventNotice, host: Any) -> None:
     """맨 아래 검은 띠 위의 연락처. 띠처럼 종이를 기준으로 놓아 본문이 늘어도 자리가 그대로다."""
     contact = content.contact
-    host = page.text("", size=1, leading=1)
     for x, width, align, lines in (
             (20, 110, "LEFT", [Line(f"문의  {contact.name}", 9.5, "#A9B0BB", False, 15), Line(contact.phone, 17, WHITE, True, 24)]),
             (130, 60, "RIGHT", [Line(contact.web or content.organization, 11, WHITE, True, 17)])):
@@ -741,15 +766,15 @@ def _contact(page: DesignDocument, content: EventNotice) -> None:
 
 
 def _event_notice(content: EventNotice, color: str) -> HwpxDocument:
-    page = DesignDocument(content.title, content.model_dump(), color, bottom=BAND_MM + 4)
+    page = DesignDocument(content.title, content.model_dump(), color, bottom=BAND_MM + 3, numbered=False)
     width, cells = _guide_cells(content, page.accent) if content.guides else (0.0, [])
     guides = max((need(cell, width, (4, 3, 4, 3)) for cell in cells), default=0.0)
     prose: list[Line] = _prose([content.intro], 10.5, 17) if content.intro else []
     notes = [Line("· " + note, 9, SUB, False, 14) for note in content.notes]
     # 한 쪽에 담기게 색 면과 프로그램 줄의 높이를 남은 자리에 맞춘다.
     count = len(content.programs)
-    room = 297 - 18 - BAND_MM - 4 - 15 - 3 - sum(size + 6 for size in (guides, need(prose, WIDTH), need(notes, WIDTH)) if size > 0)
-    hero = min(118.0, max(98.0, need(_invitation(content, page.accent), 118) + 2, room - 7 - 11.0 * count))
+    room = 297 - 18 - BAND_MM - 3 - 15 - 4 - sum(size + 6 for size in (guides, need(prose, WIDTH), need(notes, WIDTH)) if size > 0)
+    hero = min(118.0, max(98.0, need(_invitation(content, page.accent), TITLE_MM) + 2, room - 7 - 11.0 * count))
     row = min(13.0, max(9.0, (room - 7 - hero) / count)) if count else 0.0
     _hero(page, content, hero)
     if prose:
@@ -766,9 +791,7 @@ def _event_notice(content: EventNotice, color: str) -> HwpxDocument:
         page.space(4)
     if notes:
         page.put(page.grid([WIDTH], [need(notes, WIDTH)]).cell(0, 0), notes)
-    page._gap = 0.0
-    _contact(page, content)
-    return page.finish(numbered=False)
+    return page.finish()
 
 
 # --- 1쪽 요약 보고 -----------------------------------------------------------------------------
@@ -829,7 +852,7 @@ def _decisions(page: DesignDocument, decisions: Sequence[str]) -> None:
 
 
 def _one_page_brief(content: OnePageBrief, color: str) -> HwpxDocument:
-    page = DesignDocument(content.title, content.model_dump(), color)
+    page = DesignDocument(content.title, content.model_dump(), color, numbered=False)
     page.masthead(one_line(content.title) if content.headline else "검토 보고", content.headline or content.title,
                   _names(content.organization, show_date(content.date)), under=Line(content.conclusion, 11, SUB, False, 17, 6),
                   sizes=(27, 24, 20))
@@ -844,7 +867,7 @@ def _one_page_brief(content: OnePageBrief, color: str) -> HwpxDocument:
         _steps(page, content)
     if content.decisions:
         _decisions(page, content.decisions)
-    return page.finish(numbered=False)
+    return page.finish()
 
 
 BUILDERS: dict[str, Callable[[Any, str], HwpxDocument]] = {

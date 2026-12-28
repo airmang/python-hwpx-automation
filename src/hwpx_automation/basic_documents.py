@@ -82,10 +82,15 @@ def create_basic_document(kind: str, content: Mapping[str, Any], *, look: str = 
     look = _pick(look, BASIC_DOCUMENT_LOOKS, "모양")
     color = _pick(color, BASIC_DOCUMENT_COLORS, "색") if color else chosen.colors[look == "design"]
     checked = check_content(chosen, content)
+    from .line_tidy import tidy_lines
+    from .markdown._import import settle_long_tables
     from .office.authoring import basic_document_design, basic_document_standard
 
     builders = (basic_document_design if look == "design" else basic_document_standard).BUILDERS
-    return builders[chosen.key](checked, color)
+    document = builders[chosen.key](checked, color)
+    tidy_lines(document)
+    settle_long_tables(document)
+    return document
 
 
 def _estimated_pages(document: "HwpxDocument") -> int | None:
