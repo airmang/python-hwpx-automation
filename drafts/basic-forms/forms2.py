@@ -126,8 +126,10 @@ def plan():
           ("2026년에는 강좌 대기자가 생겨 강좌 수와 장소를 넓혀야 합니다. 배우는 사람의 출발점에 맞춘 과정을 가까운 곳에서 열겠습니다.", 10.5, INK, False, 17.5, 3)]]], heights=27)
     f.section("02", "운영 개요", [26, 104], [["기간", "2027. 3. ~ 12. (10개월)"], ["장소", "본관과 분관 2곳"],
               ["방법", "강좌당 10회, 회당 2시간 대면 수업"], ["인력", "강좌마다 주강사 1명, 보조강사 1명"]], heights=8.5)
+    f.section("03", "맡은 일", [34, 96], [["평생학습관장", "운영 방향 결정, 예산 승인"], ["평생학습팀", "강좌 편성, 수강생 모집, 강사 관리"],
+              ["본관·분관 담당", "강의실과 기기 준비, 출결과 안전 관리"]], heights=8.5)
     f.text("", size=1, leading=1).page_break = True
-    f.section("03", "세 가지 과정", [20, 74, 18, 18], [
+    f.section("04", "세 가지 과정", [20, 74, 18, 18], [
         ["기초", "스마트폰 조작, 문자와 사진, 무선 인터넷", "10", "200명"], ["생활", "무인 주문기, 모바일 민원, 교통·병원 예약", "8", "160명"],
         ["심화", "문서 작성, 사진·영상 편집, 생성형 AI", "6", "120명"], ["합계", "", "24", "480명"]],
         header=["과정", "배우는 내용", "강좌", "정원"], right=(2, 3), total=True)
@@ -135,7 +137,7 @@ def plan():
     tasks = [("강사 모집·교육", 1, 2, 0), ("수강생 모집", 2, 8, 1), ("상반기 강좌", 3, 7, 0), ("하반기 강좌", 9, 12, 0), ("만족도 조사·정리", 11, 12, 1)]
     t = f.grid([SIDE, 34] + [8] * 12, [7.5] + [8.5] * 5)
     t.merge_cells(0, 0, 5, 0)
-    f.put(t.cell(0, 0), f.side("04", "추진 일정"), top=(0.4, INK), pad=(0, 4, 2.2, 0))
+    f.put(t.cell(0, 0), f.side("05", "추진 일정"), top=(0.4, INK), pad=(0, 4, 2.2, 0))
     f.put(t.cell(0, 1), [("월", 8.5, SUB, False)], top=(0.4, INK), v="CENTER")
     for m in range(1, 13):
         f.put(t.cell(0, m + 1), [(str(m), 8.5, SUB, False)], top=(0.4, INK), v="CENTER", align="CENTER")
@@ -145,15 +147,14 @@ def plan():
             f.put(t.cell(r, m + 1), None, top=(1, WHITE) if s <= m <= e else (0.12, HAIR), bottom=(1, WHITE) if s <= m <= e else None,
                   fill=("#A9B8FF" if light else f.a) if s <= m <= e else None)
     f.gap(8)
-    f.section("05", "예산", [34, 66, 30], [
+    f.section("06", "예산", [34, 66, 30], [
         ["강사료", "24강좌 × 10회 × 120,000원", "2,880"], ["보조강사 수당", "24강좌 × 10회 × 40,000원", "960"],
         ["교재비", "480명 × 15,000원", "720"], ["홍보비", "안내지와 현수막 제작", "240"], ["합계", "", "4,800"]],
         header=["항목", "산출 근거", "만 원"], right=(2,), total=True, heights=8.5)
-    f.section("06", "맡은 일", [34, 96], [["평생학습관장", "운영 방향 결정, 예산 승인"], ["평생학습팀", "강좌 편성, 수강생 모집, 강사 관리"],
-              ["본관·분관 담당", "강의실과 기기 준비, 출결과 안전 관리"]], heights=8.5)
-    t = f.grid([83, 4, 83], [30])
+    f.gap(3)
+    t = f.grid([83, 4, 83], [38])
     for c, (n, d) in ((0, ("80%", "수료율 목표. 10회 중 8회 이상 참여")), (2, ("4.3점", "만족도 목표. 마지막 회 설문, 5점 만점"))):
-        f.put(t.cell(0, c), [(n, 28, f.a, True, 36), (d, 9.5, INK, False, 15, 2)], fill=f.tint, pad=(5, 4, 4, 3), v="CENTER")
+        f.put(t.cell(0, c), [(n, 34, f.a, True, 44), (d, 9.5, INK, False, 15, 2)], fill=f.tint, pad=(5, 4, 4, 3), v="CENTER")
     f.put(t.cell(0, 1), None)
     f.number()
     f.save("plan.hwpx")
@@ -196,7 +197,7 @@ def result():
     # 만족도
     t = f.grid([SIDE, 130], [23, 23])
     t.merge_cells(0, 0, 1, 0)
-    f.put(t.cell(0, 0), f.side("04", "만족도", "300명 응답. 왼쪽부터 매우 불만, 불만, 보통, 만족, 매우 만족"), top=(0.4, INK), pad=(0, 6, 2.2, 0))
+    f.put(t.cell(0, 0), f.side("04", "만족도", "300명 응답"), top=(0.4, INK), pad=(0, 6, 2.2, 0))
     shades = ["#D5D9DF", "#B9C0C9", "#BFDCD1", "#5FAE95", f.a]
     for r, (q, big, sh) in enumerate((("행사 전반", "90.0%", (1.3, 2, 6.7, 30, 60)), ("안내와 이동 동선", "70.0%", (2.7, 7.3, 20, 40, 30)))):
         c = f.put(t.cell(r, 1), [(q, 10, INK, True, 15)], top=(0.4, INK) if not r else (0.12, HAIR), pad=(0, 0, 2, 1))
@@ -204,19 +205,19 @@ def result():
         p = f.text("", parent=c, size=1, host=True, before=3)
         for s, col in zip(sh, shades):
             f.bar(p, 128 * s / 100, col, height=5)
-        f.text("  ".join(f"{s}%" for s in sh), parent=c, size=8.5, color=SUB, leading=13, before=3)
+        f.text("   ".join(f"{n} {s}%" for n, s in zip(("매우 불만", "불만", "보통", "만족", "매우 만족"), sh)), parent=c, size=8.5, color=SUB, leading=13, before=3)
     f.gap(8)
     f.section("05", "예산", [34, 52, 22, 22], [["무대·부스", "무대 1식, 부스 10동", "600", "590"], ["강연료", "8명 × 500,000원", "400", "400"],
               ["운영 인력", "30명 × 100,000원", "300", "285"], ["홍보물", "포스터와 현수막", "200", "165"], ["합계", "", "1,500", "1,440"]],
               header=["항목", "산출 근거", "계획", "집행"], right=(2, 3), total=True, heights=8.5, note="단위: 만 원")
-    t = f.grid([82, 4, 40, 4, 40], [48])
+    t = f.grid([82, 4, 40, 4, 40], [58])
     for c, cap in ((0, "대표 사진"), (2, "사진"), (4, "사진")):
         f.put(t.cell(0, c), [(cap + " 넣는 자리", 9, SUB, False)], fill=PALE, v="CENTER", align="CENTER")
     f.put(t.cell(0, 1), None); f.put(t.cell(0, 3), None)
     f.gap(8)
     f.section("06", "다음에는", [62, 6, 62], [[
-        [("잘된 점", 9, f.a, True, 14), ("체험을 늘려 가족 단위 참여가 많았습니다.", 10, INK, False, 16, 3), ("강연을 두 곳에서 열어 대기가 줄었습니다.", 10, INK, False, 16, 2)],
-        "", [("보완할 점", 9, f.a, True, 14), ("청소년 참가가 목표보다 20명 적었습니다.", 10, INK, False, 16, 3), ("안내 표지가 부족해 길 문의가 많았습니다.", 10, INK, False, 16, 2)]]], heights=30, gap=4)
+        [("잘된 점", 9, f.a, True, 14), ("가족 단위 참여가 많았습니다.", 10, INK, False, 16, 3), ("강연장을 나눠 대기를 줄였습니다.", 10, INK, False, 16, 2)],
+        "", [("보완할 점", 9, f.a, True, 14), ("청소년이 목표보다 20명 적었습니다.", 10, INK, False, 16, 3), ("안내 표지가 부족했습니다.", 10, INK, False, 16, 2)]]], heights=24, gap=8)
     f.section("07", "할 일", [80, 28, 22], [["청소년 기획단을 꾸려 프로그램을 함께 기획", "독서문화팀", "2027. 3."], ["입구와 갈림길에 안내판과 안내 인력 배치", "시설관리팀", "2027. 9."]], right=(2,), gap=1)
     f.number()
     f.save("result.hwpx")
@@ -230,17 +231,17 @@ def minutes():
     for i, (k, a, b) in enumerate((("일시", day(2027, 1, 14), "14:00~15:30"), ("장소", "평생학습관", "2층 회의실"), ("참석 5명", "팀장, 강좌, 홍보", "분관 2명"), ("작성", "강좌 담당", "불참: 시설 담당"))):
         f.put(t.cell(0, i), [(k, 8.5, SUB, False, 13), (a, 10.5, INK, True, 16, 2), (b, 9.5, INK, False, 15)], top=(0.4, INK), pad=(0, 2, 2.5, 0))
     f.gap(5)
-    t = f.grid([83, 4, 83], [47])
+    t = f.grid([83, 4, 83], [54])
     for c, (n, a, b, fill, x) in ((0, ("결정 1", "상반기에 10개 강좌를 연다", "기초 6개, 생활 4개. 분관은 오전과 오후로 나누어 운영한다.", INK, "#A9B0BB")),
                                   (2, ("결정 2", "신청 길을 세 가지로 넓힌다", "온라인, 전화, 방문. 지난해 대기자에게는 모집 3일 전에 문자로 먼저 알린다.", f.a, "#FFE1D8"))):
-        f.put(t.cell(0, c), [(n, 9.5, x, True, 14), (a, 16, WHITE, True, 23, 16), (b, 10, WHITE, False, 16, 6)], fill=fill, pad=(6, 5, 6, 4))
+        f.put(t.cell(0, c), [(n, 9.5, x, True, 14), (a, 16, WHITE, True, 23, 26), (b, 10, WHITE, False, 16, 6)], fill=fill, pad=(6, 5, 6, 4))
     f.put(t.cell(0, 1), None)
     f.gap(10)
     talk = lambda *xs: [[(x, 10, INK, False, 16.5, 3 if i else 0) for i, x in enumerate(xs)]]
-    f.section("안건 1", "강좌 편성과 장소", [130], [talk("기초 과정을 먼저 열고 생활 과정은 5월에 시작하자는 의견이 나왔다.", "분관은 강의실이 한 곳뿐이라 같은 시간에 두 강좌를 열기 어렵다.")], heights=24, gap=5)
-    f.section("안건 2", "수강생 모집", [130], [talk("온라인 신청이 어려운 시민을 위해 전화와 방문 신청이 필요하다.", "지난해 대기자에게 먼저 안내하자는 의견이 나왔다.")], heights=24, gap=5)
+    f.section("안건 1", "강좌 편성과 장소", [130], [talk("기초 과정을 먼저 열고 생활 과정은 5월에 시작하자는 의견이 나왔다.", "분관은 강의실이 한 곳뿐이라 같은 시간에 두 강좌를 열기 어렵다.")], heights=25, gap=9)
+    f.section("안건 2", "수강생 모집", [130], [talk("온라인 신청이 어려운 시민을 위해 전화와 방문 신청이 필요하다.", "지난해 대기자에게 먼저 안내하자는 의견이 나왔다.")], heights=25, gap=9)
     box = lambda s: [("[  ]  " + s, 10, INK, True)]
-    f.section("할 일", "누가 언제까지", [76, 26, 28], [[box("상반기 강좌 시간표 확정"), "강좌 담당", "1. 22.(금)"], [box("분관 강의실 시간 조정"), "분관 담당", "1. 22.(금)"], [box("모집 안내문과 신청서 준비"), "홍보 담당", "1. 29.(금)"]], right=(2,), heights=10, gap=5)
+    f.section("할 일", "누가 언제까지", [76, 26, 28], [[box("상반기 강좌 시간표 확정"), "강좌 담당", "1. 22.(금)"], [box("분관 강의실 시간 조정"), "분관 담당", "1. 22.(금)"], [box("모집 안내문과 신청서 준비"), "홍보 담당", "1. 29.(금)"]], right=(2,), heights=10, gap=9)
     t = f.grid([SIDE, 74, 28, 28], [24])
     f.put(t.cell(0, 0), f.side("다음 회의", "2. 4.(목) 14:00"), top=(0.4, INK), pad=(0, 0, 2.2, 0))
     f.put(t.cell(0, 1), [("평생학습관 2층 회의실", 10, INK, False, 16), ("모집 준비 상황 점검", 10, INK, False, 16, 2)], top=(0.4, INK), pad=(0, 0, 2.5, 0))
@@ -261,7 +262,7 @@ def apply():
             widths = [4.0]
             for k, x in enumerate(row):
                 widths += [x[1], 4.0]
-            hs = ([10.0] if i == 0 else []) + [5.5, 9.0 * row[0][2], 2.5 if i < len(fields) - 1 else 4]
+            hs = ([10.0] if i == 0 else []) + [5.5, 10.0 * row[0][2], 2.5 if i < len(fields) - 1 else 4]
             t = f.grid(widths, hs)
             n = len(widths)
             for r in range(len(hs)):
@@ -288,22 +289,23 @@ def apply():
     f.put(t.cell(0, 1), [("성명, 생년월일, 전화번호, 전자우편, 주소, 비상 연락처를 참가자 선정과 안내에 쓰고 과정이 끝난 뒤 1년간 보관합니다. 동의하지 않을 수 있으며, 이 경우 참가가 제한될 수 있습니다.", 9, INK, False, 14),
                          ("[  ]  동의합니다          [  ]  동의하지 않습니다", 10.5, INK, True, 16, 4)], top=(0.4, INK), pad=(0, 0, 2.2, 0))
     f.gap(3)
-    t = f.grid([84, 86], [13])
+    t = f.grid([70, 48, 52], [16])
     f.put(t.cell(0, 0), [("한빛시 평생학습관장 귀하", 13, INK, True, 19)], top=(0.7, INK), v="CENTER")
-    f.put(t.cell(0, 1), [("년       월       일       신청인                      (서명)", 10, INK, False, 15)], top=(0.7, INK), v="CENTER", align="RIGHT")
+    f.put(t.cell(0, 1), [("년        월        일", 10, INK, False, 15)], top=(0.7, INK), v="CENTER", align="RIGHT")
+    f.put(t.cell(0, 2), [("신청인                    (서명)", 10, INK, False, 15)], top=(0.7, INK), v="CENTER", align="RIGHT")
     f.save("apply.hwpx")
 
 
 def notice():
-    f = Doc("가족 책 축제", "#FF4F1F", tint="#FFF1EA", bottom=12)
+    f = Doc("가족 책 축제", "#FF4F1F", tint="#FFF1EA", bottom=6)
     t = f.grid([118, 52], [118])
     f.bleed(0, 0, 210, 146, f.a, t.paragraph)
-    f.bleed(122, 52, 118, 118, "#FFC53D", t.paragraph, shape="ellipse")
+    f.bleed(110, 34, 108, 108, "#FFC53D", t.paragraph, shape="ellipse")
     f.bleed(0, 262, 210, 35, INK, t.paragraph)
     f.put(t.cell(0, 0), [("한빛시 평생학습관", 10.5, WHITE, True, 16), ("가족", 50, WHITE, True, 62, 20), ("책 축제", 50, WHITE, True, 62),
                          ("책과 함께 걷는 토요일,", 14, WHITE, True, 22, 26), ("온 가족을 초대합니다", 14, WHITE, True, 22)])
     c = f.put(t.cell(0, 1), [("토요일", 13, INK, True, 19), ("4.17", 46, INK, True, 58), ("10:00~16:00", 13, INK, True, 19, 2), ("평생학습관 앞마당", 10.5, INK, False, 17, 5), ("비가 오면 1층 강당", 10.5, INK, False, 16)],
-              v="CENTER", align="CENTER", pad=(0, 0, 58, 0))
+              v="CENTER", align="CENTER", pad=(0, 0, 22, 0))
     f.gap(15)
     rows = [("10:00", "여는 마당", "어린이 합창", "누구나"), ("10:30", "그림책 작가와의 만남", "1층 강당", "신청 80명"), ("13:00", "나만의 책 만들기", "체험 천막", "신청 60명"), ("종일", "책 나눔 장터와 야외 책방", "앞마당", "누구나")]
     t = f.grid([32, 74, 36, 28], [13] * 4)
@@ -317,7 +319,7 @@ def notice():
         f.put(t.cell(0, 2 * i), [(k, 9, "#C43A10", True, 14), (a, 13, INK, True, 19, 2), (b, 9.3, INK, False, 14.5, 3)], fill=f.tint, pad=(4, 3, 4, 3))
         if i:
             f.put(t.cell(0, 2 * i - 1), None)
-    f.gap(11)
+    f.gap(19)
     t = f.grid([110, 60], [16])
     f.put(t.cell(0, 0), [("문의  독서문화팀", 9.5, "#A9B0BB", False, 15), ("000-000-0000", 17, WHITE, True, 24)], v="CENTER")
     f.put(t.cell(0, 1), [("www.example.kr", 11, WHITE, True, 17)], v="CENTER", align="RIGHT")
@@ -331,10 +333,10 @@ def onepage():
                          ("화·목 주 2회 시범 운영하고, 7월에 계속할지 정합니다.", 11, SUB, False, 17, 6)])
     f.put(t.cell(0, 1), [("평생학습팀", 9.5, INK, True, 15), ("2027. 1. 18.", 9.5, SUB, False, 15)], align="RIGHT")
     f.section("01", "왜 필요한가", [130], [[[("평일 낮에 오기 어려운 직장인의 이용 요청이 이어지고 있습니다.", 10.5, INK, False, 17), ("모든 분관이 18시에 닫아 퇴근 뒤 갈 수 있는 곳이 없습니다.", 10.5, INK, False, 17, 2)]]], heights=17, gap=4)
-    t = f.grid([58, 4, 52, 4, 52], [58])
-    cards = [("제안", "주 2회 시범 운영", "624만 원", "화·목 21시까지", "적은 비용으로 수요를 확인합니다. 이용 요일이 제한됩니다.", f.a, WHITE, "#D9CEFF"),
-             ("2안", "매일 야간 운영", "1,560만 원", "평일 21시까지", "이용 기회가 가장 넓습니다. 수요가 적으면 부담이 큽니다.", f.tint, INK, SUB),
-             ("3안", "현행 유지", "0원", "18시 종료", "추가 부담이 없습니다. 이용 요청은 해결되지 않습니다.", f.tint, INK, SUB)]
+    t = f.grid([58, 4, 52, 4, 52], [60])
+    cards = [("제안", "주 2회 시범 운영", "624만 원", "화·목 21시까지", "적은 비용으로 수요를 확인합니다. 요일이 제한됩니다.", f.a, WHITE, "#D9CEFF"),
+             ("2안", "매일 야간 운영", "1,560만 원", "평일 21시까지", "기회가 가장 넓습니다. 비용 부담이 큽니다.", f.tint, INK, SUB),
+             ("3안", "현행 유지", "0원", "18시 종료", "추가 비용이 없습니다. 이용 요청은 남습니다.", f.tint, INK, SUB)]
     for i, (k, a, won, h, d, fill, fg, soft) in enumerate(cards):
         f.put(t.cell(0, 2 * i), [(k, 9.5, soft, True, 14), (a, 13.5, fg, True, 20, 2), (won, 22, fg, True, 30, 12), (h, 9.5, soft, False, 15, 1), (d, 9.5, fg, False, 15, 8)], fill=fill, pad=(5, 4, 5, 3))
         if i:
@@ -345,13 +347,12 @@ def onepage():
     t = f.grid([SIDE] + [32.5] * 4, [3, 22])
     t.merge_cells(0, 0, 1, 0)
     f.put(t.cell(0, 0), f.side("03", "일정"), top=(0.4, INK), pad=(0, 4, 2.2, 0))
-    for i, (m, d) in enumerate((("2월", "운영안 확정, 인력 모집"), ("3월", "시민 안내, 시설 점검"), ("4~6월", "시범 운영, 이용자 집계"), ("7월", "결과 보고, 계속 여부 결정"))):
+    for i, (m, d) in enumerate((("2월", "운영안, 인력 모집"), ("3월", "안내, 시설 점검"), ("4~6월", "시범 운영, 집계"), ("7월", "보고, 계속 여부 결정"))):
         f.put(t.cell(0, i + 1), None, fill=f.a if i == 2 else "#CFC3FA")
         f.put(t.cell(1, i + 1), [(m, 14, f.a if i == 2 else INK, True, 20), (d, 9.2, INK, False, 14, 2)], pad=(0, 3, 3, 0))
     f.gap(5)
-    t = f.grid([46, 124], [19])
-    f.put(t.cell(0, 0), [("결정해 주세요", 13, WHITE, True, 19)], fill=INK, v="CENTER", pad=(6, 0, 0, 0))
-    f.put(t.cell(0, 1), [("1  시범 운영 실시       2  예산 624만 원       3  동부 분관 확정", 10.5, WHITE, False, 16)], fill=INK, v="CENTER", pad=(2, 4, 0, 0), align="RIGHT")
+    t = f.grid([170], [27])
+    f.put(t.cell(0, 0), [("결정해 주세요", 9.5, "#A9B0BB", True, 14), ("1  시범 운영 실시          2  예산 624만 원          3  동부 분관 확정", 12.5, WHITE, True, 19, 4)], fill=INK, v="CENTER", pad=(6, 4, 0, 0))
     f.save("onepage.hwpx")
 
 
