@@ -7,7 +7,7 @@ description: "한글 문서(.hwpx·.hwp) 편집·추출·자동화 스킬. '한�
 
 > **HWPX MCP 도구가 없는 환경**(claude.ai 채팅, MCP 서버가 뜨지 않은 Claude Code): 이 스킬 폴더에
 > `chat-engine.md`가 있으면 그 문서를 먼저 읽고 그 절차대로 한다. 스킬에 든 python-hwpx 엔진을
-> 불러와 Python으로 작업하며, 엔진을 따로 설치하거나 인터넷에서 받지 않는다.
+> 불러와 쓰며, 엔진을 따로 설치하거나 받지 않는다.
 
 `.hwpx`는 ZIP 기반 OWPML 문서이고, `.hwp`는 HWP 5.0 바이너리 문서다. `.hwp`는 입력 형식이다: 읽어서 `.hwpx`로
 바꿔 작업한다. `.hwp`라는 이유만으로 거절하거나 한/글에서 `.hwpx`로 바꿔 오라고 하지 않는다.
@@ -96,15 +96,16 @@ Codex 관리 런처와 Claude Code 번들 런처(`scripts/hwpx_launch.py`)가 �
 | 생성/편집 후 레이아웃 확인 | `render_preview` self-check 루프 | [workflows-editing](references/workflows-editing.md) |
 | 한컴 없이 수식 포함 문서 스크롤 통독 검수 | `render_preview(viewer=true, screenshot="off")` | [workflows-preview](references/workflows-preview.md) |
 | 쪽 수·"N쪽 이내" 보고(프리뷰 쪽 수는 추정) | `hwpx render-pdf` (한/글 실제 렌더) | [workflows-preview](references/workflows-preview.md) |
-| 자연어 요청으로 새 문서 생성 | `validate_document_plan` → `create_document_from_plan` | [workflows-creation](references/workflows-creation.md) |
-| **Markdown으로 보고서·일반 문서 만들기**(정해 둔 보고서 모양: 제목 띠·번호 상자 절 제목·□ 글머리·머리 행 색 표·쪽 번호) / 비-HWPX 원본에서 HWPX 초안 | (`document_to_markdown` →) `markdown_to_document_plan` → `create_document_from_plan` (계획의 `look`: 기본 `report`, 꾸밈 없이는 `plain`) | [workflows-creation](references/workflows-creation.md) |
+| 계획서·결과 보고서·회의록·신청서·행사 안내·1쪽 보고 새로 만들기 | 모습 **한 번 묻기** → `hwpx basic-document` | [§0](references/workflows-creation.md) |
+| 그 밖의 새 문서 생성 | `validate_document_plan` → `create_document_from_plan` | [workflows-creation](references/workflows-creation.md) |
+| **Markdown으로 보고서·일반 문서 만들기**(정해 둔 보고서 모양) / 비-HWPX 원본에서 HWPX 초안 | (`document_to_markdown` →) `markdown_to_document_plan` → `create_document_from_plan` (계획의 `look`: 기본 `report`, 꾸밈 없이는 `plain`) | [workflows-creation](references/workflows-creation.md) |
 | 공문·가정통신문 (유형별 한컴 양식 프로파일 + 공문 구조 hard-gate·결문 메타·맞춤법 정직보고). 보고서(`document_type=보고서`)는 정해 둔 보고서 모양. 사용자가 고른 양식은 `designProfile` | `create_document_from_plan` (`metadata.document_type` + `gyeolmun`, 양식을 고르면 `designProfile`) | [workflows-authoring](references/workflows-authoring.md) |
 | 살아있는 목차(한컴이 재계산)·쪽 번호 상호참조 | `add_toc` · `add_cross_reference` · `verify_toc` | [workflows-toc](references/workflows-toc.md) |
 | 변경추적 redline 저작 (삽입/삭제/치환 + 코멘트, 사람이 한컴서 수락/거부) | `add_tracked_edit` (+ `add_memo_by_anchor`) | [workflows-redline](references/workflows-redline.md) |
 | 개인정보(PII) 검사, 추출·변환 도구 6개의 기본 가림(그 밖의 읽기 도구는 `mask=true`를 줄 때만), 쓰기 입력 사전 정제 | `scan_personal_info` · 읽기 도구의 `mask` | [workflows-pii](references/workflows-pii.md) |
 | 정부보고서·공문형 보고서 (□/○/※ 불릿) | `parse_government_report_text` → document plan 구성·검증 → `create_document_from_plan` | [workflows-creation](references/workflows-creation.md) |
 | 운영 계획서 제출 후보 | document-plan + `quality_profile="operating_plan"` | [workflows-creation](references/workflows-creation.md) |
-| 운영 계획서 하우스 스타일·섹션칩 변주 | skill이 genre/profile/variable slot 판단 → 기존 document-plan MCP 경로 | [workflows-house-style](references/workflows-house-style.md) |
+| 운영 계획서 하우스 스타일·섹션칩 변주 | genre/profile/variable slot 판단 → document-plan 경로 | [workflows-house-style](references/workflows-house-style.md) |
 | 제안서·기획안 | proposal document plan → `create_document_from_plan` → `inspect_document_quality` | [workflows-creation](references/workflows-creation.md) |
 | 기안문 서식 저작 (별지 제1호 일반기안문 / 제2호 간이기안문) | `compose_official_draft` · `compose_simple_draft` → `validate_document_plan` → `create_document_from_plan` (결재란 칸은 결재자 수만큼만·결문 라벨 미인쇄·선택항목은 `[ ]`+√) | [workflows-authoring](references/workflows-authoring.md) |
 | 체크박스 양식개체가 실제로 쓰이는 서식(공문서 아님) | `add_check_box` 계열 core API (공문서는 `[ ]` 텍스트 관례) | [workflows-authoring](references/workflows-authoring.md) |

@@ -125,6 +125,11 @@ print("결과 폴더:", OUT_DIR)
 | 문단 추가·삭제, 쪽 여백·크기, 머리말·꼬리말·쪽 번호, 그림, 각주·메모, 표 추가 | core 네임스페이스 API | [llms.txt](engine/docs/llms.txt) · [stable-api.md](engine/docs/stable-api.md) |
 | 복잡한 양식 채움, 시험지, 평가계획, 공문 기안문 | **MCP 없이는 미지원** | [facade 한계](#이-웹판에서-검증하지-않은-경로) |
 
+운영 계획서·결과 보고서·회의록·신청서·행사 안내문·1쪽 요약 보고를 새로 만들 때는, 엔진에 `hwpx_automation.basic_documents`가
+있으면 W5 대신 그 모듈을 쓴다. 사용자가 모습을 말하지 않았으면 `list_basic_documents()`의 `lookQuestion`을 **한 번** 묻는다.
+이미 말했으면 묻지 않고, "알아서 해 줘"라고 하면 `look="auto"`로 만든다. `document_frame(양식)`의 `<…>`를 채워
+`write_basic_document(양식, 내용, 결과 경로, look=…)`로 저장한다. 모듈이 없으면 묻지 말고 W5로 만든다.
+
 칸을 채우는 요청은 먼저 W1로 문서를 보고, 칸에 누름틀이 있으면 W4, 없으면 W3을 쓴다.
 W1~W5에 없는 편집은 [llms.txt](engine/docs/llms.txt)에 적힌 이름만 쓴다. `document.text.plain`은
 속성이 아니라 메서드다(`doc.text.plain()`). 저장 규칙과 반환값은
