@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 """기본 양식 여섯 가지의 내용 틀: 무엇을 적는지만 정하고 모양은 정하지 않는다.
 
-같은 내용으로 기본형(:mod:`.basic_document_standard`)과 디자인형(:mod:`.basic_document_design`)을
-모두 만든다. 필드의 ``description`` 은 내용 틀의 안내 글로도 쓰인다. 안내 글이 그대로 남은 내용은
+같은 내용으로 기본형(:mod:`.basic_document_standard`), 디자인형(:mod:`.basic_document_design`),
+공공기관형(:mod:`.basic_document_public`)을 모두 만든다. 필드의 ``description`` 은 내용 틀의 안내 글로도 쓰인다. 안내 글이 그대로 남은 내용은
 받지 않으므로, 채우지 않은 칸이 문서에 나가지 않는다.
 """
 from __future__ import annotations
@@ -336,7 +336,7 @@ class DocumentKind:
     name: str
     use: str
     model: type[_Model]
-    colors: tuple[str, str]  # 기본형, 디자인형의 기본 색
+    colors: tuple[str, str]  # 기본형과 공공기관형의 기본 색, 디자인형의 기본 색
     pages: int | None  # 이 쪽수를 넘으면 알린다
     look: str = "standard"  # 이 양식에 권하는 모양
 
@@ -447,7 +447,7 @@ def _photo_problems(photos: Sequence[Photo]) -> list[str]:
     return problems
 
 
-# --- 두 모양이 함께 쓰는 표기 ------------------------------------------------------------------
+# --- 세 모양이 함께 쓰는 표기 ------------------------------------------------------------------
 def as_date(text: str) -> date | None:
     try:
         return date.fromisoformat(text.strip())

@@ -1,10 +1,11 @@
 # SPDX-License-Identifier: Apache-2.0
 """기본 양식 여섯 가지로 새 문서를 만든다: 운영 계획서, 결과 보고서, 회의록, 신청서, 행사 안내문, 1쪽 요약 보고.
 
-내용은 JSON으로 적고 모양은 이름으로 고른다. 같은 내용으로 두 모양을 모두 만들 수 있다.
+내용은 JSON으로 적고 모양은 이름으로 고른다. 같은 내용으로 세 모양을 모두 만들 수 있다.
 
-- ``standard`` (기본형): 결재와 제출에 쓰는 공공 문서의 익숙한 모양
+- ``standard`` (기본형): 회사, 동아리, 개인, 기관 누구나 쓰는 깔끔한 문서 모양
 - ``design`` (디자인형): 홍보와 발표에 쓰는 편집 디자인 모양
+- ``public`` (공공기관형): 관공서와 학교에서 결재받거나 제출하는 공공 문서의 익숙한 모양
 - ``auto`` (추천): 양식마다 권하는 쪽. 행사 안내문은 디자인형, 나머지는 기본형
 
 모양은 문서를 쓸 사람이 고른다. 부탁한 사람이 모양을 말하지 않았으면 만들기 전에 ``lookQuestion`` 을 한 번 묻고,
@@ -59,9 +60,9 @@ def _look(value: str, kind: DocumentKind) -> str:
 
 def _look_question(kind: DocumentKind) -> str:
     """모양을 말하지 않은 사람에게 물어볼 말. 권하는 쪽을 함께 적는다."""
-    standard, design, _ = (f"{name}(추천)" if key == kind.look else name for key, name in BASIC_DOCUMENT_LOOKS.items())
-    return (f"{kind.name}의 모습을 골라 주세요. 결재·제출용으로 단정한 {standard}으로 만들까요, "
-            f"홍보·발표용으로 세련된 {design}으로 만들까요?")
+    uses = {"standard": "누구나 쓰는 깔끔한", "design": "홍보·발표용으로 세련된", "public": "관공서 결재·제출용"}
+    choices = [f"{uses[key]} {name}{'(추천)' if key == kind.look else ''}" for key, name in BASIC_DOCUMENT_LOOKS.items()]
+    return f"{kind.name}의 모습을 골라 주세요: {', '.join(choices)}"
 
 
 def list_basic_documents() -> list[dict[str, Any]]:
@@ -155,7 +156,7 @@ def _parser(prog: str | None) -> argparse.ArgumentParser:
     source.add_argument("--content", metavar="FILE", help="the filled content frame (JSON, UTF-8)")
     source.add_argument("--sample", action="store_true", help="use the finished sample's content")
     create.add_argument("--look", metavar="LOOK", help=(
-        "required: standard(기본형), design(디자인형), or auto(추천) for the kind's recommended look. "
+        "required: standard(기본형), design(디자인형), public(공공기관형), or auto(추천) for the kind's recommended look. "
         "Ask the person once if they have not said which"))
     create.add_argument("--color", metavar="COLOR", help="blue, green, orange, violet or ink; default: the kind's own")
     create.add_argument("--out", required=True, metavar="FILE", help="the .hwpx to write; must not exist yet")
@@ -169,7 +170,7 @@ def _run(args: argparse.Namespace) -> Any:
         if args.look is None:
             raise BasicDocumentError("모양을 고르지 않았습니다.", [
                 _look_question(find_kind(args.kind)),
-                "기본형은 --look standard, 디자인형은 --look design, 맡긴다고 하면 --look auto 를 붙여 주세요."])
+                "기본형은 --look standard, 디자인형은 --look design, 공공기관형은 --look public, 맡긴다고 하면 --look auto 를 붙여 주세요."])
         if args.sample:
             content = sample_content(args.kind)
         else:

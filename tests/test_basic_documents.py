@@ -229,7 +229,7 @@ def test_command_asks_for_the_look_instead_of_choosing_silently(tmp_path):
     target = tmp_path / "안내.hwpx"
     code, _, error = _run("create", "행사 안내문", "--sample", "--out", str(target))
     assert code == 2 and not target.exists()
-    assert "단정한 기본형으로" in error and "세련된 디자인형(추천)으로" in error and "--look auto" in error
+    assert "깔끔한 기본형," in error and "세련된 디자인형(추천)," in error and "공공기관형" in error and "--look auto" in error
 
 
 def test_each_kind_recommends_a_look_and_auto_uses_it(tmp_path):

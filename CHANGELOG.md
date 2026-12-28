@@ -5,7 +5,8 @@
 ### Added
 
 - 기본 양식 6종: `hwpx_automation.basic_documents`와 `hwpx basic-document`. 운영 계획서, 결과 보고서, 회의록, 신청서, 행사 안내문,
-  1쪽 요약 보고를 JSON 내용으로 만든다. 같은 내용으로 결재·제출용 기본형(`standard`)과 홍보·발표용 디자인형(`design`)을 고르고,
+  1쪽 요약 보고를 JSON 내용으로 만든다. 같은 내용으로 누구나 쓰는 기본형(`standard`), 홍보·발표용 디자인형(`design`), 관공서 결재·제출용
+  공공기관형(`public`)을 고르고,
   색은 다섯 가지다. 양식마다 빈 내용 틀, 완성 예시, JSON Schema가 있고, 채우지 않은 칸이 남으면 문서를 만들지 않는다.
   모양을 고르지 않으면 `create`는 문서를 만들지 않고 사용자에게 물어볼 말과 추천을 알려 준다. `--look auto`는 추천하는 쪽으로 만든다.
 - `scripts/preview_regression.py`(개발용, 배포 파일에 들지 않음): 이전 배포판을 따로 설치해 같은 Chromium으로 두 판의 미리보기를 쪽 그림으로
