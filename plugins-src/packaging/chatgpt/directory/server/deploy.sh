@@ -54,7 +54,7 @@ gcloud run services update "$SERVICE" --region="$REGION" \
 
 echo "== Firebase Hosting"
 SITE=$(mktemp -d)
-mkdir "$SITE/public"
+cp -R site "$SITE/public" # static files (the review demo video) win over the rewrite below
 cat >"$SITE/firebase.json" <<JSON
 {"hosting": {"site": "$PROJECT", "public": "public",
   "rewrites": [{"source": "**", "run": {"serviceId": "$SERVICE", "region": "$REGION"}}]}}
