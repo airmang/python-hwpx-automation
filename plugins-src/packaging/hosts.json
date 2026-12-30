@@ -214,6 +214,50 @@
           "dest": "server/uv.lock"
         }
       ]
+    },
+    {
+      "id": "antigravity",
+      "outputDir": "plugins/antigravity/hwpx-plugin",
+      "skillSubdir": "skills/hwpx",
+      "frontmatterExtra": "",
+      "excludeSharedAssets": [
+        "references/release-2026-09-07-managed-runtime.md",
+        "references/release-2026-09-09-existing-edit-stack.md",
+        "references/release-2026-09-22-trustworthy-edit-engine.md",
+        "references/release-2026-09-28-render-pdf-hwp5-stack.md",
+        "references/release-2026-11-21-engine-7-automation-8.md",
+        "references/release-2026-11-29-layout-preview.md"
+      ],
+      "manifests": [
+        {
+          "template": "templates/antigravity.plugin.json",
+          "dest": "plugin.json"
+        }
+      ],
+      "mcp": {
+        "strategy": "bundled",
+        "template": "templates/antigravity.mcp.json",
+        "dest": "mcp_config.json"
+      },
+      "bundleLauncher": false,
+      "assets": [
+        {
+          "template": "templates/claude-runtime/pyproject.toml",
+          "dest": "server/pyproject.toml"
+        },
+        {
+          "template": "templates/claude-runtime/uv.lock",
+          "dest": "server/uv.lock"
+        },
+        {
+          "template": "templates/claude.icon.svg",
+          "dest": "assets/logo.svg"
+        },
+        {
+          "template": "templates/antigravity-bundle-README.md",
+          "dest": "README.md"
+        }
+      ]
     }
   ]
 }

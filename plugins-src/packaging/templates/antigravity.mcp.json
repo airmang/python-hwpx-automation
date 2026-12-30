@@ -1,0 +1,21 @@
+{
+  "mcpServers": {
+    "hwpx": {
+      "command": "uv",
+      "args": [
+        "run",
+        "--frozen",
+        "--project",
+        "${PLUGIN_ROOT}/server",
+        "hwpx-automation-mcp"
+      ],
+      "env": {
+        "UV_PROJECT_ENVIRONMENT": "${PLUGIN_DATA}/runtime",
+        "HWPX_PLUGIN_ROOT": "${PLUGIN_ROOT}",
+        "HWPX_AUTOMATION_AUTOBACKUP": "1",
+        "HWPX_NO_UPDATE_CHECK": "1",
+        "HWPX_SKILL_VERSION": "8.3.4"
+      }
+    }
+  }
+}

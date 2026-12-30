@@ -1001,6 +1001,58 @@ def validate_hermes_plugin_runtime(out: Path, mcp_data: dict, server: dict, cons
         )
 
 
+ANTIGRAVITY_PLUGIN_SCHEMA = "https://antigravity.google/schemas/v1/plugin.json"
+# What the Antigravity Marketplace asks of a submitted manifest (antigravity.google/docs/build-plugins).
+ANTIGRAVITY_MARKETPLACE_FIELDS = ("name", "displayName", "description", "version", "logo", "author")
+ANTIGRAVITY_DISPLAY_NAME_BANNED = ("plugin", "mcp", "antigravity", "claude", "gemini", "google")
+
+
+def validate_antigravity_manifest(out: Path, data: dict, plugin_id: str) -> None:
+    require(data.get("$schema") == ANTIGRAVITY_PLUGIN_SCHEMA, "antigravity: manifest $schema invalid")
+    require(data.get("name") == plugin_id, "antigravity: manifest name invalid")
+    missing = [key for key in ANTIGRAVITY_MARKETPLACE_FIELDS if not data.get(key)]
+    require(not missing, f"antigravity: manifest lacks marketplace fields: {missing}")
+    banned = [word for word in ANTIGRAVITY_DISPLAY_NAME_BANNED if word in data["displayName"].lower()]
+    require(not banned, f"antigravity: displayName must not contain {banned}")
+    require(len(data["description"]) <= 160, "antigravity: description is longer than 160 characters")
+    require(len(data.get("suggestedPrompts", [])) <= 3, "antigravity: at most 3 suggestedPrompts")
+    require_file(out / data["logo"])
+    require_file(out / "README.md")
+
+
+def validate_antigravity_runtime(out: Path, server: dict, console: str) -> None:
+    """The marketplace edition runs the locked pair and never updates itself.
+
+    A submitter commits to no silent installs, so the self-refreshing launcher of the
+    Claude bundle stays out of this one.
+    """
+    require(server.get("command") == "uv", "antigravity: mcp_config.json must start the locked runtime with uv")
+    require(
+        server.get("args") == ["run", "--frozen", "--project", "${PLUGIN_ROOT}/server", console],
+        "antigravity: mcp_config.json must run the canonical console from the locked server project",
+    )
+    env = dict(server.get("env", {}))
+    require(
+        env.pop("UV_PROJECT_ENVIRONMENT", None) == "${PLUGIN_DATA}/runtime",
+        "antigravity: the runtime environment must live in the plugin data directory",
+    )
+    require(env.get("HWPX_NO_UPDATE_CHECK") == "1", "antigravity: the server must not check for updates")
+    # agy sets PLUGIN_DATA for every plugin server; naming it here fails `agy plugin validate --strict`.
+    require("PLUGIN_DATA" not in env, "antigravity: mcp_config.json must not set PLUGIN_DATA")
+    redirects = [
+        key for key in env
+        if key.startswith(("UV_", "PIP_", "NPM_", "PYPI_")) or "INDEX" in key or "REGISTRY" in key
+    ]
+    require(not redirects, f"antigravity: mcp_config.json env must not redirect the package index: {redirects}")
+    require("cwd" not in server, "antigravity: mcp_config.json must preserve project cwd")
+    require(not (out / "scripts").exists(), "antigravity: no self-updating launcher in the marketplace bundle")
+    for name in ("pyproject.toml", "uv.lock"):
+        require(
+            (out / "server" / name).read_bytes() == (PACKAGING / "templates" / "claude-runtime" / name).read_bytes(),
+            f"antigravity: server/{name} differs from the Claude locked runtime",
+        )
+
+
 def validate_claude_locked_runtime(out: Path, identity: dict) -> None:
     """The Claude bundle pins the exact public pair through server/pyproject.toml + uv.lock."""
     import tomllib
@@ -1290,6 +1342,8 @@ def validate_host(host: dict, config: dict, identity: dict) -> None:
             require(data.get("$schema") == PORTABLE_PLUGIN_SCHEMA, "hermes-plugin: manifest $schema invalid")
             require(data.get("name") == plugin_id, "hermes-plugin: manifest name invalid")
             require(not {"skills", "mcpServers"} & set(data), "hermes-plugin: manifest must not declare skills or mcpServers paths")
+        elif host["id"] == "antigravity":
+            validate_antigravity_manifest(out, data, plugin_id)
 
     mcp_config = host["mcp"]
     mcp_path = out / mcp_config["dest"]
@@ -1332,6 +1386,8 @@ def validate_host(host: dict, config: dict, identity: dict) -> None:
             validate_claude_locked_runtime(out, identity)
         if host["id"] == "hermes-plugin":
             validate_hermes_plugin_runtime(out, mcp_data, server, automation["mcpConsole"])
+        if host["id"] == "antigravity":
+            validate_antigravity_runtime(out, server, automation["mcpConsole"])
         if host["id"] == "codex":
             args = server.get("args", [])
             require(command == "bash" and args[:1] == ["-c"], "codex must execute the managed launcher bootstrap")

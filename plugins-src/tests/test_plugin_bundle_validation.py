@@ -260,6 +260,37 @@ def test_hermes_plugin_validator_rejects_an_ephemeral_or_redirected_server() -> 
             validator.validate_hermes_plugin_runtime(out, config, bad, "hwpx-automation-mcp")
 
 
+def test_antigravity_bundle_meets_the_marketplace_manifest_rules() -> None:
+    out = ROOT / "plugins/antigravity/hwpx-plugin"
+    manifest = json.loads((out / "plugin.json").read_text(encoding="utf-8"))
+    validator = _validator_module()
+    validator.validate_antigravity_manifest(out, manifest, "hwpx-plugin")
+    for bad in (
+        dict(manifest, displayName="HWPX Plugin"),
+        dict(manifest, logo=""),
+        dict(manifest, suggestedPrompts=["a", "b", "c", "d"]),
+    ):
+        with pytest.raises(SystemExit):
+            validator.validate_antigravity_manifest(out, bad, "hwpx-plugin")
+    assert (out / "skills/hwpx/SKILL.md").is_file()
+
+
+def test_antigravity_server_runs_the_locked_pair_without_updating_itself() -> None:
+    out = ROOT / "plugins/antigravity/hwpx-plugin"
+    config = json.loads((out / "mcp_config.json").read_text(encoding="utf-8"))
+    good = config["mcpServers"]["hwpx"]
+    validator = _validator_module()
+    validator.validate_antigravity_runtime(out, good, "hwpx-automation-mcp")
+    for bad in (
+        dict(good, args=["run", "--script", "${PLUGIN_ROOT}/scripts/hwpx_launch.py"]),
+        dict(good, env={**good["env"], "PLUGIN_DATA": "${PLUGIN_DATA}"}),
+        dict(good, env={**good["env"], "UV_INDEX_URL": "https://example.invalid"}),
+        dict(good, cwd="${PLUGIN_ROOT}"),
+    ):
+        with pytest.raises(SystemExit):
+            validator.validate_antigravity_runtime(out, bad, "hwpx-automation-mcp")
+
+
 def test_claude_locked_runtime_pins_a_pair_inside_the_install_window() -> None:
     import tomllib
 
@@ -389,7 +420,7 @@ def test_api_reference_requires_current_open_safety_stack() -> None:
 def test_developer_replay_kit_stays_in_the_repository_not_in_bundles() -> None:
     """No runtime or skill text reads these; they made up over half of three bundles (audit EFF-11)."""
     bundles = sorted((ROOT / "plugins").glob("*/hwpx*"))
-    assert len(bundles) == 5
+    assert len(bundles) == 6
 
     for bundle in bundles:
         skill_root = bundle / "skills" / "hwpx"
@@ -424,7 +455,7 @@ def test_claude_bundle_keeps_headroom_under_the_directory_file_limit() -> None:
 
 def test_generated_bundles_carry_toc_changelog_identity_and_exclude_internal_qa() -> None:
     bundles = sorted((ROOT / "plugins").glob("*/hwpx*"))
-    assert len(bundles) == 5
+    assert len(bundles) == 6
     for bundle in bundles:
         skill_root = bundle / "skills" / "hwpx"
         if not skill_root.exists():
@@ -888,7 +919,7 @@ def test_skill_start_check_routes_updates_per_host() -> None:
     readme = (ROOT / "README.md").read_text(encoding="utf-8")
     assert "HWPX_STACK_AUTO_UPDATE=0" in readme and "HWPX_STACK_CHANNEL=verified" in readme
     bundles = sorted([*ROOT.glob("plugins/*/hwpx-plugin/skills/hwpx/SKILL.md"), *ROOT.glob("plugins/hermes/hwpx/SKILL.md")])
-    assert len(bundles) == 5
+    assert len(bundles) == 6
     for bundle in bundles:
         assert "stackUpdate" in bundle.read_text(encoding="utf-8"), bundle
 

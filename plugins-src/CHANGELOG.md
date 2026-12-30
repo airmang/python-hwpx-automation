@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- Antigravity 전용 번들(`antigravity/hwpx-plugin`)을 더합니다. Antigravity Marketplace가 요구하는 표시 이름, 설명, 로고, README를 갖추고
+  `server/uv.lock`에 고정한 엔진만 씁니다. 스스로 새 엔진을 받지 않으며, 새 엔진은 플러그인 새 판으로만 들어옵니다.
 - 운영 계획서, 결과 보고서, 회의록, 신청서, 행사 안내문, 1쪽 요약 보고를 새로 만들 때 스킬이 모습을 한 번 묻습니다(기본형, 디자인형, 공공기관형,
   추천 표시). 이미 말했거나 형식이 정해진 공문, 받은 양식 채우기에는 묻지 않습니다. python-hwpx-automation의 `hwpx basic-document`를
   쓰며, 그 명령이 없는 판에서는 묻지 않고 전처럼 만듭니다.
