@@ -13,7 +13,7 @@ requires-python = "==3.12.*"
 # stays in the core pin because every host's install constraint spells the core that way.
 dependencies = [
     "python-hwpx-automation[mcp,preview]==8.3.4",
-    "python-hwpx[preview]==7.4.0",
+    "python-hwpx[preview]==7.5.0",
 ]
 
 # Not installed into the MCP server's environment (uv syncs only the default groups):

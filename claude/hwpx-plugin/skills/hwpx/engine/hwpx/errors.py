@@ -367,6 +367,7 @@ ERROR_CODE_DOMAINS = frozenset(
         "text",
         "toc",
         "track",
+        "write",
     }
 )
 
@@ -476,11 +477,17 @@ ERROR_CODES: dict[str, str] = {
     "table-cell-vertical-alignment-value": "칸 세로 정렬(vertical_alignment)이 TOP·CENTER·BOTTOM 중 하나가 아니다.",
     "table-alignment-value": "표 가로 정렬(alignment)이 LEFT·CENTER·RIGHT 중 하나가 아니거나 문서 머리 정보가 없다.",
     "table-page-split-value": "표가 쪽 경계에서 나뉘는 방식(page_split)이 TABLE·CELL·NONE 중 하나가 아니다.",
+    "write-only-base-type": "``WriteOnlyDocument(base)`` 에 HwpxDocument 가 아닌 것을 줬다.",
+    "write-only-row-type": "``WriteOnlyDocument.add_table`` 의 행이 칸의 목록이 아니다.",
+    "write-only-cell-type": "``WriteOnlyDocument.add_table`` 의 칸이 str 도 WriteOnlyCell 도 아니다.",
+    "write-only-cell-alignment": "``WriteOnlyCell.vertical_alignment`` 가 TOP·CENTER·BOTTOM 이 아니다.",
+    "write-only-row-size": "행의 칸이 표의 열 수와 맞지 않거나, 합친 칸이 표 밖으로 나가거나, 시작하는 칸이 없는 열이 있다.",
+    "write-only-definition-missing": "보고서가 쓰는 글자 모양·문단 모양·테두리 정의가 base 문서에 없다.",
     "table-header-rows-value": "제목 행 수가 0..행 수 밖이거나, 병합 칸이 제목 행 경계를 가로지르거나, 참/거짓 값이 bool 이 아니다.",
     "table-no-adjust-value": "noAdjust 값이 bool 이 아니다.",
     "table-border-value": "칸 테두리의 면·선 종류·굵기·색 지정이 잘못됐거나 문서 머리 정보가 없다.",
     "table-shading-value": "칸 배경색이 #RRGGBB 나 None 이 아니다.",
-    "table-column-width-value": "열 폭이 양의 int(HWPUNIT)가 아니거나 한/글이 그리는 최소 폭(칸 좌우 여백+283)보다 좁다.",
+    "table-column-width-value": "열 폭이 양의 int(HWPUNIT)가 아니거나 한/글이 그리는 최소 폭(칸 좌우 여백+283, 병합 칸만 걸친 열은 100)보다 좁다.",
     "table-row-height-value": "행 높이가 양의 int(HWPUNIT)가 아니다.",
     "table-rows-invalid": "옮기거나 복사할 행 번호(rows)가 표 밖이거나 이어지지 않았거나, 넣을 자리(to)가 0..행 수 밖이다.",
     "table-rows-merge-crossed": "병합 칸이 옮기거나 복사할 행 묶음의 위·아래 경계나 넣을 자리를 가로지른다.",

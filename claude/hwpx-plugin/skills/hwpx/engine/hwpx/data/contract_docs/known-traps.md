@@ -87,7 +87,7 @@
 | --- | --- | --- |
 | `hp:tbl/@numberingType` | 표 번호에서 빼기(장식용 표) | `table.numbering_type = "NONE"` |
 | `hp:sz/@width` | 표 너비 | `table.set_width(width)` (열 너비가 따라간다), 한 열은 `table.set_column_width(col, width)` |
-| 열 너비 | 열 너비 비율 | `table.set_column_widths(weights)` — **너비가 아니라 비율**이다. 표 너비는 그대로다 |
+| 열 너비 | 열 너비 비율 | `table.set_column_widths(weights)`는 비율로 나눈다. 열이 하한보다 좁으면 그만큼 표가 넓어진다. 만들기 전에 `doc.tables.check_column_widths(...)`로 확인한다 |
 | `hp:sz/@height` | 표·행 높이 | `table.set_row_heights([...])`, `table.set_row_height(row, height)` (HWPUNIT). `table.height`는 읽기 전용 |
 | `hp:pos/@treatAsChar` | 글자처럼 취급 | `table.treat_as_char = False` |
 | `hp:pos/@horzAlign` | 표 가운데 놓기 | 글자처럼 취급한 표(새 표의 기본)는 `table.alignment = "CENTER"`. 그렇지 않은 표는 `table.set_position(horizontal_alignment="CENTER")` |
@@ -121,6 +121,37 @@
 - **아직 공개 이름이 없는 것:** 각주 번호를 가리키는 상호 참조(`document.refs.add_cross_reference`는 개요 문단·책갈피·표만
   받는다), 캡션의 표·그림 자동 번호(`hp:autoNum`). 이런 것은 XML로 쓰고 이슈로 알려 달라.
 - 표에 없는 것을 XML로 고쳐야 한다면 고친 뒤 `paragraph.clear_layout_cache()`로 그 문단의 줄 배치 캐시를 지운다.
+
+## 고정 폭 표를 만들기 전에
+
+열 너비를 HWPUNIT으로 정했다면 표를 만들기 전에 총폭과 함께 확인한다. 아래 예는 첫 행의 앞 두 칸을 합친다.
+
+```python
+from hwpx import HwpxDocument
+
+doc = HwpxDocument.new()
+widths = (1600, 3000, 4400)
+check = doc.tables.check_column_widths(
+    3, width=9000, column_widths=widths, col_spans=((2, 1), (1, 1, 1))
+)
+if check.fits:
+    table = doc.add_table(2, 3, width=9000)
+    table.merge_cells("A1:B1")
+    table.set_column_widths(widths)
+```
+
+`minimum_widths`는 한 열짜리 칸이 요구하는 열별 하한이다. 병합 칸만 걸친 열은 100이다(한/글 2024에서 쟀다).
+`span_minimums`의 각 항목은 `(시작 열, 열 수, 최소 합계)`다. 시작 열은 0부터 세며, 병합 칸의 좌우 여백은
+합계에 한 번만 들어간다. 이 하한도 한/글 2024에서 잰 값이다. 여백을 바꿀 때는 양쪽 호출에 같은 `in_margins=hwpx.objects.CellMargins(...)`를 준다.
+
+`creation_width`는 새 표가 기본 여백으로 먼저 확보하는 총폭이다. `widths_preserved`는 병합 후
+`set_column_widths`까지 적용했을 때 요청한 총폭과 각 열의 너비가 유지되는지를 알려 준다.
+`column_widths`를 생략하면 총폭을 고르게 나눈 값으로 검사한다. 예를 들어 좌우 여백이 각각 1,000인
+3열 표는 총폭 5,000으로 만들어도 같은 열 너비를 다시 적용하면 6,849로 넓어진다.
+모든 행에서 같은 열 경계를 없애면 표에서 그 열이 사라진다.
+병합 칸은 합계가 하한에 못 미쳐도 그 너비로 저장될 수 있어서 `spans_fit`으로 따로 확인한다.
+두 조건을 모두 만족할 때 `fits`가 참이다. 검사는 너비를 재분배하지 않는다.
+칸별 여백, 세로 병합, 중첩 표, 글 배치와 한/글 화면에서 보이는 너비는 판정하지 않는다.
 
 ## 검증·오라클
 
@@ -182,7 +213,7 @@
   취급 그대로다. **칸을 채운 뒤에는 저장 전에 `doc.tables.fix_page_overflow(scope="edited")`를
   부른다.** 이번 편집으로 잘리게 된 본문 표만 골라 흐르게 고치고 고친 표를 돌려준다. 받은
   문서에서 이미 잘리던 표는 그대로 둔다(문서 전체를 고치려면 `scope` 없이 부른다).
-  `doc.save()`는 표를 바꾸지 않고 고친 구역의 잘릴 표를 경고한다(`table-taller-than-page`).
+  `doc.save()`와 `doc.to_bytes()`는 표를 바꾸지 않고 고친 구역의 잘릴 표를 경고한다(`table-taller-than-page`).
   채울 줄 알면 `doc.add_table(..., treat_as_char=False)`로 처음부터 흐르는 표로 만든다.
   흐르는 표의 쪽 경계 동작은 `table.page_split`이다(한/글 표 속성 → 쪽 경계에서).
   `"CELL"`(셀 단위로 나눔, 새 표의 기본)은 행 사이와 행 안의 줄 사이에서 나눈다.

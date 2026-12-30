@@ -987,6 +987,10 @@ class HwpxDocument(metaclass=_DocumentType):
     ) -> Picture:
         """Embed image data and place a picture object in a new paragraph.
 
+        To place one in a paragraph that is there already, a table cell's among them, register the image
+        with ``doc.media.add_image(data, "png")`` and give the item it returns to
+        ``paragraph.add_picture(item, width=...)``.
+
         With ``keep_aspect=True``, give a width or a height (HWPUNIT or mm) to scale a PNG, JPEG, GIF,
         BMP or TIFF by its pixel ratio. With neither, the width is 14400 HWPUNIT. Passing both dimensions,
         specifying a zero size or using an image with unreadable dimensions raises ``HwpxValueError``
@@ -1209,6 +1213,10 @@ class HwpxDocument(metaclass=_DocumentType):
         :class:`~hwpx.mutation_report.PreservationDowngradeError` before
         returning when the archive is not patch-grade; the byte return itself is
         unchanged. ``format="hwp"`` returns an HWP 5.0 file instead.
+
+        Like :meth:`save`, it changes no table and warns (``UserWarning``,
+        ``table-taller-than-page``) about one in an edited section that Hancom will cut at a
+        page end; ``doc.tables.fix_page_overflow(scope="edited")`` before the call lets it flow.
         """
 
         return _persistence.to_bytes(self, mode=mode, fallback=fallback, format=format)

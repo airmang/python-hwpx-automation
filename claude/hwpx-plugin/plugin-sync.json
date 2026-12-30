@@ -439,23 +439,23 @@
     },
     {
       "source": "packaging/templates/claude.plugin.json",
-      "sourceSha256": "303d175a0bda9552f80dec268ada963d834de2628c19ce5b301e81f91205ac6e",
+      "sourceSha256": "1451427f1423fb30a8dc999d4152d035607b81555b36fbbbede80affb42dd9ca",
       "dest": "plugins/claude/hwpx-plugin/.claude-plugin/plugin.json",
-      "destSha256": "303d175a0bda9552f80dec268ada963d834de2628c19ce5b301e81f91205ac6e",
+      "destSha256": "1451427f1423fb30a8dc999d4152d035607b81555b36fbbbede80affb42dd9ca",
       "transformed": false
     },
     {
       "source": "packaging/templates/claude-runtime/pyproject.toml",
-      "sourceSha256": "e01cfa8366616e6e8bc6762d34faeb22902be027e36d7a6c6bb0d47ab74f8a32",
+      "sourceSha256": "2a0e21517ae007102641d362b6dd38107614e3c8129dd80d4d225c535201eec8",
       "dest": "plugins/claude/hwpx-plugin/server/pyproject.toml",
-      "destSha256": "e01cfa8366616e6e8bc6762d34faeb22902be027e36d7a6c6bb0d47ab74f8a32",
+      "destSha256": "2a0e21517ae007102641d362b6dd38107614e3c8129dd80d4d225c535201eec8",
       "transformed": false
     },
     {
       "source": "packaging/templates/claude-runtime/uv.lock",
-      "sourceSha256": "8e6d9396d57011429e36e0ec63f9475f22ece4dce8f1bc6e67bc41094d518106",
+      "sourceSha256": "e0500c2afdb2dea043b6188a8009f4d2c9744e4cdf3e15a67a83ff9c175cd370",
       "dest": "plugins/claude/hwpx-plugin/server/uv.lock",
-      "destSha256": "8e6d9396d57011429e36e0ec63f9475f22ece4dce8f1bc6e67bc41094d518106",
+      "destSha256": "e0500c2afdb2dea043b6188a8009f4d2c9744e4cdf3e15a67a83ff9c175cd370",
       "transformed": false
     },
     {

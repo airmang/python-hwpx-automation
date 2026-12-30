@@ -4,6 +4,7 @@ from __future__ import annotations
 import argparse
 import re
 import sys
+import threading
 from collections import Counter
 from dataclasses import dataclass
 from functools import lru_cache
@@ -16,17 +17,19 @@ from ..document import HwpxDocument
 from ..opc.package import HwpxPackage
 from ..opc.relationships import is_linked_file, parse_manifest_relationships
 from ..opc.xml_utils import parse_untrusted_xml
-from ..oxml import load_schema, parse_header_xml, parse_section_xml
+from ..oxml import load_schema, parse_header_xml
+from ..oxml.parser import check_section_xml
 
 _DEFAULT_SCHEMA_DIR = Path(__file__).resolve().parent / "_schemas"
 
 #: The full OWPML schema (KS X 6101, ``DevDoc/OWPML SCHEMA``) bundled as ``owpml-*.xsd``.
 _OWPML_SCHEMAS = {"header": "owpml-header.xsd", "section": "owpml-body.xsd"}
 #: Hancom writes the 2011 namespaces; the schema declares the 2024 ones.
-_OWPML_NAMESPACES = tuple(
-    (f"http://www.hancom.co.kr/hwpml/2011/{name}".encode(), f"http://www.owpml.org/owpml/2024/{name}".encode())
+_OWPML_NAMESPACES = {
+    f"http://www.hancom.co.kr/hwpml/2011/{name}".encode(): f"http://www.owpml.org/owpml/2024/{name}".encode()
     for name in ("paragraph", "section", "core", "head", "master-page", "history")
-)
+}
+_OWPML_URI = re.compile(b"|".join(map(re.escape, _OWPML_NAMESPACES)))
 #: ``hp:secPr``'s children in the schema's order. Hancom writes ``grid`` before ``startNum``; a
 #: validator stops checking a parent at its first misplaced child, so the copy that is checked
 #: is put in this order first and the page, note and border settings after it get checked too.
@@ -301,6 +304,11 @@ def _deviation_signature(message: str) -> str:
     return f"{element}{'@' + attribute if attribute else ''}: {kind}"
 
 
+#: Held from a validation until its errors are read: the cached schema object keeps the errors of its
+#: last run, so two threads sharing it read each other's, or none (#1061).
+_OWPML_SCHEMA_LOCK = threading.Lock()
+
+
 @lru_cache(maxsize=None)
 def _owpml_schema(kind: str) -> etree.XMLSchema:
     return load_schema(_DEFAULT_SCHEMA_DIR / _OWPML_SCHEMAS[kind])
@@ -309,8 +317,9 @@ def _owpml_schema(kind: str) -> etree.XMLSchema:
 def _owpml_violations(payload: bytes, kind: str) -> list[tuple[str, int | None]]:
     """``(signature, line)`` of every full-schema violation of one part, known deviations included."""
 
-    for old, new in _OWPML_NAMESPACES:
-        payload = payload.replace(old, new)
+    # Each URI occurs in a typical section's root tag. Six successive replacements
+    # copied the entire section six times, including every table that followed it.
+    payload = _OWPML_URI.sub(lambda match: _OWPML_NAMESPACES[match[0]], payload)
     try:
         root = parse_untrusted_xml(payload, part_name=f"{kind} part")
     except (etree.XMLSyntaxError, ValueError):
@@ -324,8 +333,10 @@ def _owpml_violations(payload: bytes, kind: str) -> list[tuple[str, int | None]]
                 sec_pr.remove(child)  # comments and instructions go too; the schema check skips them anyway
             sec_pr.extend(ordered)
     schema = _owpml_schema(kind)
-    schema.validate(root)
-    return [(_deviation_signature(entry.message), getattr(entry, "line", None)) for entry in schema.error_log]
+    with _OWPML_SCHEMA_LOCK:
+        schema.validate(root)
+        errors = schema.error_log  # a copy: a later run does not change it
+    return [(_deviation_signature(entry.message), getattr(entry, "line", None)) for entry in errors]
 
 
 def _owpml_issues(part_name: str, payload: bytes, kind: str) -> list[ValidationIssue]:
@@ -474,7 +485,7 @@ def validate_document(
     for part_name, payload, is_header in _iter_parts(document):
         validated_parts.append(part_name)
         schema = header_schema if is_header else section_schema
-        validator = parse_header_xml if is_header else parse_section_xml
+        validator = parse_header_xml if is_header else check_section_xml
         if full_schema:
             try:
                 issues.extend(_owpml_issues(part_name, payload, "header" if is_header else "section"))

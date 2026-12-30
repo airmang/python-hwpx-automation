@@ -16,6 +16,7 @@ dict or set it held is the one it holds afterwards, with the items it had.
 
 from __future__ import annotations
 
+import threading
 import weakref
 from contextlib import contextmanager
 from random import Random
@@ -346,13 +347,17 @@ def _is_lxml(node: Any) -> bool:
 #: Every XML document made in this process and still alive (:func:`remember_document`), so that the
 #: document an element is in can be found from the element (:func:`_owner_document`).
 _LIVE_DOCUMENTS: "weakref.WeakSet[Any]" = weakref.WeakSet()
+#: Held to add to that set and to list it: a document made in another thread while it is listed
+#: raised ``RuntimeError: Set changed size during iteration`` out of an edit of an unrelated document (#1061).
+_LIVE_DOCUMENTS_LOCK = threading.RLock()
 _DOCUMENT_OF_ROOT: dict[int, Any] = {}
 
 
 def remember_document(document: Any) -> None:
     """Note an XML document of a :class:`~hwpx.document.HwpxDocument` (it does so when it is made)."""
 
-    _LIVE_DOCUMENTS.add(document)
+    with _LIVE_DOCUMENTS_LOCK:
+        _LIVE_DOCUMENTS.add(document)
 
 
 def _part_roots(document: Any) -> list[Any]:
@@ -369,7 +374,9 @@ def _owner_document(element: Any) -> Any:
     document = held() if held is not None else None
     if document is not None and any(part is root for part in _part_roots(document)):
         return document
-    for document in list(_LIVE_DOCUMENTS):
+    with _LIVE_DOCUMENTS_LOCK:
+        live = list(_LIVE_DOCUMENTS)
+    for document in live:
         if any(part is root for part in _part_roots(document)):
             _DOCUMENT_OF_ROOT[id(root)] = weakref.ref(document)
             return document
@@ -379,11 +386,16 @@ def _owner_document(element: Any) -> Any:
 
 class CallMark:
     """What one guarded call can reach, as it is when the call starts. Marks are kept in the order they
-    are taken and put back last first, so an element marked twice ends as it was the first time."""
+    are taken and put back last first, so an element marked twice ends as it was the first time.
 
-    __slots__ = ("_marks", "_deep", "_shallow", "_documents", "_packages", "_objects", "_kept")
+    *within*: the call changes no tree outside the objects it is handed and the elements above them, so
+    the roots of the parts and the lists of the header are not marked (:data:`hwpx._write_guard.WITHIN`).
+    Listing them costs a call on one cell more the more paragraphs and definitions the document has."""
 
-    def __init__(self) -> None:
+    __slots__ = ("_marks", "_deep", "_shallow", "_documents", "_packages", "_objects", "_kept", "_within")
+
+    def __init__(self, *, within: bool = False) -> None:
+        self._within = within
         self._kept: list[tuple[Any, dict[str, Any]]] = []
         self._objects: set[int] = set()
         self._marks: list[Any] = []
@@ -437,7 +449,12 @@ class CallMark:
             element = getattr(part, "element", None)
             if element is None:
                 continue
-            self.shallow(element)
+            if self._within and getattr(part, "_unattached_properties", None) is None:
+                self._shallow.add(id(element))  # left out here and when what is above an object is marked
+                continue
+            self.shallow(element)  # a section whose settings are not in it yet takes them on any write
+        if self._within:
+            return
         for header in getattr(root, "_headers", ()) or ():
             for child in header.element:
                 self.shallow(child)

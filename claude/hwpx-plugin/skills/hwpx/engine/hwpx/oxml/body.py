@@ -914,12 +914,23 @@ def parse_comment_element(node: etree._Element) -> CommentElement:
     return CommentElement(kind="comment", text=node.text)
 
 
+#: The names :func:`parse_preserved_element` has a model for; everything else is a ``GenericElement``.
+_PRESERVED_WITH_A_MODEL = INLINE_OBJECT_NAMES | {
+    "linesegarray", "lineseg", "transMatrix", "scaMatrix", "rotMatrix", "edit", "comboBox", "listItem",
+    "compose", "dutmal", "parameters", "parameterset", "label",
+}
+
+
 def parse_preserved_element(node: etree._Element) -> PreservedElement:
     if not isinstance(node.tag, str):
         # Comment / processing-instruction node: ``local_name`` would return ""
         # and ``GenericElement`` cannot round-trip a callable tag.
         return parse_comment_element(node)
     name = local_name(node)
+    if name not in _PRESERVED_WITH_A_MODEL:
+        return GenericElement(
+            name, node.tag, dict(node.attrib), [parse_preserved_element(child) for child in node], node.text
+        )
     if name == "linesegarray":
         return parse_line_seg_array_element(node)
     if name == "lineseg":
@@ -940,20 +951,11 @@ def parse_preserved_element(node: etree._Element) -> PreservedElement:
         return parse_parameter_list_element(node)
     if name == "label":
         return parse_label_element(node)
-    if name in INLINE_OBJECT_NAMES:
-        # 실코퍼스 실측(cycle-6.3 트레인⑫): hp:container(등)가 최상위
-        # run 자식일 땐 InlineObject로 뜨지만, 그 컨테이너 *안에* 중첩된
-        # 개체(pic/line/rect 등, reader_writer__SimpleContainer.hwpx)는
-        # 이 함수로 재귀해 GenericElement로 강등돼 있었다 — 중첩 깊이와
-        # 무관하게 같은 타입으로 뜨도록 통일한다.
-        return parse_inline_object_element(node)
-    return GenericElement(
-        name=name,
-        tag=node.tag,
-        attributes={key: value for key, value in node.attrib.items()},
-        children=[parse_preserved_element(child) for child in node],
-        text=node.text if node.text is not None else None,
-    )
+    # INLINE_OBJECT_NAMES. 실코퍼스 실측(cycle-6.3 트레인⑫): hp:container(등)가 최상위 run 자식일 땐
+    # InlineObject로 뜨지만, 그 컨테이너 *안에* 중첩된 개체(pic/line/rect 등,
+    # reader_writer__SimpleContainer.hwpx)는 이 함수로 재귀해 GenericElement로 강등돼 있었다 — 중첩
+    # 깊이와 무관하게 같은 타입으로 뜨도록 통일한다.
+    return parse_inline_object_element(node)
 
 
 def _parse_text_markup(node: etree._Element) -> InlineMark:
@@ -1004,6 +1006,19 @@ def parse_table_element(node: etree._Element) -> Table:
     )
 
 
+def _check_table_children(node: etree._Element) -> None:
+    """Follow parse_preserved_element in order, without copying generic cell XML.
+
+    A generic element just holds its attributes, text and children. A specialised
+    reader owns its whole subtree, including which children it interprets.
+    """
+    for child in node:
+        if not isinstance(child.tag, str) or local_name(child) in _PRESERVED_WITH_A_MODEL:
+            parse_preserved_element(child)
+        elif len(child):
+            _check_table_children(child)
+
+
 _LABEL_INT_ATTRS = (
     "topmargin", "leftmargin", "boxwidth", "boxlength", "boxmarginhor",
     "boxmarginver", "labelcols", "labelrows", "pagewidth", "pageheight",
@@ -1022,6 +1037,10 @@ def parse_tab_element(node: etree._Element) -> Tab:
 
 
 def parse_run_element(node: etree._Element) -> Run:
+    return _read_run(node, check_only=False)
+
+
+def _read_run(node: etree._Element, *, check_only: bool) -> Run:
     attributes = {key: value for key, value in node.attrib.items()}
     char_pr_id_ref = parse_int(attributes.pop("charPrIDRef", None))
 
@@ -1046,6 +1065,9 @@ def parse_run_element(node: etree._Element) -> Run:
             run.tabs.append(tab)
             run.content.append(tab)
         elif name == "tbl":
+            if check_only:
+                _check_table_children(child)
+                continue
             table = parse_table_element(child)
             run.tables.append(table)
             run.content.append(table)
@@ -1070,6 +1092,10 @@ def parse_run_element(node: etree._Element) -> Run:
 
 
 def parse_paragraph_element(node: etree._Element) -> Paragraph:
+    return _read_paragraph(node, check_only=False)
+
+
+def _read_paragraph(node: etree._Element, *, check_only: bool) -> Paragraph:
     attributes = {key: value for key, value in node.attrib.items()}
 
     paragraph = Paragraph(
@@ -1085,7 +1111,7 @@ def parse_paragraph_element(node: etree._Element) -> Paragraph:
 
     for child in node:
         if local_name(child) == "run":
-            run = parse_run_element(child)
+            run = _read_run(child, check_only=check_only)
             paragraph.runs.append(run)
             paragraph.content.append(run)
         else:
@@ -1094,6 +1120,19 @@ def parse_paragraph_element(node: etree._Element) -> Paragraph:
             paragraph.content.append(element)
 
     return paragraph
+
+
+def check_section_element(node: etree._Element) -> None:
+    """Read *node* as :func:`parse_section_element` does, for the errors only.
+
+    Each paragraph's model is dropped as soon as it is made. Its tables are
+    checked in place so the model never holds another copy of all their cells."""
+
+    for child in node:
+        if local_name(child) == "p":
+            _read_paragraph(child, check_only=True)
+        else:
+            parse_preserved_element(child)
 
 
 def parse_section_element(node: etree._Element) -> Section:

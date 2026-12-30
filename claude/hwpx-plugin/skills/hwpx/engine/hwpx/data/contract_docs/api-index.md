@@ -123,6 +123,7 @@
 - `doc.tables.__iter__()`
 - `doc.tables.__len__()`
 - `doc.tables.all` (읽기) → `tuple[Table, ...]` — 본문 문단에 바로 놓인 표를 문서 순서로.
+- `doc.tables.check_column_widths(cols, *, width, column_widths=..., in_margins=..., col_spans=...)` → `TableWidthCheck` — 표를 만들기 전에 열마다 필요한 최소 너비와 병합 칸의 합산 조건을 확인한다.
 - `doc.tables.delete_columns(table, cols)` — 열을 지우고 그 폭을 남은 열에 나눈다. 모든 열은 지울 수 없다.
 - `doc.tables.delete_rows(table, rows)` — 행을 지운다. 모든 행은 지울 수 없다(표 삭제를 쓴다).
 - `doc.tables.fix_page_overflow(*, scope=...)` → `tuple[Table, ...]` — 한/글이 쪽 끝에서 잘라 그릴 본문 표를 쪽을 넘어 흐르게 고치고, 고친 표를 돌려준다.
@@ -523,7 +524,7 @@ Lightweight wrapper around an `<hp:p>` element.
 - `Paragraph.add_line(start_x=..., start_y=..., end_x=..., end_y=..., *, line_color=..., line_width_mm=..., treat_as_char=..., run_attributes=..., char_pr_id_ref=...)` → `Shape` — Insert a spec-compliant `<hp:line>` drawing shape.
 - `Paragraph.add_number_restart(*, number=..., kind=..., run_attributes=..., char_pr_id_ref=...)` → `NumberRestart` — Insert `<hp:ctrl><hp:newNum num="..." numType="..."/></hp:ctrl>` and return it as the `hwpx.objects.NumberRestart` `doc.page.number_restarts` reads.
 - `Paragraph.add_page_hiding(*, header=..., footer=..., master_page=..., border=..., fill=..., page_num=..., run_attributes=..., char_pr_id_ref=...)` → `PageHiding` — Insert `<hp:ctrl><hp:pageHiding .../></hp:ctrl>` and return it as the `hwpx.objects.PageHiding` `doc.page.page_hidings` reads.
-- `Paragraph.add_picture(item_id, *, width=..., height=..., keep_aspect=..., alignment=..., treat_as_char=..., pos_overrides=..., text_wrap=..., brightness=..., contrast=..., effect=..., alpha=..., line_color=..., line_width_mm=..., crop=..., shadow=..., glow=..., soft_edge=..., reflection=..., run_attributes=..., char_pr_id_ref=...)` → `Picture` — Insert a corpus-shaped `<hp:pic>` showing the embedded image *item_id* (the `hwpx.objects.BinaryItem` `doc.media.add_image` returns, or its id).
+- `Paragraph.add_picture(item_id, *, width=..., height=..., keep_aspect=..., alignment=..., treat_as_char=..., pos_overrides=..., text_wrap=..., brightness=..., contrast=..., effect=..., alpha=..., line_color=..., line_width_mm=..., crop=..., shadow=..., glow=..., soft_edge=..., reflection=..., run_attributes=..., char_pr_id_ref=...)` → `Picture` — Insert a corpus-shaped `<hp:pic>` showing the embedded image *item_id* (the `hwpx.objects.BinaryItem` `doc.media.add_image` returns, or its id) at the end of this paragra…
 - `Paragraph.add_rectangle(width=..., height=..., *, ratio=..., line_color=..., line_width_mm=..., fill_color=..., treat_as_char=..., run_attributes=..., char_pr_id_ref=..., original_size=...)` → `Shape` — Insert a spec-compliant `<hp:rect>` drawing shape.
 - `Paragraph.add_run(text=..., *, char_pr_id_ref=..., bold=..., italic=..., underline=..., color=..., font=..., size=..., highlight=..., strike=..., attributes=..., expand_special_characters=..., tab_widths=...)` → `Run` — Append a new run to the paragraph and return its wrapper.
 - `Paragraph.add_table(rows, cols, *, width=..., height=..., border_fill_id_ref=..., run_attributes=..., char_pr_id_ref=..., in_margins=..., treat_as_char=..., page_split=..., header_rows=...)` → `Table` — Add a *rows* x *cols* table at the end of this paragraph and return it.
@@ -832,7 +833,7 @@ A table cell (`<hp:tc>`). Set it through the names below, not through `.element`
 - `TableCell.set_margins(*, left=..., right=..., top=..., bottom=...)` → `CellMargins` — Give this cell its own inner margins and return them.
 - `TableCell.set_size(width=..., height=...)` — Set the cell's width and/or height in HWPUNIT (`hp:cellSz`); an argument left `None` is not changed.
 - `TableCell.set_span(row_span, col_span)` — Write the cell's `hp:cellSpan` (values below 1 become 1). This writes the span alone: to merge cells use `table.merge_cells(...)`, which also takes care of the cells that…
-- `TableCell.set_text(value, *, preserve_format=..., split_paragraphs=...)` — Replace the cell's text. The same text changes nothing. `split_paragraphs=True` makes each line (`" "`) a paragraph of the cell;
+- `TableCell.set_text(value, *, preserve_format=..., split_paragraphs=...)` — Replace the cell's text. The same text changes nothing. A line break (`"\n"`, `"\r\n"` or `"\r"`) is written as an `hp:lineBreak`;
 - `TableCell.span` (읽기) → `tuple[int, int]` — `(row_span, col_span)` of the cell (`hp:cellSpan`); `(1, 1)` when the cell has none.
 - `TableCell.tables` (읽기) → `tuple[Table, ...]` — The tables nested inside this cell, in order.
 - `TableCell.text` (읽기·쓰기) → `str` — The text of the cell: its paragraphs joined with `" "`. Assigning replaces it (the same as `set_text(value)`).
@@ -1556,6 +1557,15 @@ A live view over one table of contents (`<hp:fieldBegin type="TABLEOFCONTENTS">`
 - `TableOfContents.title` (읽기) → `str` — The title shown above the entries.
 - `TableOfContents.to_dict()` → `dict[str, Any]` — This value as a plain `dict`, for JSON output.
 
+### `hwpx.objects.TableWidthCheck`
+
+Width limits and verdict for a proposed table grid, in HWPUNIT.
+
+필드: `creation_width`, `minimum_widths`, `span_minimums`, `widths_preserved`, `spans_fit`
+
+- `TableWidthCheck.fits` (읽기) → `bool` — Whether the grid is preserved and every merged cell has enough width.
+- `TableWidthCheck.to_dict()` → `dict[str, Any]` — This value as a plain `dict`, for JSON output.
+
 ### `hwpx.objects.TextBlock`
 
 One body or table-cell paragraph with its stable id.
@@ -2026,6 +2036,26 @@ Saving could not write the target file: no permission (read-only, or open in ano
 ### `hwpx.errors.UnknownNameWarning`
 
 A value was assigned to a name a paragraph, run, table, cell or object does not have.
+
+### 모듈 `hwpx.write_only`
+
+### `hwpx.write_only.WriteOnlyCell`
+
+One cell of `WriteOnlyDocument.add_table` that is more than its text.
+
+필드: `text`, `char_pr_id_ref`, `para_pr_id_ref`, `border_fill_id_ref`, `col_span`, `row_span`, `vertical_alignment`
+
+### `hwpx.write_only.WriteOnlyDocument`
+
+A document that is only added to and saved (see `hwpx.write_only`).
+
+- `WriteOnlyDocument.__init__(base=...)`
+- `WriteOnlyDocument.add_heading(text=..., level=..., *, page_break=...)` — Add a heading of outline *level* 1 to 10, as `HwpxDocument.add_heading` does.
+- `WriteOnlyDocument.add_paragraph(text=..., *, style=..., para_pr_id_ref=..., char_pr_id_ref=..., page_break=...)` — Add a paragraph: `HwpxDocument.add_paragraph` with `inherit_style=False`. `"\t"` and `"\n"` become a tab and a line break. *page_break* starts it on a new page.
+- `WriteOnlyDocument.add_table(rows, *, column_widths=..., width=..., header_rows=..., border_fill_id_ref=..., treat_as_char=..., page_split=...)` — Add a table of *rows*, each a sequence of `str` or `WriteOnlyCell`. *rows* may be a generator: it is read once. When it raises, or a row does not fit, nothing is added.
+- `WriteOnlyDocument.base` (읽기) → `HwpxDocument` — The ordinary document that gives the styles, the page and what comes before the report. Do not remove a definition the report uses: the save is refused then.
+- `WriteOnlyDocument.save(target)` — Write the HWPX file to *target*, a path or a binary stream. A file already at the path is replaced only once the new one passed its checks.
+- `WriteOnlyDocument.to_bytes()` → `bytes` — The HWPX file as bytes, checked as `HwpxDocument.to_bytes` checks its own.
 
 ### 모듈 `hwpx.body_patch`
 
