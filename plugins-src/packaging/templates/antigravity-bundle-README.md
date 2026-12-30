@@ -22,8 +22,7 @@ API key or sign-in is needed.
 
 - `skills/hwpx/` — the `hwpx` skill: instructions, references, example scripts and small helper scripts.
 - `mcp_config.json` — one local MCP server named `hwpx`, over stdio.
-- `scripts/hwpx_launch.py` — the launcher that starts that server.
-- `server/` — a `pyproject.toml` and `uv.lock` that pin, with hashes, the engine versions this plugin was verified with.
+- `server/` — a `pyproject.toml` and `uv.lock` that pin, with hashes, every package the server runs on.
 
 The plugin installs no hooks and changes no Antigravity settings.
 
@@ -32,13 +31,10 @@ The plugin installs no hooks and changes no Antigravity settings.
 The server runs on your computer only, with your user's permissions, and reads and writes the files you ask it to work
 on. When a tool changes an existing file it first keeps a backup copy next to it.
 
-On the first start `uv` downloads `python-hwpx`, `python-hwpx-automation` and their dependencies from the Python
-Package Index, and its managed Python 3.12 build if none is installed. The launcher uses the newest release inside the
-same major versions as the pair in `server/pyproject.toml`; at most once a day a background job downloads a newer one
-for the next start. Two environment variables change that:
-
-- `HWPX_STACK_AUTO_UPDATE=0` turns the background job off.
-- `HWPX_STACK_CHANNEL=verified` runs exactly the pair locked in `server/uv.lock`.
+On the first start `uv` downloads the packages locked in `server/uv.lock` (`python-hwpx`, `python-hwpx-automation` and
+their dependencies) from the Python Package Index, checks each against its hash, and installs them into the plugin's own
+data directory. If no Python 3.12 is installed, `uv` also downloads its managed build. Later starts need no network.
+The plugin does not update itself: a newer engine arrives only with a new version of the plugin.
 
 The read tools `hwpx_to_markdown`, `hwpx_to_html` and `hwpx_extract_json` accept a `url` and fetch that one `.hwpx`
 file (public addresses only by default).

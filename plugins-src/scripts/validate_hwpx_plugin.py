@@ -1020,15 +1020,23 @@ def validate_antigravity_manifest(out: Path, data: dict, plugin_id: str) -> None
     require_file(out / "README.md")
 
 
-def validate_antigravity_runtime(out: Path, server: dict) -> None:
-    """The same launcher and pins as the Claude bundle, under Antigravity's path variables."""
-    require(server.get("command") == "uv", "antigravity: mcp_config.json must start the launcher with uv")
+def validate_antigravity_runtime(out: Path, server: dict, console: str) -> None:
+    """The marketplace edition runs the locked pair and never updates itself.
+
+    A submitter commits to no silent installs, so the self-refreshing launcher of the
+    Claude bundle stays out of this one.
+    """
+    require(server.get("command") == "uv", "antigravity: mcp_config.json must start the locked runtime with uv")
     require(
-        server.get("args") == ["run", "--script", "${PLUGIN_ROOT}/scripts/" + CLAUDE_LAUNCHER],
-        "antigravity: mcp_config.json must run the bundle launcher",
+        server.get("args") == ["run", "--frozen", "--project", "${PLUGIN_ROOT}/server", console],
+        "antigravity: mcp_config.json must run the canonical console from the locked server project",
     )
-    env = server.get("env", {})
-    require("CLAUDE_" not in json.dumps(server), "antigravity: mcp_config.json uses a Claude path variable")
+    env = dict(server.get("env", {}))
+    require(
+        env.pop("UV_PROJECT_ENVIRONMENT", None) == "${PLUGIN_DATA}/runtime",
+        "antigravity: the runtime environment must live in the plugin data directory",
+    )
+    require(env.get("HWPX_NO_UPDATE_CHECK") == "1", "antigravity: the server must not check for updates")
     # agy sets PLUGIN_DATA for every plugin server; naming it here fails `agy plugin validate --strict`.
     require("PLUGIN_DATA" not in env, "antigravity: mcp_config.json must not set PLUGIN_DATA")
     redirects = [
@@ -1037,6 +1045,7 @@ def validate_antigravity_runtime(out: Path, server: dict) -> None:
     ]
     require(not redirects, f"antigravity: mcp_config.json env must not redirect the package index: {redirects}")
     require("cwd" not in server, "antigravity: mcp_config.json must preserve project cwd")
+    require(not (out / "scripts").exists(), "antigravity: no self-updating launcher in the marketplace bundle")
     for name in ("pyproject.toml", "uv.lock"):
         require(
             (out / "server" / name).read_bytes() == (PACKAGING / "templates" / "claude-runtime" / name).read_bytes(),
@@ -1378,7 +1387,7 @@ def validate_host(host: dict, config: dict, identity: dict) -> None:
         if host["id"] == "hermes-plugin":
             validate_hermes_plugin_runtime(out, mcp_data, server, automation["mcpConsole"])
         if host["id"] == "antigravity":
-            validate_antigravity_runtime(out, server)
+            validate_antigravity_runtime(out, server, automation["mcpConsole"])
         if host["id"] == "codex":
             args = server.get("args", [])
             require(command == "bash" and args[:1] == ["-c"], "codex must execute the managed launcher bootstrap")
