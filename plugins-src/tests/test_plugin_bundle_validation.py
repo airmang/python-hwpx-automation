@@ -280,6 +280,7 @@ def test_antigravity_server_uses_its_own_path_variables() -> None:
     validator.validate_antigravity_runtime(out, good)
     for bad in (
         dict(good, args=["run", "--script", "${CLAUDE_PLUGIN_ROOT}/scripts/hwpx_launch.py"]),
+        dict(good, env={**good["env"], "PLUGIN_DATA": "${PLUGIN_DATA}"}),
         dict(good, env={**good["env"], "UV_INDEX_URL": "https://example.invalid"}),
         dict(good, cwd="${PLUGIN_ROOT}"),
     ):
