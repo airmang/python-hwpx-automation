@@ -1,0 +1,27 @@
+{
+  "$schema": "https://antigravity.google/schemas/v1/plugin.json",
+  "name": "hwpx-plugin",
+  "displayName": "HWPX Documents",
+  "version": "8.3.4",
+  "description": "Read, edit, fill in and create Korean Hangul documents (.hwpx) on your own computer, and read .hwp files, without Hancom Office.",
+  "logo": "assets/logo.svg",
+  "suggestedPrompts": [
+    "이 한글 양식의 빈 칸을 채워 줘. 표 모양과 글꼴은 그대로 두고 빠진 칸도 알려 줘.",
+    "이 회의 메모를 공문 보고서 모양의 한/글 문서로 만들어 줘.",
+    "Summarize this .hwp file and list the tables it contains."
+  ],
+  "author": {
+    "name": "Kohkyuhyun",
+    "url": "https://github.com/airmang"
+  },
+  "homepage": "https://github.com/airmang/python-hwpx-automation",
+  "repository": "https://github.com/airmang/python-hwpx-automation",
+  "license": "Apache-2.0",
+  "keywords": [
+    "hwpx",
+    "hwp",
+    "hangul",
+    "korean-documents",
+    "document-automation"
+  ]
+}

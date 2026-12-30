@@ -1,0 +1,18 @@
+{
+  "mcpServers": {
+    "hwpx": {
+      "command": "uv",
+      "args": [
+        "run",
+        "--script",
+        "${PLUGIN_ROOT}/scripts/hwpx_launch.py"
+      ],
+      "env": {
+        "HWPX_PLUGIN_ROOT": "${PLUGIN_ROOT}",
+        "PLUGIN_DATA": "${PLUGIN_DATA}",
+        "HWPX_AUTOMATION_AUTOBACKUP": "1",
+        "HWPX_SKILL_VERSION": "8.3.4"
+      }
+    }
+  }
+}

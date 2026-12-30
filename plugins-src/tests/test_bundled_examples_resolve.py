@@ -27,7 +27,7 @@ def test_every_canonical_and_host_bundle_import_resolves_installed_stack() -> No
     roots = validator._skill_roots()
     sources, fence_count, json_fence_count = validator._all_sources()
 
-    assert len(roots) == 6
+    assert len(roots) == 7
     assert roots[0] == ROOT
     assert all(path != ROOT for path in roots[1:])
     assert fence_count >= 5 * 19
