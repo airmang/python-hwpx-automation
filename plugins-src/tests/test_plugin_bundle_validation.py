@@ -275,20 +275,20 @@ def test_antigravity_bundle_meets_the_marketplace_manifest_rules() -> None:
     assert (out / "skills/hwpx/SKILL.md").is_file()
 
 
-def test_antigravity_server_uses_its_own_path_variables() -> None:
+def test_antigravity_server_runs_the_locked_pair_without_updating_itself() -> None:
     out = ROOT / "plugins/antigravity/hwpx-plugin"
     config = json.loads((out / "mcp_config.json").read_text(encoding="utf-8"))
     good = config["mcpServers"]["hwpx"]
     validator = _validator_module()
-    validator.validate_antigravity_runtime(out, good)
+    validator.validate_antigravity_runtime(out, good, "hwpx-automation-mcp")
     for bad in (
-        dict(good, args=["run", "--script", "${CLAUDE_PLUGIN_ROOT}/scripts/hwpx_launch.py"]),
+        dict(good, args=["run", "--script", "${PLUGIN_ROOT}/scripts/hwpx_launch.py"]),
         dict(good, env={**good["env"], "PLUGIN_DATA": "${PLUGIN_DATA}"}),
         dict(good, env={**good["env"], "UV_INDEX_URL": "https://example.invalid"}),
         dict(good, cwd="${PLUGIN_ROOT}"),
     ):
         with pytest.raises(SystemExit):
-            validator.validate_antigravity_runtime(out, bad)
+            validator.validate_antigravity_runtime(out, bad, "hwpx-automation-mcp")
 
 
 def test_claude_locked_runtime_pins_a_pair_inside_the_install_window() -> None:
