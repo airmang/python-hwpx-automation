@@ -1029,7 +1029,8 @@ def validate_antigravity_runtime(out: Path, server: dict) -> None:
     )
     env = server.get("env", {})
     require("CLAUDE_" not in json.dumps(server), "antigravity: mcp_config.json uses a Claude path variable")
-    require(env.get("PLUGIN_DATA") == "${PLUGIN_DATA}", "antigravity: launcher state must live in the plugin data directory")
+    # agy sets PLUGIN_DATA for every plugin server; naming it here fails `agy plugin validate --strict`.
+    require("PLUGIN_DATA" not in env, "antigravity: mcp_config.json must not set PLUGIN_DATA")
     redirects = [
         key for key in env
         if key.startswith(("UV_", "PIP_", "NPM_", "PYPI_")) or "INDEX" in key or "REGISTRY" in key
