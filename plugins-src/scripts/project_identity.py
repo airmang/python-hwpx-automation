@@ -185,6 +185,8 @@ JSON_TEMPLATES: list[tuple[str, str, Callable[[dict[str, Any]], str]]] = [
     ("openclaw.plugin.json", "/version", lambda c: c["plugin"]),
     ("hermes-plugin.plugin.json", "/version", lambda c: c["plugin"]),
     ("hermes-plugin.mcp.json", "/mcpServers/hwpx/env/HWPX_SKILL_VERSION", lambda c: c["plugin"]),
+    ("antigravity.plugin.json", "/version", lambda c: c["plugin"]),
+    ("antigravity.mcp.json", "/mcpServers/hwpx/env/HWPX_SKILL_VERSION", lambda c: c["plugin"]),
 ]
 
 # Install catalogues at the repository root, so that the repository address alone
