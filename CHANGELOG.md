@@ -34,6 +34,12 @@
   모자라면 글자를 9pt까지 줄인다. 다섯 열 이하는 전과 같다.
 - 디자인 보고서의 본문은 글자 단위가 아니라 낱말 단위로 줄을 바꾼다. 표 칸은 전과 같다.
 
+### Fixed
+
+- `apply_document_commands`: 표 칸 문단(중첩 표의 칸도)에 `set`으로 `alignment`, `lineSpacingPercent`, `keepWithNext`,
+  `breakBefore`를 주면 `not_found`(`paragraph is detached`)로 거부되던 것을 고쳤다(#401, yimsemin 님 제보). 본문 문단 번호로
+  바꿔 넘기던 것을 문단 객체 그대로 python-hwpx에 넘긴다. 지정한 문단만 바뀐다.
+
 ## [8.3.4] - 2026-12-27
 
 ### Fixed

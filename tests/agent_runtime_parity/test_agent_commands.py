@@ -1353,3 +1353,37 @@ def test_copy_footnote_refreshes_real_corpus_instid(tmp_path: Path) -> None:
         entry["attribute"] == "instid" and entry["old"] == "777" and entry["new"] != "777"
         for entry in generated
     ), f"instid 재발급이 identity map에 없다: {generated}"
+
+
+def _cell_paragraph_fixture(path: Path) -> None:
+    doc = HwpxDocument.new()
+    doc.add_paragraph("본문 문단")
+    table = doc.add_table(2, 2)
+    table.cell(0, 0).text = "칸 문단"
+    table.cell(0, 1).text = "다른 칸"
+    nested = table.cell(1, 0).paragraphs[0].add_table(1, 1)
+    nested.cell(0, 0).text = "중첩 표 칸 문단"
+    doc.save(path)
+
+
+@pytest.mark.parametrize("text", ["칸 문단", "중첩 표 칸 문단", "본문 문단"])
+def test_paragraph_format_set_reaches_table_cell_paragraphs(tmp_path: Path, text: str) -> None:
+    # #401: a cell paragraph (nested too) was refused as "paragraph is detached"
+    source = tmp_path / "cells.hwpx"
+    output = tmp_path / "output.hwpx"
+    _cell_paragraph_fixture(source)
+    with HwpxAgentDocument.open(source) as agent:
+        before = {r.path: dict(r.summary) for r in agent.records if r.kind == "paragraph"}
+    target = next(path for path, summary in before.items() if summary["text"] == text)
+    changed = {"alignment": "CENTER", "lineSpacingPercent": 200, "keepWithNext": True, "breakBefore": True}
+
+    result = apply_document_commands(
+        _batch(source, output, [{"commandId": "c1", "op": "set", "path": target, "properties": changed}])
+    )
+
+    assert result.ok, result.to_dict()
+    with HwpxAgentDocument.open(output) as agent:
+        after = {r.path: dict(r.summary) for r in agent.records if r.kind == "paragraph"}
+    assert after.keys() == before.keys()
+    for path, summary in after.items():
+        assert summary == ({**before[path], **changed} if path == target else before[path]), path

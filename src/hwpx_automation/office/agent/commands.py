@@ -891,13 +891,6 @@ def _table_caption(table: Any, value: str) -> None:
     table.mark_dirty()
 
 
-def _global_paragraph_index(document: HwpxDocument, paragraph: Any) -> int:
-    try:
-        return document.paragraphs.index(paragraph)  # paragraph objects are equal per element
-    except ValueError:
-        raise AgentContractError("not_found", "paragraph is detached") from None
-
-
 def _style_id(document: HwpxDocument, value: str) -> str:
     if value in document.styles:
         return value
@@ -979,9 +972,16 @@ def _apply_set_paragraph(document: HwpxDocument, native: Any, properties: Mappin
     if "breakBefore" in properties:
         format_kwargs["page_break_before"] = properties["breakBefore"]
     if format_kwargs:
-        document.styles.apply_paragraph_format(
-            paragraph=_global_paragraph_index(document, native), **format_kwargs
-        )
+        # The paragraph object itself, not its index in document.paragraphs: that
+        # list holds body paragraphs only, so a table-cell paragraph (nested too)
+        # was refused as detached (#401). python-hwpx takes any paragraph of the
+        # document and refuses one that is not in it.
+        try:
+            document.styles.apply_paragraph_format(paragraph=native, **format_kwargs)
+        except ValueError as exc:  # python-hwpx's HwpxValueError
+            if getattr(exc, "code", None) == "paragraph-not-in-document":
+                raise AgentContractError("not_found", "paragraph is detached") from exc
+            raise
 
 
 _FONT_LANGS = ("HANGUL", "LATIN", "HANJA", "JAPANESE", "OTHER", "SYMBOL", "USER")
