@@ -5,6 +5,7 @@ import hashlib
 import importlib.util
 import json
 import re
+import sys
 import zipfile
 from pathlib import Path
 
@@ -273,3 +274,98 @@ def test_portal_preflight_wants_english_base_listing_and_no_skills_field(tmp_pat
     problems = portal.check(str(bad))
     assert any("must be English" in p for p in problems)
     assert any("must not declare skills" in p for p in problems)
+
+
+def _directory_skill(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    lock = _fake_lock(tmp_path, monkeypatch)
+    build.build(lock)
+    plugin = build.DIST / f"{build.load_json(build.SOURCES)['pluginName']}-plugin"
+    return build.assemble_directory_plugin(plugin, lock, "https://example.org/mcp") / "skills" / "hwpx"
+
+
+def _bootstrap(skill: Path):
+    spec = importlib.util.spec_from_file_location("chatgpt_bootstrap", skill / "scripts" / "bootstrap.py")
+    module = importlib.util.module_from_spec(spec)
+    assert spec.loader is not None
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_directory_edition_ships_engine_source_instead_of_wheels(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The portal's skill scan ended in "Activity task failed" on the edition that carried wheels."""
+    skill = _directory_skill(tmp_path, monkeypatch)
+    names = {p.relative_to(skill).as_posix() for p in skill.rglob("*") if p.is_file()}
+    assert not [n for n in names if n.startswith(("wheels/", "agents/")) or n.endswith(".whl")]
+    assert "PyPI" not in (skill / "SKILL.md").read_text(encoding="utf-8")
+    assert "`engine/`" in (skill / "THIRD_PARTY_NOTICES.md").read_text(encoding="utf-8")
+
+
+def test_engine_keeps_only_files_the_public_api_can_reach(tmp_path: Path) -> None:
+    files = {
+        "hwpx/__init__.py": "_LAZY = {'Doc': 'hwpx.doc'}\n",
+        "hwpx/doc.py": "def f():\n    from . import late\n",
+        "hwpx/late.py": "",
+        "hwpx/cli.py": "import hwpx\n",
+        "hwpx/data/Skeleton.hwpx": "x",
+        "hwpx/data/guide.md": "x",
+        "hwpx/render.ps1": "x",
+        "python_hwpx-1.dist-info/METADATA": "x",
+        "python_hwpx-1.dist-info/RECORD": "x",
+    }
+    (tmp_path / "wheels").mkdir()
+    with zipfile.ZipFile(tmp_path / "wheels" / "python_hwpx-1-py3-none-any.whl", "w") as wheel:
+        for name, body in files.items():
+            wheel.writestr(name, body)
+    assert build.unpack_engine(tmp_path) == 4
+    engine = tmp_path / "engine"
+    assert {p.relative_to(engine).as_posix() for p in engine.rglob("*") if p.is_file()} == {
+        "hwpx/__init__.py", "hwpx/doc.py", "hwpx/late.py", "hwpx/data/Skeleton.hwpx", "python_hwpx-1.dist-info/METADATA",
+    }
+
+
+@pytest.mark.parametrize("has_libraries", [True, False])
+def test_bootstrap_runs_the_bundled_engine_or_names_the_app_python(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], has_libraries: bool
+) -> None:
+    """The desktop app has no network, and the user's own Python may lack lxml; the app's Python has it."""
+    skill = _directory_skill(tmp_path, monkeypatch)
+    (skill / "engine").mkdir(exist_ok=True)
+    bootstrap = _bootstrap(skill)
+    app = tmp_path / "runtimes" / "primary" / "dependencies" / "python" / "bin" / "python3"
+    app.parent.mkdir(parents=True)
+    app.touch()
+    monkeypatch.setattr(bootstrap, "APP_RUNTIMES", tmp_path / "runtimes")
+    monkeypatch.setattr(bootstrap, "pip_install", lambda arguments: pytest.fail("pip must not run"))
+    expected = {module: version for _, module, version in bootstrap.PACKAGES.values()}
+
+    def importable_version(module: str, path: str | None = None, python: str = sys.executable) -> str | None:
+        return expected[module] if path and (has_libraries or python == str(app)) else None
+
+    monkeypatch.setattr(bootstrap, "importable_version", importable_version)
+    assert bootstrap.main() == (0 if has_libraries else 1)
+    status = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
+    assert status["ok"] is has_libraries
+    assert status.get("usePython") == (None if has_libraries else str(app))
+    assert status.get("path") == (str(skill / "engine") if has_libraries else None)
+
+
+def test_bootstrap_uses_a_private_folder_when_pip_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The skills-only edition still installs its wheels; Homebrew and Debian Python refuse that (PEP 668)."""
+    lock = _fake_lock(tmp_path, monkeypatch)
+    build.build(lock)
+    bootstrap = _bootstrap(build.DIST / "hwpx")
+    commands: list[list[str]] = []
+
+    def pip_install(arguments: list[str]) -> tuple[int, str]:
+        commands.append(arguments)
+        return (0, "") if "--target" in arguments else (1, "error: externally-managed-environment")
+
+    expected = {module: version for _, module, version in bootstrap.PACKAGES.values()}
+    monkeypatch.setattr(bootstrap, "pip_install", pip_install)
+    monkeypatch.setattr(bootstrap, "importable_version", lambda module, path=None: expected[module] if path else None)
+    assert bootstrap.main() == 0
+    status = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
+    assert status["core"]["mode"] == "offline-private" and status["path"]
+    assert all("--no-index" in c and "--break-system-packages" not in c for c in commands)

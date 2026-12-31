@@ -146,11 +146,11 @@ def main(argv: list[str] | None = None) -> int:
 
         skills = work / "skills"
         with zipfile.ZipFile(args.zip) as archive:
-            tops = {name.split("/")[0] for name in archive.namelist()}
-            if len(tops) != 1:
-                raise SystemExit(f"ZIP must have one top-level folder, found {sorted(tops)}")
             archive.extractall(skills)
-        skill = skills / tops.pop()
+        found = [path.parent for path in skills.rglob("SKILL.md")]  # a skill ZIP or a plugin ZIP
+        if len(found) != 1:
+            raise SystemExit(f"ZIP must hold one skill, found {found}")
+        skill = found[0]
         read_only(skills)
 
         env = {**os.environ, "PIP_INDEX_URL": BLOCKED_INDEX, "PIP_TIMEOUT": "3", "PIP_RETRIES": "0"}
@@ -158,11 +158,13 @@ def main(argv: list[str] | None = None) -> int:
         status = json.loads(boot.stdout.strip().splitlines()[-1])
         evidence["bootstrap"] = status
         modes = (status.get("core", {}).get("mode"), status.get("automation", {}).get("mode"))
-        if not status.get("ok") or modes != ("offline", "offline"):
+        bundled = (skill / "engine").is_dir()  # the directory edition runs from source, without pip
+        first, second = ("bundled", "bundled") if bundled else ("offline", "already-installed")
+        if not status.get("ok") or modes != (first, first):
             evidence["problems"].append(f"bootstrap did not install offline: {status}")
             raise SystemExit(1)
         again = json.loads(run([str(py), str(skill / "scripts" / "bootstrap.py")], env=env).stdout.strip().splitlines()[-1])
-        if (again.get("core", {}).get("mode"), again.get("automation", {}).get("mode")) != ("already-installed", "already-installed"):
+        if (again.get("core", {}).get("mode"), again.get("automation", {}).get("mode")) != (second, second):
             evidence["problems"].append(f"second bootstrap run was not idempotent: {again}")
 
         skill_md = (skill / "SKILL.md").read_text(encoding="utf-8")
@@ -235,7 +237,8 @@ def main(argv: list[str] | None = None) -> int:
         facade = (skill / "references" / "automation-python-api.md").read_text(encoding="utf-8")
         names = sorted(set(re.findall(r"`api\.([A-Za-z_]+)", facade)))
         probe = "from hwpx_automation import api; import json, sys; print(json.dumps([n for n in sys.argv[1:] if not hasattr(api, n)]))"
-        missing = json.loads(run([str(py), "-c", probe, *names]).stdout)
+        probe_env = {**env, "PYTHONPATH": str(skill / "engine")}  # absent, and harmless, in the wheel edition
+        missing = json.loads(run([str(py), "-c", probe, *names], env=probe_env).stdout)
         evidence["facadeNames"] = names
         if missing:
             evidence["problems"].append(f"facade reference names missing from hwpx_automation.api: {missing}")
