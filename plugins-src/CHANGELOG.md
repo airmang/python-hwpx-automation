@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- Gemini 앱(채팅과 태스크)에 올리는 스킬 ZIP을 만듭니다(`scripts/build_gemini_skill.py`). Gemini는 스킬 하나에 파일을 100개까지만 받고
+  스크립트의 인터넷 접속을 막으므로, 엔진 소스를 읽을 수 있는 글로 JSON 몇 개에 묶어 싣고 시작할 때 해시를 확인해 풀어 씁니다.
 - Antigravity 전용 번들(`antigravity/hwpx-plugin`)을 더합니다. Antigravity Marketplace가 요구하는 표시 이름, 설명, 로고, README를 갖추고
   `server/uv.lock`에 고정한 엔진만 씁니다. 스스로 새 엔진을 받지 않으며, 새 엔진은 플러그인 새 판으로만 들어옵니다.
 - 운영 계획서, 결과 보고서, 회의록, 신청서, 행사 안내문, 1쪽 요약 보고를 새로 만들 때 스킬이 모습을 한 번 묻습니다(기본형, 디자인형, 공공기관형,

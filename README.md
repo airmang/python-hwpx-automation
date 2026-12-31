@@ -130,11 +130,11 @@ codex plugin add hwpx-plugin@hwpx
 - **Antigravity**(Gemini CLI의 후속):
 
   ```bash
-  agy plugin install https://github.com/airmang/python-hwpx-automation/tree/plugins-dist/claude/hwpx-plugin
+  agy plugin install https://github.com/airmang/python-hwpx-automation/tree/plugins-dist/antigravity/hwpx-plugin
   ```
 
-  Antigravity CLI에는 플러그인 갱신 명령이 없습니다. 엔진은 플러그인이 스스로 최신으로 받지만, 작업 안내(스킬)를
-  새로 받으려면 같은 명령으로 다시 설치합니다.
+  [uv](https://docs.astral.sh/uv/)가 있어야 합니다. 엔진은 플러그인에 정해진 버전으로 돌고 스스로 바뀌지 않습니다.
+  Antigravity CLI에는 플러그인 갱신 명령이 없으므로, 새 버전은 같은 명령으로 다시 설치해 받습니다.
 
 ### 설치하고 바로 시켜 보기
 
