@@ -972,16 +972,21 @@ def _apply_set_paragraph(document: HwpxDocument, native: Any, properties: Mappin
     if "breakBefore" in properties:
         format_kwargs["page_break_before"] = properties["breakBefore"]
     if format_kwargs:
-        # The paragraph object itself, not its index in document.paragraphs: that
-        # list holds body paragraphs only, so a table-cell paragraph (nested too)
-        # was refused as detached (#401). python-hwpx takes any paragraph of the
-        # document and refuses one that is not in it.
-        try:
-            document.styles.apply_paragraph_format(paragraph=native, **format_kwargs)
-        except ValueError as exc:  # python-hwpx's HwpxValueError
-            if getattr(exc, "code", None) == "paragraph-not-in-document":
-                raise AgentContractError("not_found", "paragraph is detached") from exc
-            raise
+        _apply_paragraph_format(document, native, format_kwargs)
+
+
+def _apply_paragraph_format(document: HwpxDocument, native: Any, format_kwargs: dict[str, Any]) -> None:
+    """Hand the paragraph object itself to python-hwpx, not its index in
+    ``document.paragraphs``: that list holds body paragraphs only, so a table-cell
+    paragraph (nested too) was refused as detached (#401). python-hwpx takes any
+    paragraph of the document and refuses one that is not in it."""
+
+    try:
+        document.styles.apply_paragraph_format(paragraph=native, **format_kwargs)
+    except ValueError as exc:  # python-hwpx's HwpxValueError
+        if getattr(exc, "code", None) == "paragraph-not-in-document":
+            raise AgentContractError("not_found", "paragraph is detached") from exc
+        raise
 
 
 _FONT_LANGS = ("HANGUL", "LATIN", "HANJA", "JAPANESE", "OTHER", "SYMBOL", "USER")
