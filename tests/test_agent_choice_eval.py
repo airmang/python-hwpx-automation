@@ -121,6 +121,26 @@ def test_a_dependency_others_brought_and_nothing_seen() -> None:
     assert nothing["firstChoice"] is None and nothing["editedWith"] is None
 
 
+def test_order_reading_back_and_hidden_errors() -> None:
+    code = ("python - <<'E'\nfrom hwpx import HwpxDocument\nfrom hwpx_automation.markdown import to_markdown\n"
+            "doc.save('result.hwpx')\nprint(to_markdown('result.hwpx'))\nE")
+    seen = evaluation.classify([_command("cat /x/plugins/hwpx/skills/hwpx/SKILL.md"), _command(code)], [])
+    assert seen["firstChoice"] == "python-hwpx" and seen["editedWith"] == ["python-hwpx"]
+    assert seen["used"] == ["python-hwpx", "python-hwpx-automation"] and seen["readInstalledSkill"]
+    events, _ = evaluation.claude_events([
+        {"type": "assistant", "message": {"content": [{"type": "tool_use", "id": "1", "name": "Bash", "input": {"command": "python a.py; ls"}}]}},
+        {"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "1", "content": "Traceback (most recent call last):\n"}]}},
+    ])
+    assert events[0]["failed"]
+
+
+def test_only_what_the_agent_met_counts_as_a_leak() -> None:
+    start = {"type": "system", "subtype": "init", "cwd": "/srv/Code"}
+    reading = {"type": "user", "message": {"content": [{"type": "tool_result", "content": "/srv/Code/repo"}]}}
+    assert not evaluation._met([start], ["/srv/Code"])
+    assert evaluation._met([start, reading], ["/srv/Code"])
+
+
 def test_both_transcript_formats_become_the_same_events() -> None:
     claude, info = evaluation.claude_events([
         {"type": "assistant", "message": {"content": [

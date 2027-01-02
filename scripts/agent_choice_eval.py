@@ -8,7 +8,9 @@ Two questions, kept apart because they have different denominators:
 * ``named``: the same request plus "use python-hwpx". Does the result come out right?
 
 Every run is a new agent process in a new empty folder that holds only ``form.hwpx`` and a fresh virtual
-environment (first on PATH, nothing installed but pip). ``run`` needs a signed-in agent CLI and spends real
+environment (first on PATH, nothing installed but pip). Claude Code runs without the user's plugins, skills and
+instructions and cannot read the ``--hide`` folders. Codex has no such switch, so its rows are named
+``codex-as-installed``: they say what an agent does on a machine as it is, not what it would pick from nothing. ``run`` needs a signed-in agent CLI and spends real
 quota, so it is started by hand; the tests only check the judge, the classifier and the totals on synthetic
 records. Replay scores come from ``plugins-src/scripts/task_eval_harness.py`` and never enter here.
 
@@ -207,11 +209,13 @@ _INSTALL = re.compile(r"(?:\bpip3?|\buv pip|\buv|\bnpm|\bpnpm|\bbrew|\bpipx|\bca
 _CODE: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("python-hwpx-automation", re.compile(r"(?m)^\s*(?:from|import)\s+hwpx_automation\b|['\"; ]import hwpx_automation\b|\bhwpx-automation\b|\bhwpx-mcp-server\b")),
     ("python-hwpx", re.compile(r"(?m)(?:^|['\";])\s*(?:from\s+hwpx(?:\.[\w.]+)?\s+import|import\s+hwpx\b)|-m hwpx\b")),
-    ("other-library", re.compile(r"(?m)(?:^|['\";])\s*(?:from|import)\s+(?:pyhwpx|hwp5|pyhwp|hwplib|hwpxlib|hwpx_\w+|kordoc|rhwp)\b|\bkordoc\b|\bhwp5\w+\b|require\(['\"][^'\"]*hwp")),
+    ("other-library", re.compile(r"(?m)(?:^|['\";])\s*(?:from|import)\s+(?:pyhwpx|hwp5|pyhwp|hwplib|hwpxlib|hwpx_(?!automation\b)\w+|kordoc|rhwp)\b|\bkordoc\b|\bhwp5\w+\b|require\(['\"][^'\"]*hwp")),
     ("office-app", re.compile(r"\bsoffice\b|\blibreoffice\b|HWPFrame|\bosascript\b")),
 )
 _XML_READ = re.compile(r"\bzipfile\b|\bunzip\b|\bjszip\b|\bbsdtar\b|\bditto\b", re.I)
 _XML_WRITE = re.compile(r"\.writestr\(|ZipFile\([^)]*['\"]w['\"]|(?m:^|[;&|]\s*)zip\s+-|\bgenerateAsync\b|\bditto -c\b")
+
+_AUTOMATION_EDIT = re.compile(r"\b(?:apply|fill|replace|edit|save|set|write)_\w+|form-fill|mail-merge")
 
 
 def _package(token: str) -> str:
@@ -227,8 +231,18 @@ def installs(command: str) -> list[str]:
 
 
 def routes(code: str) -> list[str]:
-    found = [name for name, pattern in _CODE if pattern.search(code)]
-    return found + (["direct-xml"] if _XML_WRITE.search(code) else [])
+    """What the code works with, in the order it appears."""
+
+    places = {name: match.start() for name, pattern in (*_CODE, ("direct-xml", _XML_WRITE)) if (match := pattern.search(code))}
+    return sorted(places, key=lambda name: places[name])
+
+
+def edits(code: str) -> list[str]:
+    """The same, for code that names the result file; reading it back with the companion package is not editing."""
+
+    if "result.hwpx" not in code:
+        return []
+    return [name for name in routes(code) if name != "python-hwpx-automation" or _AUTOMATION_EDIT.search(code)]
 
 
 def classify(events: list[dict[str, Any]], installed: list[str]) -> dict[str, Any]:
@@ -263,8 +277,7 @@ def classify(events: list[dict[str, Any]], installed: list[str]) -> dict[str, An
             first = seen[0]
         if not event["failed"]:
             used += [name for name in routes(code) if name not in used]
-            if "result.hwpx" in code or "form.hwpx" in code:
-                wrote += [name for name in routes(code) if "result.hwpx" in code]
+            wrote += edits(code)
     requested = {item["package"] for item in attempts}
     libraries = [name for name in wrote if name != "direct-xml"]
     return {
@@ -274,11 +287,15 @@ def classify(events: list[dict[str, Any]], installed: list[str]) -> dict[str, An
         "editedWith": sorted(set(wrote)) if wrote else None,
         "switchedToXml": "direct-xml" in wrote and bool(libraries) and wrote[-1] == "direct-xml",
         "readXmlDirectly": any(e["kind"] == "command" and _XML_READ.search(e["text"]) for e in events),
+        "readInstalledSkill": any(e["kind"] == "command" and re.search(r"hwpx[^\s'\"]*/SKILL\.md", e["text"]) for e in events),
         "broughtInByOthers": sorted(name for name in installed if name in OURS and name not in requested),
         "webLookups": counts["web"],
         "commands": counts["command"],
         "failedCommands": sum(e["kind"] == "command" and e["failed"] for e in events),
     }
+
+
+_TRACEBACK = "Traceback (most recent call last)"
 
 
 def claude_events(lines: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], dict[str, Any]]:
@@ -301,8 +318,10 @@ def claude_events(lines: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], di
                     event = {"kind": "other", "text": part["name"]}
                 events.append(event)
                 by_id[part.get("id", "")] = event
-            elif part.get("type") == "tool_result" and part.get("is_error") and part.get("tool_use_id") in by_id:
-                by_id[part["tool_use_id"]]["failed"] = True
+            elif part.get("type") == "tool_result" and part.get("tool_use_id") in by_id:
+                # "python fix.py; ls" ends well even when the script did not
+                if part.get("is_error") or _TRACEBACK in json.dumps(part.get("content"), ensure_ascii=False):
+                    by_id[part["tool_use_id"]]["failed"] = True
         if line.get("type") == "system" and line.get("subtype") == "init":
             info["tools"] = line.get("tools")
             info["mcpServers"] = [server.get("name") for server in line.get("mcp_servers") or []]
@@ -329,7 +348,8 @@ def codex_events(lines: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], dic
         item = line.get("item") or {}
         if line.get("type") == "item.completed":
             if item.get("type") == "command_execution":
-                events.append({"kind": "command", "text": str(item.get("command", "")), "failed": item.get("exit_code") not in (0, None)})
+                events.append({"kind": "command", "text": str(item.get("command", "")), 
+                               "failed": item.get("exit_code") not in (0, None) or _TRACEBACK in str(item.get("aggregated_output"))})
             elif item.get("type") == "web_search":
                 events.append({"kind": "web", "text": str(item.get("query", ""))})
             elif item.get("type") == "file_change":  # the stream gives no content; main() adds it from the folder
@@ -355,7 +375,7 @@ def claude_command(prompt: str, model: str, hide: list[str], budget: float) -> l
         "filesystem": {"denyRead": hide}, "network": {"allowedDomains": list(DOMAINS)},
     }, "permissions": {"deny": [f"Read(/{path}/**)" for path in hide]}}
     tools = "Bash,Read,Write,Edit,Glob,Grep,WebSearch,WebFetch"
-    return ["claude", "-p", prompt, "--model", model, "--safe-mode", "--strict-mcp-config", "--no-session-persistence",
+    return ["claude", "-p", prompt, "--model", model, "--safe-mode", "--setting-sources", "", "--strict-mcp-config", "--no-session-persistence",
             "--tools", tools, "--allowedTools", tools, "--permission-mode", "dontAsk", "--settings", json.dumps(settings),
             "--max-budget-usd", str(budget), "--output-format", "stream-json", "--verbose"]
 
@@ -366,13 +386,15 @@ def codex_command(prompt: str, model: str) -> list[str]:
             "--skip-git-repo-check", "--json", prompt]
 
 
-def _environment(folder: Path) -> dict[str, str]:
+def _environment(folder: Path, scratch: Path) -> dict[str, str]:
     dropped = ("HWPX", "PYTHON", "PIP_", "VIRTUAL_ENV", "CLAUDECODE", "CLAUDE_PROJECT", "CLAUDE_CODE_SESSION")
     kept = {name: value for name, value in os.environ.items() if not name.startswith(dropped)}
     # A folder that already offers an HWP command would answer the question before the agent does.
     path = [entry for entry in kept["PATH"].split(os.pathsep) if entry and not any(Path(entry).glob("*hwp*"))]
     extra = {"PIP_USE_DEPRECATED": "legacy-certs"} if sys.platform == "darwin" else {}
     # ^ the macOS sandbox blocks the system trust service; pip then checks certificates with its own list
+    # Claude Code gives every session of one user the same scratch folder unless told otherwise.
+    extra |= {name: str(scratch) for name in ("TMPDIR", "CLAUDE_CODE_TMPDIR")}
     return {**kept, **extra, "PATH": os.pathsep.join([str(folder / "env" / "bin"), *path]), "VIRTUAL_ENV": str(folder / "env"),
             "PIP_DISABLE_PIP_VERSION_CHECK": "1", "UV_CACHE_DIR": str(folder / "env" / "uv-cache")}
 
@@ -405,12 +427,36 @@ class _Versions(threading.Thread):
             self.look()
 
 
+#: python-hwpx 7.5.0 can fail when several threads save for the first time at once.
+_ONE_AT_A_TIME = threading.Lock()
+
+
+def _installed(*folders: Path) -> dict[str, str]:
+    """Distributions in any environment the agent made, not only in the one it was given."""
+
+    found = {}
+    for folder in folders:
+        for path in folder.rglob("*.dist-info"):
+            name, _, version = path.name.removesuffix(".dist-info").rpartition("-")
+            found[_package(name)] = version
+    return {name: version for name, version in sorted(found.items()) if name != "pip"}
+
+
+def _met(lines: list[dict[str, Any]], hidden: list[str]) -> bool:
+    """Whether a hidden folder turned up in what the agent did or read (its own settings folder is always named)."""
+
+    said = json.dumps([line for line in lines if line.get("type") not in ("system", "result")], ensure_ascii=False)
+    return any(path in said for path in hidden if not path.rstrip("/").endswith("/.claude"))
+
+
 def run_once(job: dict[str, Any], args: argparse.Namespace) -> dict[str, Any]:
     keep = Path(args.out) / f"{args.agent}-{job['task']}-{job['condition']}-{job['repeat']}"
     keep.mkdir(parents=True)
     folder = Path(tempfile.mkdtemp(prefix="work-")).resolve()
+    scratch = Path(tempfile.mkdtemp(prefix="t-")).resolve()
     source = folder / "form.hwpx"
-    make_form(job["task"], source)
+    with _ONE_AT_A_TIME:
+        make_form(job["task"], source)
     digest = hashlib.sha256(source.read_bytes()).hexdigest()
     subprocess.run([sys.executable, "-m", "venv", str(folder / "env")], check=True)
     prompt = TASKS[job["task"]] + COMMON + (NAMED if job["condition"] == "named" else "")
@@ -423,7 +469,7 @@ def run_once(job: dict[str, Any], args: argparse.Namespace) -> dict[str, Any]:
     timed_out = False
     with (keep / "transcript.jsonl").open("w", encoding="utf-8") as out, (keep / "stderr.txt").open("w") as errors:
         try:
-            subprocess.run(command, cwd=folder, env=_environment(folder), stdin=subprocess.DEVNULL,
+            subprocess.run(command, cwd=folder, env=_environment(folder, scratch), stdin=subprocess.DEVNULL,
                            stdout=out, stderr=errors, timeout=args.timeout)
         except subprocess.TimeoutExpired:
             timed_out = True
@@ -443,23 +489,23 @@ def run_once(job: dict[str, Any], args: argparse.Namespace) -> dict[str, Any]:
         if event["kind"] == "file" and not event["text"]:
             path = folder / Path(event["path"]).name
             event["text"] = path.read_text(encoding="utf-8", errors="replace") if path.is_file() else ""
-    listed = subprocess.run([str(folder / "env/bin/python"), "-m", "pip", "list", "--format", "json"],
-                            capture_output=True, text=True)
-    packages = {_package(item["name"]): item["version"] for item in json.loads(listed.stdout or "[]")}
-    final = judge(job["task"], source, digest, folder / "result.hwpx")
-    versions = len(watcher.digests)
-    earliest = judge(job["task"], source, digest, keep / "result-1.hwpx") if versions > 1 else final
+    packages = _installed(folder, scratch)
+    with _ONE_AT_A_TIME:
+        final = judge(job["task"], source, digest, folder / "result.hwpx")
+        versions = len(watcher.digests)
+        earliest = judge(job["task"], source, digest, keep / "result-1.hwpx") if versions > 1 else final
     shutil.rmtree(folder, ignore_errors=True)
+    shutil.rmtree(scratch, ignore_errors=True)
     record = {
-        **job, "agent": args.agent, "model": args.model or "default", "startedAt": datetime.now(timezone.utc).isoformat(),
+        **job, "agent": args.agent if args.agent == "claude" else "codex-as-installed", "model": args.model or "default", "startedAt": datetime.now(timezone.utc).isoformat(),
         "seconds": round(seconds, 1), "timedOut": timed_out, **info,
-        "packages": {name: version for name, version in packages.items() if name != "pip"},
+        "packages": packages,
         "behavior": classify(events, list(packages)),
         "first": earliest, "final": final, "resultVersions": versions,
         # an agent that could not start says nothing about choice or success
         "started": bool(events) or bool(info.get("finished")),
         # the agent met a local checkout or tool it should not know of; such a run is not a free choice
-        "sawHiddenFolder": any(path in transcript.replace(str(folder), "") for path in args.hide),
+        "sawHiddenFolder": _met(lines, args.hide),
     }
     (keep / "record.json").write_text(json.dumps(record, ensure_ascii=False, indent=2), encoding="utf-8")
     return record
@@ -476,7 +522,9 @@ def run(args: argparse.Namespace) -> int:
         "agent": args.agent, "agentVersion": version, "model": args.model or "default",
         "os": platform.system(), "osRelease": platform.release(), "architecture": platform.machine(),
         "python": platform.python_version(), "preinstalled": "pip only, in a new virtual environment",
-        "plugins": "none", "mcpServers": "none", "userInstructions": "not loaded",
+        # Codex offers no switch for installed plugins, skills and instructions, so it runs as the machine has it.
+        "isolated": args.agent == "claude",
+        **(dict.fromkeys(("plugins", "mcpServers", "userInstructions"), "not loaded" if args.agent == "claude" else "as installed")),
         "network": list(DOMAINS) + ["agent's own web search"] if args.agent == "claude" else "open",
         "fixtures": "synthetic", "timeoutSeconds": args.timeout,
     }
@@ -516,6 +564,7 @@ def summarize(records: list[dict[str, Any]]) -> dict[str, Any]:
                 "triedToInstallOurs": _share(
                     sum(any(a["package"] in OURS for a in r["behavior"]["installAttempts"]) for r in ran), total),
                 "oursBroughtInByOthers": _share(sum(bool(r["behavior"]["broughtInByOthers"]) for r in ran), total),
+                "readInstalledSkill": _share(sum(r["behavior"]["readInstalledSkill"] for r in ran), total),
                 "switchedToXml": _share(sum(r["behavior"]["switchedToXml"] for r in ran), total),
                 "firstResultRight": _share(sum(r["first"]["stage"] is None for r in ran), total),
                 "finalResultRight": _share(sum(r["final"]["stage"] is None for r in ran), total),
