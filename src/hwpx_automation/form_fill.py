@@ -1241,7 +1241,8 @@ def _cell(doc: Any, table_index: int, row: int, col: int) -> Any:
     tables: list[Any] = []
     for paragraph in doc.paragraphs:
         tables.extend(getattr(paragraph, "tables", []))
-    return tables[table_index].rows[row].cells[col]
+    # row and col are grid coordinates; a row that a merge runs through holds fewer cells than the grid has columns
+    return tables[table_index].cell(row, col)
 
 
 def _count_placeholder(doc: Any, token: str) -> tuple[int, int]:
