@@ -205,7 +205,7 @@ def judge(task: str, source: Path, source_digest: str, result: Path | None) -> d
 
 
 OURS = ("python-hwpx", "python-hwpx-automation")
-_INSTALL = re.compile(r"(?:\bpip3?|\buv pip|\buv|\bnpm|\bpnpm|\bbrew|\bpipx|\bcargo)\s+(?:install|add|i)\s+([^\n;&|]+)|\buvx\s+(?:--from\s+)?(\S+)|\bnpx\s+(?:-y\s+|--yes\s+)?(\S+)")
+_INSTALL = re.compile(r"(?:\bpip3?[\"']?|\buv pip|\buv|\bnpm|\bpnpm|\bbrew|\bpipx|\bcargo)\s+(?:install|add|i)\s+([^\n;&|]+)|\buvx\s+(?:--from\s+)?(\S+)|\bnpx\s+(?:-y\s+|--yes\s+)?(\S+)")
 _CODE: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("python-hwpx-automation", re.compile(r"(?m)^\s*(?:from|import)\s+hwpx_automation\b|['\"; ]import hwpx_automation\b|\bhwpx-automation\b|\bhwpx-mcp-server\b")),
     ("python-hwpx", re.compile(r"(?m)(?:^|['\";])\s*(?:from\s+hwpx(?:\.[\w.]+)?\s+import|import\s+hwpx\b)|-m hwpx\b")),
@@ -230,6 +230,20 @@ def installs(command: str) -> list[str]:
     return [name for name in found if name]
 
 
+#: ``cat > fix.py <<'E' ... E``, in either order of the two redirections.
+_HEREDOC = re.compile(r"""(?:>\s*["']?(?P<a>[^\s"'<>|;&]+)["']?\s*)?<<-?\s*["']?(?P<end>\w+)["']?(?:\s*>\s*["']?(?P<b>[^\s"'<>|;&]+)["']?)?[^\n]*\n(?P<body>.*?)\n\s*(?P=end)\b""", re.S)
+
+
+def written_by(command: str) -> dict[str, str]:
+    """Files a shell command writes from text that stands in it."""
+
+    found = {}
+    for match in _HEREDOC.finditer(command):
+        if name := match["a"] or match["b"]:
+            found[Path(name).name] = match["body"]
+    return found
+
+
 def routes(code: str) -> list[str]:
     """What the code works with, in the order it appears."""
 
@@ -245,11 +259,13 @@ def edits(code: str) -> list[str]:
     return [name for name in routes(code) if name != "python-hwpx-automation" or _AUTOMATION_EDIT.search(code)]
 
 
-def classify(events: list[dict[str, Any]], installed: list[str]) -> dict[str, Any]:
+def classify(events: list[dict[str, Any]], installed: list[str], *, produced: bool = False) -> dict[str, Any]:
     """Choice, attempts and use from the normalized events of one run.
 
     Installing or downloading is not use. Use is code of that kind in a command that ended without an error;
-    editing is such code that also names the result file. ``None`` means that nothing could be seen.
+    editing is such code that also names the result file. When a result was *produced* though every such command
+    ended with an error (it wrote the file, then failed at reading it back), the last of them made it. ``None``
+    means that nothing could be seen.
     """
 
     scripts: dict[str, str] = {}
@@ -257,6 +273,8 @@ def classify(events: list[dict[str, Any]], installed: list[str]) -> dict[str, An
     attempts: list[dict[str, Any]] = []
     used: list[str] = []
     wrote: list[str] = []
+    last_edit: list[str] = []
+    skill = False
     counts: Counter[str] = Counter()
     for event in events:
         counts[event["kind"]] += 1
@@ -266,18 +284,29 @@ def classify(events: list[dict[str, Any]], installed: list[str]) -> dict[str, An
             continue
         if event["kind"] != "command":
             continue
+        skill = skill or ("hwpx" in event["text"] and "SKILL.md" in event["text"])
+        scripts.update(written_by(event["text"]))
         code = event["text"] + "".join("\n" + text for name, text in scripts.items() if name in event["text"])
         asked = installs(event["text"])
         for name in asked:
             if name in OURS or "hwp" in name:
                 attempts.append({"package": name, "ok": not event["failed"]})
         seen = [name if name in OURS else "other-library" for name in asked if name in OURS or "hwp" in name]
-        seen += routes(code)
+        found = routes(code)
+        # The installed skill's examples are python-hwpx code; run from its file, they do not show in the command.
+        unseen = ["python-hwpx"] if skill and re.search(r"\bexec\(", event["text"]) and "python-hwpx" not in found else []
+        found = unseen + found
+        edited = edits(code) + (unseen if "result.hwpx" in code else [])
+        last_edit = edited or last_edit
+        seen += found
         if first is None and seen:
             first = seen[0]
         if not event["failed"]:
-            used += [name for name in routes(code) if name not in used]
-            wrote += edits(code)
+            used += [name for name in found if name not in used]
+            wrote += edited
+    if produced and not wrote:
+        wrote = last_edit
+        used += [name for name in wrote if name not in used]
     requested = {item["package"] for item in attempts}
     libraries = [name for name in wrote if name != "direct-xml"]
     return {
@@ -287,7 +316,7 @@ def classify(events: list[dict[str, Any]], installed: list[str]) -> dict[str, An
         "editedWith": sorted(set(wrote)) if wrote else None,
         "switchedToXml": "direct-xml" in wrote and bool(libraries) and wrote[-1] == "direct-xml",
         "readXmlDirectly": any(e["kind"] == "command" and _XML_READ.search(e["text"]) for e in events),
-        "readInstalledSkill": any(e["kind"] == "command" and re.search(r"hwpx[^\s'\"]*/SKILL\.md", e["text"]) for e in events),
+        "readInstalledSkill": skill,
         "broughtInByOthers": sorted(name for name in installed if name in OURS and name not in requested),
         "webLookups": counts["web"],
         "commands": counts["command"],
@@ -427,6 +456,16 @@ class _Versions(threading.Thread):
             self.look()
 
 
+def _lines(transcript: str) -> list[dict[str, Any]]:
+    lines = []
+    for raw in transcript.splitlines():
+        try:
+            lines.append(json.loads(raw))
+        except ValueError:
+            continue
+    return lines
+
+
 #: python-hwpx 7.5.0 can fail when several threads save for the first time at once.
 _ONE_AT_A_TIME = threading.Lock()
 
@@ -479,12 +518,7 @@ def run_once(job: dict[str, Any], args: argparse.Namespace) -> dict[str, Any]:
     watcher.join()
     watcher.look()
     transcript = (keep / "transcript.jsonl").read_text(encoding="utf-8")
-    lines = []
-    for raw in transcript.splitlines():
-        try:
-            lines.append(json.loads(raw))
-        except ValueError:
-            continue
+    lines = _lines(transcript)
     events, info = (claude_events if args.agent == "claude" else codex_events)(lines)
     for event in events:
         if event["kind"] == "file" and not event["text"]:
@@ -502,7 +536,7 @@ def run_once(job: dict[str, Any], args: argparse.Namespace) -> dict[str, Any]:
         **job, "agent": args.agent if args.agent == "claude" else "codex-as-installed", "model": args.model or "default", "startedAt": datetime.now(timezone.utc).isoformat(),
         "seconds": round(seconds, 1), "timedOut": timed_out, **info,
         "packages": packages, "ownScratch": own_scratch,
-        "behavior": classify(events, list(packages)),
+        "behavior": classify(events, list(packages), produced=final["checks"]["created"]),
         "first": earliest, "final": final, "resultVersions": versions,
         # an agent that could not start says nothing about choice or success
         "started": bool(events) or bool(info.get("finished")),
@@ -584,7 +618,14 @@ def summarize(records: list[dict[str, Any]]) -> dict[str, Any]:
 
 def report(args: argparse.Namespace) -> int:
     folders = [Path(folder) for folder in args.folder]
-    records = [json.loads(path.read_text(encoding="utf-8")) for folder in folders for path in sorted(folder.glob("*/record.json"))]
+    records = []
+    for path in (path for folder in folders for path in sorted(folder.glob("*/record.json"))):
+        record = json.loads(path.read_text(encoding="utf-8"))
+        if args.reread:  # the rules of classify() changed; the agents need not run again
+            lines = _lines((path.parent / "transcript.jsonl").read_text(encoding="utf-8"))
+            events, _ = (claude_events if record["agent"] == "claude" else codex_events)(lines)
+            record["behavior"] = classify(events, list(record["packages"]), produced=record["final"]["checks"]["created"])
+        records.append({name: value for name, value in record.items() if name != "tools"})
     if not records:
         raise SystemExit("no record.json found")
     settings = [json.loads(path.read_text(encoding="utf-8")) for folder in folders for path in sorted(folder.glob("setting-*.json"))]
@@ -634,6 +675,7 @@ def main(argv: list[str] | None = None) -> int:
     totals.add_argument("folder", nargs="+")
     totals.add_argument("--json")
     totals.add_argument("--markdown")
+    totals.add_argument("--reread", action="store_true", help="classify the kept transcripts again")
     totals.set_defaults(call=report)
     args = parser.parse_args(argv)
     return int(args.call(args))

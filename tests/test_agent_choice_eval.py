@@ -134,6 +134,27 @@ def test_order_reading_back_and_hidden_errors() -> None:
     assert events[0]["failed"]
 
 
+def test_a_script_written_by_the_shell_and_mended_is_followed() -> None:
+    first = ("cat > \"$TMPDIR/fill.py\" <<'EOF'\nfrom hwpx import HwpxDocument\ndoc.save_to_path('result.hwpx')\nEOF\n"
+             "env/bin/python \"$TMPDIR/fill.py\"")
+    mended = "sed -i '' 's/save_to_path/save/' \"$TMPDIR/fill.py\" && env/bin/python \"$TMPDIR/fill.py\""
+    seen = evaluation.classify([_command('"$V/bin/pip" install python-hwpx'), _command(first, failed=True), _command(mended)], [])
+    assert seen["installAttempts"] == [{"package": "python-hwpx", "ok": True}]
+    assert seen["editedWith"] == ["python-hwpx"] and seen["failedCommands"] == 1
+
+
+def test_a_result_written_before_the_command_failed() -> None:
+    command = _command("python - <<'E'\nimport zipfile\nzipfile.ZipFile('result.hwpx', 'w')\nboom\nE", failed=True)
+    assert evaluation.classify([command], [], produced=True)["editedWith"] == ["direct-xml"]
+    assert evaluation.classify([command], [], produced=False)["editedWith"] is None
+
+
+def test_an_example_run_out_of_the_installed_skill() -> None:
+    seen = evaluation.classify([_command("D=/p/hwpx; cat $D/SKILL.md"),
+                                _command("python -c \"exec(open('/p/a.md').read()); doc.save('result.hwpx')\"")], [])
+    assert seen["readInstalledSkill"] and seen["editedWith"] == ["python-hwpx"] == seen["used"]
+
+
 def test_only_what_the_agent_met_counts_as_a_leak() -> None:
     start = {"type": "system", "subtype": "init", "cwd": "/srv/Code"}
     reading = {"type": "user", "message": {"content": [{"type": "tool_result", "content": "/srv/Code/repo"}]}}
