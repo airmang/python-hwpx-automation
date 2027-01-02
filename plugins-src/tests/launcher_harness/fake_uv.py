@@ -130,12 +130,28 @@ def _write_stub(python: Path, name: str, version: str) -> None:
     console.chmod(0o755)
 
 
-def cmd_python_find(_: list[str]) -> int:
+def cmd_python_find(args: list[str]) -> int:
+    """Like uv: the first interpreter on PATH unless the request rules it out (``FAKE_UV_OLD_PYTHON`` is that first one)."""
+
+    old = os.environ.get("FAKE_UV_OLD_PYTHON")
+    if old and not args:
+        print(old)
+        return 0
+    if os.environ.get("FAKE_UV_NO_PYTHON") == "1" and not Path(os.environ["FAKE_UV_CALLS"] + ".python").exists():
+        sys.stderr.write("error: No interpreter found for Python >=3.10 in virtual environments, managed installations, or search path\n")
+        return 2
     print(sys.executable)
     return 0
 
 
+def cmd_python_install(_: list[str]) -> int:
+    Path(os.environ["FAKE_UV_CALLS"] + ".python").touch()
+    return 0
+
+
 def cmd_venv(args: list[str]) -> int:
+    if "--python" in args:
+        args = [a for i, a in enumerate(args) if a != "--python" and (i == 0 or args[i - 1] != "--python")]
     target = [a for a in args if not a.startswith("--")]
     if len(target) != 1:
         raise SystemExit("fake uv venv: exactly one directory expected")
@@ -194,6 +210,8 @@ def main(argv: list[str]) -> int:
     _record(argv)
     if argv[:2] == ["python", "find"]:
         return cmd_python_find(argv[2:])
+    if argv[:2] == ["python", "install"]:
+        return cmd_python_install(argv[2:])
     if argv[:1] == ["venv"]:
         return cmd_venv(argv[1:])
     if argv[:2] == ["pip", "install"]:

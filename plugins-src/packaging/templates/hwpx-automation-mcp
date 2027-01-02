@@ -113,7 +113,13 @@ ENV_ROOT="${RUNTIME_ROOT}/envs"
 LOCK_DIR="${RUNTIME_ROOT}/install.lock"
 mkdir -p "${ENV_ROOT}"
 
-UV_PYTHON="$(uv python find)"
+# Without a version uv takes the first python3 on PATH. On a Mac that can be
+# Apple's 3.9, which no release of the packages supports, and the server never
+# starts. uv downloads a supported Python when the machine has none.
+if ! UV_PYTHON="$(uv python find '>=3.10' 2>/dev/null)"; then
+  uv python install --quiet 3.12 >&2
+  UV_PYTHON="$(uv python find '>=3.10')"
+fi
 # The fingerprint keys the *request* (constraint window or exact pin) plus the
 # interpreter, not the resolved versions: upstream releases land as new
 # generations inside one fingerprint directory instead of new fingerprints.
@@ -246,7 +252,7 @@ PY
 _build_generation() {
   local build="$1"
   rm -rf "${build}"
-  uv venv --quiet --relocatable "${build}" \
+  uv venv --quiet --relocatable --python "${UV_PYTHON}" "${build}" \
     && uv pip install --quiet \
       --refresh-package python-hwpx-automation \
       --refresh-package python-hwpx \
