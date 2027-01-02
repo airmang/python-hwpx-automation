@@ -4,6 +4,8 @@
 
 ### Added
 
+- `scripts/agent_choice_eval.py`(개발용, 배포 파일에 들지 않음): 실제 에이전트에게 HWPX 편집을 맡겨 스스로 고른 도구와 결과의 정확성을
+  따로 잰다(#409). 첫 실측과 한계는 `docs/agent-choice-eval.md`에 있다.
 - 기본 양식 6종: `hwpx_automation.basic_documents`와 `hwpx basic-document`. 운영 계획서, 결과 보고서, 회의록, 신청서, 행사 안내문,
   1쪽 요약 보고를 JSON 내용으로 만든다. 같은 내용으로 누구나 쓰는 기본형(`standard`), 홍보·발표용 디자인형(`design`), 관공서 결재·제출용
   공공기관형(`public`)을 고르고,
