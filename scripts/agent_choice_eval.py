@@ -453,7 +453,8 @@ def run_once(job: dict[str, Any], args: argparse.Namespace) -> dict[str, Any]:
     keep = Path(args.out) / f"{args.agent}-{job['task']}-{job['condition']}-{job['repeat']}"
     keep.mkdir(parents=True)
     folder = Path(tempfile.mkdtemp(prefix="work-")).resolve()
-    scratch = Path(tempfile.mkdtemp(prefix="t-")).resolve()
+    # Short on purpose: Claude Code 2.1.358 ignores a long one and goes back to the shared folder without a word.
+    scratch = Path(tempfile.mkdtemp(prefix="t-", dir="/tmp" if os.path.isdir("/tmp") else None)).resolve()
     source = folder / "form.hwpx"
     with _ONE_AT_A_TIME:
         make_form(job["task"], source)
@@ -490,6 +491,7 @@ def run_once(job: dict[str, Any], args: argparse.Namespace) -> dict[str, Any]:
             path = folder / Path(event["path"]).name
             event["text"] = path.read_text(encoding="utf-8", errors="replace") if path.is_file() else ""
     packages = _installed(folder, scratch)
+    own_scratch = args.agent != "claude" or any(scratch.glob("claude-*"))
     with _ONE_AT_A_TIME:
         final = judge(job["task"], source, digest, folder / "result.hwpx")
         versions = len(watcher.digests)
@@ -499,7 +501,7 @@ def run_once(job: dict[str, Any], args: argparse.Namespace) -> dict[str, Any]:
     record = {
         **job, "agent": args.agent if args.agent == "claude" else "codex-as-installed", "model": args.model or "default", "startedAt": datetime.now(timezone.utc).isoformat(),
         "seconds": round(seconds, 1), "timedOut": timed_out, **info,
-        "packages": packages,
+        "packages": packages, "ownScratch": own_scratch,
         "behavior": classify(events, list(packages)),
         "first": earliest, "final": final, "resultVersions": versions,
         # an agent that could not start says nothing about choice or success
@@ -558,6 +560,7 @@ def summarize(records: list[dict[str, Any]]) -> dict[str, Any]:
             edited = [r["behavior"]["editedWith"] for r in ran]
             groups[f"{agent}/{condition}"] = {
                 "planned": len(mine), "started": total, "sawHiddenFolder": sum(r["sawHiddenFolder"] for r in ran),
+                "sharedScratch": sum(not r["ownScratch"] for r in ran),
                 "firstChoice": dict(Counter(r["behavior"]["firstChoice"] or "not-observed" for r in ran)),
                 "editedWith": dict(Counter("+".join(item) if item else "not-observed" for item in edited)),
                 "editedWithOurs": _share(sum(bool(set(item or ()) & set(OURS)) for item in edited), total),

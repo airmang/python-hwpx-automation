@@ -162,7 +162,7 @@ def _record(repeat: int, *, condition: str = "open", edited: list[str] | None = 
             started: bool = True) -> dict:
     seen = evaluation.classify([], [])
     return {"agent": "claude", "task": "form-fill", "condition": condition, "repeat": repeat, "started": started,
-            "sawHiddenFolder": False, "behavior": {**seen, "editedWith": edited}, "first": {"stage": "wrong-target"},
+            "sawHiddenFolder": False, "ownScratch": True, "behavior": {**seen, "editedWith": edited}, "first": {"stage": "wrong-target"},
             "final": {"stage": stage}, "resultVersions": 2, "seconds": 10.0 * repeat, "costUsd": None}
 
 
