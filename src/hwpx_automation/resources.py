@@ -2,7 +2,7 @@
 """MCP resources 표면 — 계약 문서·스키마 구독 .
 
 에이전트가 도구 호출 없이 계약을 구독한다: core가 wheel에 동봉한 계약 문서
-4종(`hwpx.capabilities.contract_document`)과 라이브 빌드 JSON Schema 4종
+(`hwpx.capabilities.contract_document`)과 라이브 빌드 JSON Schema 4종
 (`contract_json_schema`), 그리고 automation 자신의 도구 계약 payload.
 
 SDK 접근은 :mod:`hwpx_automation.fastmcp_adapter`의
@@ -49,6 +49,8 @@ class ResourceSpec:
     description: str
     mime_type: str
     loader: Callable[[], str]
+    #: 지원하는 core 범위 안에서도 판에 따라 없는 계약 문서의 이름. 없으면 광고하지 않는다.
+    core_document: str | None = None
 
 
 CANONICAL_RESOURCES: tuple[ResourceSpec, ...] = (
@@ -79,6 +81,14 @@ CANONICAL_RESOURCES: tuple[ResourceSpec, ...] = (
         description="에이전트가 실제로 밟아 본 함정 사전 (core 동봉본)",
         mime_type="text/markdown",
         loader=_core_document("known-traps"),
+    ),
+    ResourceSpec(
+        uri="hwpx://contract/api-index",
+        name="api-index",
+        description="python-hwpx 공개 이름·서명 색인. 길므로 필요할 때만 읽는다 (core 동봉본)",
+        mime_type="text/markdown",
+        loader=_core_document("api-index"),
+        core_document="api-index",
     ),
     ResourceSpec(
         uri="hwpx://schemas/edit-plan-v1",
@@ -118,8 +128,19 @@ CANONICAL_RESOURCES: tuple[ResourceSpec, ...] = (
 )
 
 
+def available_resources() -> tuple[ResourceSpec, ...]:
+    """설치된 core가 실제로 줄 수 있는 리소스만. 읽을 수 없는 URI는 목록에 올리지 않는다."""
+
+    from .capabilities import core_self_description
+
+    bundled = set(core_self_description().get("contractDocuments", ()))
+    return tuple(
+        spec for spec in CANONICAL_RESOURCES if spec.core_document is None or spec.core_document in bundled
+    )
+
+
 def register_canonical_resources(mcp: object) -> int:
-    """카탈로그의 모든 리소스를 어댑터 seam으로 등록하고 개수를 돌려준다.
+    """설치된 core가 줄 수 있는 카탈로그 리소스를 어댑터 seam으로 등록하고 개수를 돌려준다.
 
     어댑터는 여기서 지연 import한다 — 카탈로그 자체(이 모듈)는 MCP SDK 없는
     base-public 설치에서도 import 가능해야 한다(public-modules 경계).
@@ -127,7 +148,8 @@ def register_canonical_resources(mcp: object) -> int:
 
     from .fastmcp_adapter import register_canonical_resource
 
-    for spec in CANONICAL_RESOURCES:
+    specs = available_resources()
+    for spec in specs:
         register_canonical_resource(
             mcp,
             uri=spec.uri,
@@ -136,4 +158,4 @@ def register_canonical_resources(mcp: object) -> int:
             mime_type=spec.mime_type,
             func=spec.loader,
         )
-    return len(CANONICAL_RESOURCES)
+    return len(specs)

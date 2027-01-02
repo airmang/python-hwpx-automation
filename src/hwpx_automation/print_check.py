@@ -541,6 +541,34 @@ def check_print(source: Any, *, policy: PrintPolicy | Mapping[str, Any] | None =
                             dict(out.checked), out.omitted)
 
 
+def small_text(document: Any) -> dict[str, Any]:
+    """열린 문서에서 :func:`check_print` 의 ``small_text`` 자리만. 색·표·그림은 보지 않는다."""
+
+    out = _Collector(PrintPolicy())
+    _check_text(out, document)
+    found = [item for item in out.findings if item["code"] == "small_text"]
+    return {"findings": found, "omitted": out.omitted}
+
+
+def newly_small_text(before: Mapping[str, Any], after: Mapping[str, Any]) -> dict[str, Any]:
+    """채우기 전후의 :func:`small_text` 를 견주어 **이번에 쓴** 작은 글만 낸다. 글 내용은 싣지 않는다.
+
+    원래 작던 각주·주석은 전후가 같아 나오지 않는다. 한도를 넘어 다 보지 못했으면 ``not_checked`` 다.
+    """
+
+    def key(item: Mapping[str, Any]) -> tuple[Any, ...]:
+        return tuple(sorted(item["location"].items())), item["sizePt"]
+
+    known = {key(item) for item in before["findings"]}
+    found = [
+        {"location": {name: value for name, value in item["location"].items() if name != "excerpt"},
+         "sizePt": item["sizePt"], "minFontPt": item["minFontPt"]}
+        for item in after["findings"] if key(item) not in known
+    ]
+    status = "found" if found else "not_checked" if before["omitted"] or after["omitted"] else "none"
+    return {"status": status, "findings": found}
+
+
 # ---------------------------------------------------------------------------
 # 명령줄
 # ---------------------------------------------------------------------------

@@ -36,6 +36,7 @@ from hwpx_automation.mixed_form import (
     FormVerificationReceipt,
     MixedFormCompiledPlanInput,
     MixedFormPlanInput,
+    SmallTextWarning,
 )
 from hwpx_automation.form_output_models import ApplyTableOpsOutput
 
@@ -3108,3 +3109,66 @@ def test_failed_canonical_receipt_rejects_same_bytes_source_replacement(
     assert preservation["ok"] is False
     assert preservation["preserved"] is False
     assert preservation["identityPreserved"] is False
+
+
+def _plan_of(path: Path) -> dict[str, Any]:
+    """The first ``json`` block of a guide."""
+
+    return json.loads(path.read_text(encoding="utf-8").split("```json\n", 1)[1].split("```", 1)[0])["plan"]
+
+
+def test_the_example_skill_rehearses_then_commits_once_then_verifies(tmp_path: Path) -> None:
+    """examples/skills/form-fill/SKILL.md, step by step, on a synthetic form (#413)."""
+
+    source, output = tmp_path / "form.hwpx", tmp_path / "form-filled.hwpx"
+    _build_fixture(source)
+    before = source.read_bytes()
+    plan = _plan_of(Path(__file__).parents[1] / "examples/skills/form-fill/SKILL.md")
+    plan.update(source=str(source), output=str(output), expectedRevision=_revision(source))
+
+    rehearsal = server.apply_form_fill(plan=server.analyze_form_fill(plan=plan)["compiledPlan"])
+    assert rehearsal["ok"] is True and rehearsal["dryRun"] is True
+    assert rehearsal["verificationReceipt"]["committed"] is False
+    assert not output.exists() and source.read_bytes() == before
+
+    plan.update(dryRun=False, idempotencyKey="department-example")
+    compiled = server.analyze_form_fill(plan=plan)["compiledPlan"]
+    commit = server.apply_form_fill(plan=compiled)
+    assert commit["ok"] is True and commit["dryRun"] is False
+    assert commit["verificationReceipt"]["committed"] is True
+    written = output.read_bytes()
+
+    again = server.apply_form_fill(plan=compiled)  # the same commit retried: replayed, not written twice
+    assert again["verificationReceipt"]["status"] == "replayed" and output.read_bytes() == written
+
+    verified = server.verify_form_fill(plan=compiled, expected_output_revision=commit["documentRevision"])
+    assert verified["ok"] is True and verified["output"]["revisionMatched"] is True
+    other = server.verify_form_fill(plan=compiled, expected_output_revision=_revision(source))
+    assert other["ok"] is False and other["output"]["revisionMatched"] is False
+
+
+def test_the_example_skill_stops_at_an_ambiguous_target(tmp_path: Path) -> None:
+    source, output = tmp_path / "form.hwpx", tmp_path / "form-filled.hwpx"
+    _build_fixture(source, duplicate_body_anchor=True)
+    plan = _single(_plan(source, output, dry_run=True), "body-owner")
+    with pytest.raises(Exception, match="(?i)anchor|ambiguous|count"):
+        server.analyze_form_fill(plan=plan)
+    assert not output.exists()
+
+
+def test_a_tiny_target_size_is_warned_before_and_after_the_commit(tmp_path: Path) -> None:
+    source, output = tmp_path / "form.hwpx", tmp_path / "out.hwpx"
+    _build_fixture(source)
+    with HwpxDocument.open(source) as document:
+        tiny = document.styles.ensure_run(size=1)
+        paragraph = document.tables.all[0].cell(1, 1).paragraphs[0]
+        paragraph.char_pr_id_ref = tiny
+        for run in paragraph.runs:
+            run.char_pr_id_ref = tiny
+        document.save(source)
+    plan = _single(_plan(source, output), "label-department")
+    with pytest.warns(SmallTextWarning, match=r"label-department \(1pt\)"):
+        compiled = server.analyze_form_fill(plan=plan)["compiledPlan"]
+    with pytest.warns(SmallTextWarning, match=r"row 1 column 1 \(1pt\)") as caught:
+        assert server.apply_form_fill(plan=compiled)["ok"] is True
+    assert not any("교육연구부" in str(item.message) for item in caught)

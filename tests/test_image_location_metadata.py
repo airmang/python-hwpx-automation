@@ -189,3 +189,64 @@ def test_a_file_that_is_not_a_package_is_refused_not_passed(tmp_path: Path) -> N
     path.write_bytes(b"\xD0\xCF\x11\xE0" + b"\x00" * 512)
     with pytest.raises(ValueError, match="not an HWPX"):
         scan_image_location_metadata(path)
+
+
+# -- PNG text chunks, compressed or not (#405) ---------------------------------------------------------
+
+_PNG_XMP = b'<rdf:Description exif:GPSLatitude="77,13.0N" exif:GPSLongitude="166,41E"/>'
+_PNG_PLAIN = b'<rdf:Description tiff:Make="Cam"/>'
+
+
+def png_with_text(*chunks: tuple[bytes, bytes], exif: bytes | None = None) -> bytes:
+    plain = _png(exif)
+    extra = b"".join(
+        struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+        for kind, data in chunks
+    )
+    return plain[:33] + extra + plain[33:]  # after the signature and IHDR
+
+
+def ztxt(text: bytes, *, method: int = 0) -> tuple[bytes, bytes]:
+    return b"zTXt", b"XML:com.adobe.xmp\x00" + bytes([method]) + zlib.compress(text)
+
+
+def itxt(text: bytes, *, compressed: bool, method: int = 0) -> tuple[bytes, bytes]:
+    body = zlib.compress(text) if compressed else text
+    return b"iTXt", b"XML:com.adobe.xmp\x00" + bytes([compressed, method]) + b"ko\x00\xec\x9c\x84\x00" + body
+
+
+@pytest.mark.parametrize("chunk, status", [
+    (ztxt(_PNG_XMP), "location_present"),
+    (itxt(_PNG_XMP, compressed=True), "location_present"),
+    (itxt(_PNG_XMP, compressed=False), "location_present"),
+    (ztxt(_PNG_PLAIN), "no_location"),
+    (itxt(_PNG_PLAIN, compressed=True), "no_location"),
+    (itxt(_PNG_PLAIN, compressed=False), "no_location"),
+    ((b"zTXt", ztxt(_PNG_XMP)[1][:-12]), "damaged"),  # the stream is cut short
+    ((b"zTXt", b"k\x00\x00not zlib"), "damaged"),
+    ((b"zTXt", b"no separator"), "damaged"),
+    ((b"iTXt", b"k\x00\x01\x00only-language"), "damaged"),
+    (ztxt(_PNG_XMP, method=9), "unsupported_format"),
+    (ztxt(bytes(17 * 1024 * 1024)), "limit_exceeded"),
+])
+def test_png_text_is_read_or_told_as_not_read(chunk: tuple[bytes, bytes], status: str) -> None:
+    assert image_location_status(png_with_text(chunk)) == (status, "png")
+
+
+def test_png_text_limits_count_over_the_whole_picture() -> None:
+    nine = ztxt(bytes(9 * 1024 * 1024))
+    assert image_location_status(png_with_text(nine))[0] == "no_location"
+    assert image_location_status(png_with_text(nine, nine))[0] == "limit_exceeded"
+    assert image_location_status(png_with_text(*[ztxt(b"x")] * 257))[0] == "limit_exceeded"
+
+
+def test_a_location_found_elsewhere_wins_over_text_that_was_not_read() -> None:
+    bad = (b"zTXt", b"k\x00\x00not zlib")
+    assert image_location_status(png_with_text(bad, ztxt(_PNG_XMP)))[0] == "location_present"
+    assert image_location_status(png_with_text(bad, exif=_tiff(gps=True)))[0] == "location_present"
+
+
+def test_unread_png_text_is_counted_as_not_checked(tmp_path: Path) -> None:
+    path = _document(tmp_path / "d.hwpx", {"a.png": png_with_text((b"zTXt", b"k\x00\x00not zlib"))})
+    result = scan_image_location_metadata(path)
+    assert result["notChecked"] == 1 and result["withLocation"] == 0

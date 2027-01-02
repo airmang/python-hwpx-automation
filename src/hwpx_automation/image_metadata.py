@@ -8,8 +8,8 @@ coordinates themselves are never decoded, returned, logged or put in an error me
 
 It is not face recognition or OCR, and it removes nothing.
 
-Formats read without any decoder: JPEG (EXIF and XMP), PNG (``eXIf`` and XMP text), WebP,
-TIFF and GIF (XMP). BMP, WMF and EMF cannot carry location tags. A picture in a format this
+Formats read without any picture decoder: JPEG (EXIF and XMP), PNG (``eXIf`` and XMP text,
+compressed or not), WebP, TIFF and GIF (XMP). BMP, WMF and EMF cannot carry location tags. A picture in a format this
 module does not read (HEIC, AVIF, SVG …), a damaged one, an encrypted one, and one over the
 size limit are each reported as such, never as clean.
 """
@@ -19,6 +19,7 @@ import os
 import re
 import struct
 import zipfile
+import zlib
 from pathlib import PurePosixPath
 from typing import Any
 
@@ -41,6 +42,9 @@ MAX_IMAGES = 2000
 _MAX_XML_BYTES = 64 * 1024 * 1024
 _MAX_IFD_ENTRIES = 4096
 _MAX_CHUNKS = 100_000
+#: Compressed PNG text past these, counted over one picture, is not inflated (``limit_exceeded``).
+_MAX_INFLATED_TEXT_BYTES = 16 * 1024 * 1024
+_MAX_COMPRESSED_TEXTS = 256
 
 LOCATION_PRESENT = "location_present"
 NO_LOCATION = "no_location"
@@ -63,6 +67,14 @@ _PICTURE_EXTENSIONS = frozenset({
 
 class _Damaged(Exception):
     """The picture's own structure is broken where the metadata would be."""
+
+
+class _NotRead(Exception):
+    """A part of the picture that may hold a location was not read; ``status`` says why."""
+
+    def __init__(self, status: str) -> None:
+        super().__init__(status)
+        self.status = status
 
 
 def _tiff_has_location(data: bytes, base: int) -> bool:
@@ -123,9 +135,50 @@ def _jpeg(data: bytes) -> bool:
     raise _Damaged  # ran out before the image data
 
 
+def png_compressed_text(kind: bytes, payload: bytes) -> bytes | None:
+    """The zlib stream of a PNG text chunk; None when its text is stored as it is."""
+    _keyword, mark, rest = payload.partition(b"\x00")
+    if kind == b"zTXt":
+        if not mark or not rest:
+            raise _NotRead(DAMAGED)
+        method = rest[0]
+        stream = rest[1:]
+    elif kind == b"iTXt":
+        if not mark or len(rest) < 2 or rest[0] > 1:
+            raise _NotRead(DAMAGED)
+        if rest[0] == 0:
+            return None
+        method = rest[1]
+        parts = rest[2:].split(b"\x00", 2)  # language, translated keyword, text
+        if len(parts) != 3:
+            raise _NotRead(DAMAGED)
+        stream = parts[2]
+    else:
+        return None
+    if method != 0:
+        raise _NotRead(UNSUPPORTED_FORMAT)
+    return stream
+
+
+def _inflate(stream: bytes, limit: int) -> bytes:
+    """The whole text of *stream*, when it is at most *limit* bytes."""
+    inflater = zlib.decompressobj()
+    try:
+        text = inflater.decompress(stream, limit + 1)
+    except zlib.error:
+        raise _NotRead(DAMAGED) from None
+    if len(text) > limit:
+        raise _NotRead(LIMIT_EXCEEDED)
+    if not inflater.eof:
+        raise _NotRead(DAMAGED)
+    return text
+
+
 def _png(data: bytes) -> bool:
     position = 8
     found = False
+    not_read: _NotRead | None = None
+    inflated = compressed = 0
     for _ in range(_MAX_CHUNKS):
         if position + 8 > len(data):
             raise _Damaged
@@ -136,9 +189,22 @@ def _png(data: bytes) -> bool:
         payload = data[position + 8:end]
         if kind == b"eXIf":
             found = _tiff_has_location(payload, 0) or found
-        elif kind in (b"iTXt", b"tEXt", b"zTXt") and _XMP_LOCATION.search(payload):
-            found = True
+        elif kind in (b"iTXt", b"tEXt", b"zTXt"):
+            try:
+                stream = png_compressed_text(kind, payload)
+                if stream is not None:
+                    compressed += 1
+                    if compressed > _MAX_COMPRESSED_TEXTS:
+                        raise _NotRead(LIMIT_EXCEEDED)
+                    payload = _inflate(stream, _MAX_INFLATED_TEXT_BYTES - inflated)
+                    inflated += len(payload)
+            except _NotRead as problem:  # a location found elsewhere in the picture still counts
+                not_read = not_read or problem
+            else:
+                found = found or _XMP_LOCATION.search(payload) is not None
         elif kind == b"IEND":
+            if not found and not_read is not None:
+                raise not_read
             return found
         position = end + 4
     raise _Damaged
@@ -212,6 +278,8 @@ def image_location_status(data: bytes) -> tuple[str, str]:
             return UNSUPPORTED_FORMAT, kind
     except (_Damaged, struct.error):
         return DAMAGED, kind
+    except _NotRead as problem:
+        return problem.status, kind
     return (LOCATION_PRESENT if present else NO_LOCATION), kind
 
 

@@ -16,7 +16,12 @@ import pytest
 from hwpx import HwpxDocument
 
 from hwpx_automation import server
-from hwpx_automation.errors import CORE_SAVE_REFUSALS, core_save_refusal_payload
+from hwpx_automation.errors import (
+    CORE_SAVE_REFUSAL_SUGGESTIONS,
+    CORE_SAVE_REFUSALS,
+    build_error_payload,
+    core_save_refusal_payload,
+)
 from hwpx_automation.hwpx_ops import HwpxOperationError, HwpxOps
 from hwpx_automation.runtime import _classified_error_payload
 
@@ -37,6 +42,33 @@ def test_an_unanchored_memo_save_is_a_document_save_failure() -> None:
     assert payload["code"] == "DOCUMENT_SAVE_FAILED"
     assert payload["details"] == {"coreCode": "note-memo-unanchored"}
     assert payload["message"] == CORE_SAVE_REFUSALS["note-memo-unanchored"]
+
+
+_DISK_ADVICE = build_error_payload(code="DOCUMENT_SAVE_FAILED", message="x")["suggestion"]
+
+
+@pytest.mark.parametrize("core_code", sorted(CORE_SAVE_REFUSALS))
+def test_each_refusal_says_what_to_do_about_its_own_cause(core_code: str) -> None:
+    error = Exception()
+    error.code = core_code  # type: ignore[attr-defined]
+    payload = core_save_refusal_payload(error)
+    assert payload is not None
+    suggestion = payload["suggestion"]
+    assert suggestion == CORE_SAVE_REFUSAL_SUGGESTIONS[core_code]
+    assert "디스크" not in suggestion and "권한" not in suggestion
+    assert payload["retryable"] is False and payload["code"] == "DOCUMENT_SAVE_FAILED"
+    built = build_error_payload(code="DOCUMENT_SAVE_FAILED", message="x", details={"coreCode": core_code})
+    assert built["suggestion"] == suggestion
+
+
+def test_a_failed_write_keeps_the_disk_advice_and_a_given_suggestion_wins() -> None:
+    assert "디스크" in _DISK_ADVICE
+    other = build_error_payload(code="DOCUMENT_SAVE_FAILED", message="x", details={"coreCode": "unknown"})
+    assert other["suggestion"] == _DISK_ADVICE
+    given = build_error_payload(
+        code="DOCUMENT_SAVE_FAILED", message="x", details={"coreCode": "open-safety-failed"}, suggestion="직접 쓴 안내"
+    )
+    assert given["suggestion"] == "직접 쓴 안내"
 
 
 def test_other_errors_are_not_save_refusals() -> None:
@@ -126,6 +158,7 @@ def test_a_repeated_entry_name_reaches_mcp_as_a_save_refusal(tmp_path: Path, lab
     assert data["error"]["category"] == "document"
     assert data["error"]["details"] == {"coreCode": "save-duplicate-entry-names"}
     assert data["error"]["message"] == CORE_SAVE_REFUSALS["save-duplicate-entry-names"]
+    assert data["error"]["suggestion"] == CORE_SAVE_REFUSAL_SUGGESTIONS["save-duplicate-entry-names"]
     assert source.read_bytes() == before and not (tmp_path / "out.hwpx").exists()
 
 

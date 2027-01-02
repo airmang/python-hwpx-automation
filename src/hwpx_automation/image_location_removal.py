@@ -10,7 +10,8 @@ picture's byte length stay as they were, so nothing is decoded or compressed aga
 document looks the same. Every other part of the package is copied byte for byte.
 
 A picture the scan cannot read (HEIC, a damaged file, an encrypted one, one over the size
-limit) is copied as it is and named in ``notCleaned``; the result is then ``partial``, never
+limit), and a PNG whose location sits in compressed text, which cannot be blanked without changing
+its length, is copied as it is and named in ``notCleaned``; the result is then ``partial``, never
 reported as clean. Manufacturer notes inside EXIF are not read, so a location a camera keeps
 only there is not found. As in the scan, no coordinate is decoded, returned or logged.
 
@@ -37,7 +38,7 @@ from typing import Any, Sequence, TextIO
 from hwpx.opc.security import ArchiveReader
 
 from .image_metadata import (
-    LOCATION_PRESENT, NO_LOCATION, NOT_CHECKED, image_location_status, scan_image_location_metadata,
+    LOCATION_PRESENT, NO_LOCATION, NOT_CHECKED, _NotRead, image_location_status, png_compressed_text, scan_image_location_metadata,
 )
 
 __all__ = [
@@ -142,7 +143,11 @@ def _clear_png(data: bytearray) -> None:
     while position + 8 <= len(data):
         length, kind = struct.unpack_from(">I4s", data, position)
         start, end = position + 8, position + 8 + length
-        if kind in (b"eXIf", b"iTXt", b"tEXt"):
+        # Compressed text stays: the scan of the result still finds its location, so nothing is called clean.
+        stored = kind in (b"eXIf", b"tEXt") or (
+            kind == b"iTXt" and png_compressed_text(kind, bytes(data[start:end])) is None
+        )
+        if stored:
             _clear_block(data, start, end)
             struct.pack_into(">I", data, end, zlib.crc32(data[position + 4:end]))
         if kind == b"IEND":
@@ -180,7 +185,7 @@ def strip_image_location(data: bytes) -> bytes | None:
             _clear_tiff(cleaned, 0)
         else:  # GIF: the only place is its XMP text
             cleaned = bytearray(_clear_xmp(data))
-    except (struct.error, IndexError):
+    except (struct.error, IndexError, _NotRead):
         return None
     result = bytes(cleaned)
     if len(result) != len(data) or image_location_status(result) != (NO_LOCATION, kind):

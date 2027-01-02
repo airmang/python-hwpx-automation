@@ -1,16 +1,21 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import zipfile
+from collections.abc import Callable
 from pathlib import Path
 from xml.etree import ElementTree as ET
 from xml.sax.saxutils import escape
 
 import pytest
+from hwpx import HwpxDocument
 
+import hwpx_automation.api as api
 import hwpx_automation.server as server
 import hwpx_automation.form_fill as form_fill_module
 from hwpx_automation.core.document import open_doc, save_doc
+from hwpx_automation.form_fill import CanonicalFormFillInput, FormFillPlanInput
 from hwpx_automation.fastmcp_adapter import snapshot_runtime_tools
 from hwpx.tools.package_validator import validate_package
 from hwpx.tools.validator import validate_document
@@ -561,3 +566,219 @@ def test_invalid_docx_returns_structured_recovery_hint(tmp_path: Path) -> None:
 
     with pytest.raises(ValueError, match="provide input_json"):
         server.analyze_form_fill(str(source), input_docx=str(bad_docx))
+
+
+# -- the three input forms mean the same, and "ready" means filled (#410, #411, #412, #406) ------------
+
+
+def _paragraph_input(**paragraph: object) -> dict:
+    return {
+        "schemaVersion": "hwpx.formfill.v1",
+        "paragraphs": [{"key": "a", "target": {"kind": "placeholder", "token": "{{a}}"}, **paragraph}],
+    }
+
+
+def _runs(path: Path, *paragraphs: list[str]) -> Path:
+    """A document with one paragraph per list, one run per string."""
+
+    document = HwpxDocument.new()
+    for texts in paragraphs:
+        paragraph = document.add_paragraph("", include_run=False)
+        for text in texts:
+            paragraph.add_run(text)
+    document.save(path)
+    return path
+
+
+def _body(path: Path) -> list[str]:
+    return [paragraph.text for paragraph in open_doc(str(path)).paragraphs if paragraph.text]
+
+
+@pytest.mark.parametrize("tool", [api.analyze_form_fill, server.analyze_form_fill])
+@pytest.mark.parametrize("paragraph, value, policy", [
+    ({"text": "수업 설계"}, "수업 설계", "preserve-placeholder"),
+    ({"text": "수업 설계", "value": ""}, "", "preserve-placeholder"),
+    ({"text": "수업 설계", "value": None}, "수업 설계", "preserve-placeholder"),
+    ({"value": 0}, "0", "preserve-placeholder"),
+    ({"value": False}, "False", "preserve-placeholder"),
+    ({"text": "수업 설계", "stylePolicy": "preserve-target"}, "수업 설계", "preserve-target"),
+])
+def test_a_paragraph_means_the_same_as_dict_json_and_model(
+    tmp_path: Path, tool: Callable, paragraph: dict, value: str, policy: str
+) -> None:
+    source = _runs(tmp_path / "in.hwpx", ["안건: {{a}}"])
+    data = _paragraph_input(**paragraph)
+    for number, given in enumerate((data, json.dumps(data), CanonicalFormFillInput.model_validate(data))):
+        output = tmp_path / f"out{number}.hwpx"
+        plan = tool(source_filename=str(source), input_json=given, destination_filename=str(output))
+        (mapping,) = plan["mappings"]["resolved"]
+        assert (mapping["value"], mapping["stylePolicy"]) == (value, policy)
+        # The plan may come back through its own model as well.
+        typed = FormFillPlanInput.model_validate(plan)
+        assert api.apply_form_fill(analysis=typed)["handoff_status"] == "ready"
+        assert _body(output) == [f"안건: {value}"]
+
+
+def test_field_defaults_stay_and_null_is_no_value(tmp_path: Path) -> None:
+    source = tmp_path / "in.hwpx"
+    _build_template(source)
+    data = {"fields": [{"label": "일시"}, {"label": "장소", "value": None}]}
+    for given in (data, CanonicalFormFillInput.model_validate(data)):
+        resolved = api.analyze_form_fill(source_filename=str(source), input_json=given)["mappings"]["resolved"]
+        assert [(item["value"], item["stylePolicy"]) for item in resolved] == [("", "preserve-target")] * 2
+
+
+@pytest.mark.parametrize("paragraphs, code, found, replaceable", [
+    ([["안건"]], "placeholder_not_found", 0, 0),
+    ([["안건: {{", "a}}"]], "placeholder_split_across_runs", 1, 0),
+    ([["안건: {{a}}"], ["다시 {{", "a}}"]], "placeholder_partly_split_across_runs", 2, 1),
+])
+def test_a_placeholder_that_cannot_be_filled_completely_blocks(
+    tmp_path: Path, paragraphs: list[list[str]], code: str, found: int, replaceable: int
+) -> None:
+    source = _runs(tmp_path / "in.hwpx", *paragraphs)
+    output = _runs(tmp_path / "out.hwpx", ["이미 있던 문서"])
+    before = (_sha256(source), _sha256(output))
+
+    plan = server.analyze_form_fill(
+        str(source), input_json=_paragraph_input(text="새 안건"), destination_filename=str(output)
+    )
+    assert plan["resolved_count"] == 0
+    (entry,) = plan["mappings"]["unresolved"]
+    assert (entry["reason_code"], entry["found_count"], entry["replaceable_count"]) == (code, found, replaceable)
+    assert not any("안건" in str(value) for value in entry.values())  # counts and codes, no document text
+    assert server.apply_form_fill(analysis=plan)["handoff_status"] == "blocked"
+
+    # A plan made before this check says "resolved": the apply finds out for itself.
+    plan["mappings"] = {
+        "unresolved": [],
+        "resolved": [{"kind": "placeholder", "key": "a", "token": "{{a}}", "value": "새 안건"}],
+    }
+    result = server.apply_form_fill(analysis=plan)
+    assert result["handoff_status"] == "blocked" and result["persisted"] is False
+    assert result["reason_code"] == "placeholders_not_filled"
+    assert [item["reason_code"] for item in result["unresolved"]] == [code]
+    assert (_sha256(source), _sha256(output)) == before
+    assert sorted(path.name for path in tmp_path.iterdir()) == ["in.hwpx", "out.hwpx"]
+
+
+@pytest.mark.parametrize("value", ["새 안건", "", "두 줄\n안건", "{{a}} 다시"])
+def test_a_placeholder_repeated_in_whole_runs_is_filled_everywhere(tmp_path: Path, value: str) -> None:
+    source = _runs(tmp_path / "in.hwpx", ["{{a}}, {{a}}"], ["앞 ", "{{a}}", " 뒤"])
+    output = tmp_path / "out.hwpx"
+    plan = server.analyze_form_fill(
+        str(source), input_json=_paragraph_input(value=value), destination_filename=str(output)
+    )
+    result = server.apply_form_fill(analysis=plan)
+    assert result["handoff_status"] == "ready"
+    assert (result["applied"][0]["found_count"], result["applied"][0]["replaced_count"]) == (3, 3)
+    assert _body(output) == [f"{value}, {value}", f"앞 {value} 뒤"]
+
+
+def test_two_placeholders_in_one_paragraph_are_both_kept(tmp_path: Path) -> None:
+    source = _runs(tmp_path / "in.hwpx", ["{{a}} 그리고 {{b}}"])
+    data = {"paragraphs": [
+        {"key": name, "text": name.upper(), "target": {"kind": "placeholder", "token": f"{{{{{name}}}}}"}}
+        for name in "ab"
+    ]}
+    plan = api.analyze_form_fill(
+        source_filename=str(source), input_json=data, destination_filename=str(tmp_path / "out.hwpx")
+    )
+    assert api.apply_form_fill(analysis=plan)["handoff_status"] == "ready"
+    assert _body(tmp_path / "out.hwpx") == ["A 그리고 B"]
+
+
+@pytest.mark.parametrize("by", ["plan_id", "analysis"])
+def test_a_plan_is_not_applied_to_a_source_that_changed(tmp_path: Path, by: str) -> None:
+    source, output = tmp_path / "in.hwpx", tmp_path / "out.hwpx"
+    _build_template(source)
+    _runs(output, ["이미 있던 문서"])
+    kept = _sha256(output)
+
+    def plan() -> dict:
+        return server.analyze_form_fill(
+            str(source), input_json=_structured_input(), destination_filename=str(output)
+        )
+
+    old = plan()
+    same = tmp_path / "same-content.hwpx"
+    same.write_bytes(source.read_bytes())
+
+    with open_doc(str(source)) as document:  # a table goes in front: table 0 is now another table
+        document.sections[0].paragraphs[0].add_table(3, 2)
+        document.save(source)
+    changed = _sha256(source)
+
+    given = {"plan_id": old["plan_id"]} if by == "plan_id" else {"analysis": old}
+    result = server.apply_form_fill(**given)
+    assert result["handoff_status"] == "blocked" and result["persisted"] is False
+    assert result["reason_code"] == "source_changed_since_analysis"
+    assert result["source"]["matches_analysis"] is False and "analyze_form_fill" in result["next_action"]
+    assert (_sha256(source), _sha256(output)) == (changed, kept)
+
+    # The same content at another path is the document that was analyzed.
+    moved = server.apply_form_fill(
+        **given, source_filename=str(same), destination_filename=str(tmp_path / "moved.hwpx")
+    )
+    assert moved["handoff_status"] == "ready" and moved["source"]["matches_analysis"] is True
+
+    # Mapping anew, by a new analysis or by giving the input again, fits the source as it is now.
+    for call in ({"analysis": plan()}, {**given, "canonical_input": _structured_input()}):
+        fresh = server.apply_form_fill(**call)
+        assert fresh["handoff_status"] == "ready" and fresh["source"]["matches_analysis"] is True
+        assert server.get_table_text(str(output), 1)["data"][1] == ["장소", "AI실"]
+
+
+def test_a_plan_without_a_hash_is_applied_and_says_it_was_not_compared(tmp_path: Path) -> None:
+    source = tmp_path / "in.hwpx"
+    _build_template(source)
+    plan = server.analyze_form_fill(
+        str(source), input_json=_structured_input(), destination_filename=str(tmp_path / "out.hwpx")
+    )
+    del plan["source"]["sha256"]
+    result = server.apply_form_fill(analysis=plan)
+    assert result["handoff_status"] == "ready" and result["source"]["matches_analysis"] is None
+
+
+def _form_with_a_one_point_cell(path: Path) -> Path:
+    """이름 takes its value in a 1pt cell, 학과 in a 9pt one; the 6pt note and the 1pt gap are meant so."""
+
+    document = HwpxDocument.new()
+    table = document.add_table(2, 2)
+    for row, (label, size) in enumerate((("이름", 1), ("학과", 9))):
+        table.cell(row, 0).text = label
+        paragraph = table.cell(row, 1).paragraphs[0]
+        style = document.styles.ensure_run(size=size)
+        paragraph.char_pr_id_ref = style
+        for run in paragraph.runs:
+            run.char_pr_id_ref = style
+    document.add_paragraph("주: 작은 각주", char_pr_id_ref=document.styles.ensure_run(size=6))
+    document.add_paragraph("", char_pr_id_ref=document.styles.ensure_run(size=1))
+    document.save(path)
+    return path
+
+
+@pytest.mark.parametrize("target", [None, {"kind": "cell", "table_index": 0, "row": 0, "col": 1}])
+def test_a_value_that_takes_a_tiny_size_is_told_before_and_after(tmp_path: Path, target: dict | None) -> None:
+    source = _form_with_a_one_point_cell(tmp_path / "in.hwpx")
+    before = _sha256(source)
+    name = {"label": "이름", "value": "홍길동", **({"target": target} if target else {})}
+    plan = server.analyze_form_fill(
+        str(source), input_json={"fields": [name, {"label": "학과", "value": "국어"}]},
+        destination_filename=str(tmp_path / "out.hwpx"),
+    )
+    result = server.apply_form_fill(analysis=plan)
+    for report in (plan["smallText"], result["smallText"]):
+        assert report["status"] == "found"
+        (found,) = report["findings"]  # only the new text: not 학과, the note or the empty gap
+        assert found["sizePt"] == 1.0 and (found["location"]["row"], found["location"]["column"]) == (0, 1)
+        assert "홍길동" not in str(report)
+    assert result["applied"][0]["style_preserved"] is True and result["review_required"] is True
+    assert _sha256(source) == before
+
+    fine = server.analyze_form_fill(
+        str(source), input_json={"fields": [{"label": "학과", "value": "국어"}]},
+        destination_filename=str(tmp_path / "fine.hwpx"),
+    )
+    assert fine["smallText"] == {"status": "none", "findings": []}
+    assert server.apply_form_fill(analysis=fine)["review_required"] is False

@@ -87,11 +87,14 @@ Suggested order:
 1. Keep the approved source immutable and choose a distinct output path.
 2. Read visible structure with `list_form_fields`, `get_document_outline`, `get_paragraphs_text`, and `get_table_map`.
 3. Build one strict `hwpx.mixed-form-plan/v1` covering the required `nativeField`, `labelCell`, `canonicalPath`, and `bodyAnchor` operations.
-4. Call `analyze_form_fill(plan=...)` without modifying the document; review the compiled plan, locator evidence, revisions, and any ambiguity.
-5. Apply the reviewed compiled plan with `apply_form_fill(plan=compiledPlan)`. The output is committed once or rolled back as a whole.
-6. Call `verify_form_fill(plan=compiledPlan, expected_output_revision=...)` and retain the unified open-safety, byte-preservation, reopen, privacy, and optional render receipt.
-7. Use `apply_evalplan_fill` for the preserved evaluation-plan workflow and `compose_exam` for exam composition; do not fold either into the generic mixed-form route.
-8. Use `fill_form_field`, `batch_replace`, or `set_table_cell_text` only for retained single-target compatibility work where the canonical mixed transaction is unnecessary.
+4. Call `analyze_form_fill(plan=...)` with `dryRun: true`. Stop and ask when a locator is ambiguous or missing; nothing is written yet.
+5. Call `apply_form_fill(plan=compiledPlan)` and review `semanticDiff`. The answer says `dryRun: true` and **no output file exists**: it is a rehearsal, never the delivery.
+6. After approval, analyze the same operations again with `dryRun: false`, a new `idempotencyKey` and the current source revision as `expectedRevision`, then call `apply_form_fill(plan=compiledPlan)` once. Deliver only when `ok: true`, `dryRun: false` and `verificationReceipt.committed: true`.
+7. Call `verify_form_fill(plan=compiledPlan, expected_output_revision=...)` with the `documentRevision` of that commit, not of the rehearsal.
+8. Use `apply_evalplan_fill` for the preserved evaluation-plan workflow and `compose_exam` for exam composition; do not fold either into the generic mixed-form route.
+9. Use `fill_form_field`, `batch_replace`, or `set_table_cell_text` only for retained single-target compatibility work where the canonical mixed transaction is unnecessary.
+
+A complete plan that fills one labeled cell, the difference between retrying a commit and starting new work, and what each answer proves are in [`examples/skills/form-fill/SKILL.md`](../examples/skills/form-fill/SKILL.md). That file stands on its own, so it can be uploaded as a skill outside this repository.
 
 Layout drift controls:
 
