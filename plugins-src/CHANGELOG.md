@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+- Codex 번들의 런처가 Python 3.10 이상을 골라 씁니다. 전에는 PATH에서 처음 만난 `python3`을 썼습니다. macOS에서
+  `/usr/bin`이 앞에 있으면 Apple의 3.9가 잡혀 패키지를 설치하지 못했고, HWPX 도구가 하나도 나타나지 않았습니다. 쓸 만한 Python이 없으면
+  `uv`로 3.12를 받습니다.
 - Antigravity 전용 번들(`antigravity/hwpx-plugin`)을 더합니다. Antigravity Marketplace가 요구하는 표시 이름, 설명, 로고, README를 갖추고
   `server/uv.lock`에 고정한 엔진만 씁니다. 스스로 새 엔진을 받지 않으며, 새 엔진은 플러그인 새 판으로만 들어옵니다.
 - 운영 계획서, 결과 보고서, 회의록, 신청서, 행사 안내문, 1쪽 요약 보고를 새로 만들 때 스킬이 모습을 한 번 묻습니다(기본형, 디자인형, 공공기관형,

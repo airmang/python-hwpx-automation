@@ -107,6 +107,26 @@ def test_cold_start_builds_one_generation_and_points_current(tmp_path: Path) -> 
     _no_leftovers(tmp_path)
 
 
+def test_an_old_first_python_is_passed_over(tmp_path: Path) -> None:
+    """``uv python find`` alone answers with Apple's 3.9 when /usr/bin comes first; the packages need 3.10."""
+
+    old = tmp_path / "python3.9"
+    old.write_text("#!/bin/sh\nexit 1\n", encoding="utf-8")
+    old.chmod(0o755)
+    result = _launch(_env(tmp_path, FAKE_UV_OLD_PYTHON=str(old)), "--stdio-probe")
+    assert result.returncode == 0, result.stderr
+    calls = [json.loads(line) for line in (tmp_path / "uv-calls.jsonl").read_text(encoding="utf-8").splitlines()]
+    assert ["python", "find", ">=3.10"] in calls and ["python", "find"] not in calls
+    assert all("--python" in call for call in calls if call[0] == "venv")
+
+
+def test_a_machine_without_a_supported_python_gets_one(tmp_path: Path) -> None:
+    result = _launch(_env(tmp_path, FAKE_UV_NO_PYTHON="1"), "--stdio-probe")
+    assert result.returncode == 0, result.stderr
+    calls = [json.loads(line) for line in (tmp_path / "uv-calls.jsonl").read_text(encoding="utf-8").splitlines()]
+    assert ["python", "install", "--quiet", "3.12"] in calls
+
+
 def test_warm_start_execs_server_without_touching_the_index(tmp_path: Path) -> None:
     env = _env(tmp_path)
     assert _launch(env, "--help").returncode == 0
