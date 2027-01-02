@@ -555,7 +555,7 @@ def set_cell_text(
     table = tables[table_index]
     if row < 0 or row >= len(table.rows):
         raise ValueError(f"유효하지 않은 row: {row}")
-    if col < 0 or col >= len(table.rows[row].cells):
+    if col < 0 or col >= table.column_count:
         raise ValueError(f"유효하지 않은 col: {col}")
     try:
         table.set_cell_text(
@@ -566,9 +566,9 @@ def set_cell_text(
             split_paragraphs=split_paragraphs,
         )
     except TypeError:
-        table.rows[row].cells[col].text = text or ""
+        table.cell(row, col).text = text or ""
 
-    cell = table.rows[row].cells[col]
+    cell = table.cell(row, col)
     for paragraph in getattr(cell, "paragraphs", None) or []:
         repair_pathological_text_spacing(
             doc,
@@ -604,10 +604,10 @@ def split_cell_in_table(doc: HwpxDocument, table_index: int, row: int, col: int)
     table = tables[table_index]
     if row < 0 or row >= len(table.rows):
         raise ValueError(f"유효하지 않은 row: {row}")
-    if col < 0 or col >= len(table.rows[row].cells):
+    if col < 0 or col >= table.column_count:
         raise ValueError(f"유효하지 않은 col: {col}")
 
-    cell = table.rows[row].cells[col]
+    cell = table.cell(row, col)
     row_span, col_span = cell.span
     original = {"rowSpan": row_span, "colSpan": col_span}
 

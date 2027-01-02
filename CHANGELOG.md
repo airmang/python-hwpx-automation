@@ -41,6 +41,8 @@
 
 ### Fixed
 
+- 양식 채움과 표 칸 쓰기: 위에서 내려온 세로 병합이 지나는 행의 칸을 격자 좌표로 찾는다. 전에는 그 행에 든 칸의 순서로 찾아, 분석이 찾은 칸을
+  적용하다 `IndexError`로 멈추거나 채우기 전 값과 서식을 옆 칸 것으로 보고했다. `set_table_cell_text`와 병합 칸 나누기도 같다(#421).
 - `apply_document_commands`: 표 칸 문단(중첩 표의 칸도)에 `set`으로 `alignment`, `lineSpacingPercent`, `keepWithNext`,
   `breakBefore`를 주면 `not_found`(`paragraph is detached`)로 거부되던 것을 고쳤다(#401, yimsemin 님 제보). 본문 문단 번호로
   바꿔 넘기던 것을 문단 객체 그대로 python-hwpx에 넘긴다. 지정한 문단만 바뀐다.
