@@ -26,6 +26,9 @@
   묶고, 마지막 줄에 한두 글자만 남은 문단은 자간을 최대 5% 조여 윗줄로 올린다. 줄이 바뀌는 자리는 조판 추정으로 본다.
   계획(plan)이나 마크다운으로 문서를 새로 만들 때도 적용한다. 받은 문서를 고치는 경로에는 적용하지 않는다.
 
+- 양식 채움이 빈 칸의 아주 작은 글자 크기(8pt 미만)를 물려받으면 알린다. `hwpx.formfill.v1`은 분석과 결과의 `smallText`, 결과의
+  `review_required`로, 혼합 양식 계획은 `SmallTextWarning` 경고로 알린다. 크기를 바꾸지는 않는다(#406).
+
 ### Changed
 
 - 새 문서의 쪽 경계: 제목, 표 제목, 단위 표시, 범례가 쪽 끝에 홀로 남지 않고 뒤따르는 표나 글과 같은 쪽에 놓인다. 긴 표는 통째로
@@ -39,6 +42,17 @@
 - `apply_document_commands`: 표 칸 문단(중첩 표의 칸도)에 `set`으로 `alignment`, `lineSpacingPercent`, `keepWithNext`,
   `breakBefore`를 주면 `not_found`(`paragraph is detached`)로 거부되던 것을 고쳤다(#401, yimsemin 님 제보). 본문 문단 번호로
   바꿔 넘기던 것을 문단 객체 그대로 python-hwpx에 넘긴다. 지정한 문단만 바뀐다.
+- `hwpx.formfill.v1` 양식 채움: 문단의 `text`를 `CanonicalFormFillInput` 모델로 주면 빈 값이 적히던 것을 고쳤다. dict, JSON 문자열, 모델이
+  같은 값과 서식 정책이 된다. `null`은 값이 없는 것으로 보며 `None`이라는 글자를 적지 않는다(#410).
+- `hwpx.formfill.v1` 양식 채움: 자리표시자가 본문에 없거나 서식이 다른 조각에 걸쳐 다 바꾸지 못하면 `ready`로 끝내지 않고 `blocked`와
+  사유(`reason_code`), 건수를 돌려준다. 이때 결과 파일을 만들거나 덮어쓰지 않는다(#411).
+- `hwpx.formfill.v1` 양식 채움: 분석한 뒤 내용이 달라진 원본에는 이전 매핑을 쓰지 않고 `source_changed_since_analysis`로 멈춘다. 내용이
+  같으면 경로가 달라도 된다. `canonical_input`을 다시 주면 지금 원본으로 매핑을 새로 만든다. 해시가 없는 계획은 전처럼 적용하고
+  `source.matches_analysis`를 `null`로 알린다(#412).
+- 저장 거부 안내: 문서 구조 때문에 저장을 거부했을 때 디스크와 권한을 확인하라고 하지 않고 원인마다 할 일을 알린다(#407).
+- 사진 위치 정보 점검: PNG의 압축된 XMP(`zTXt`, 압축 `iTXt`)도 풀어서 본다. 풀 수 없거나 한도를 넘으면 정상이 아니라 미확인으로 알린다.
+  압축된 글 속 위치는 지우지 않고 `notCleaned`에 남긴다(#405).
+- MCP 리소스에 `hwpx://contract/api-index`를 더했다. 설치된 python-hwpx에 이 문서가 없으면 목록에 올리지 않는다(#408).
 
 ## [8.3.4] - 2026-12-27
 

@@ -165,6 +165,10 @@ def suggestion_for_error(
             mapped = DEFAULT_ERROR_SUGGESTIONS.get(pipeline_code)
             if mapped:
                 return mapped
+    if error_code == "DOCUMENT_SAVE_FAILED" and details:
+        core_code = details.get("coreCode")
+        if isinstance(core_code, str) and core_code in CORE_SAVE_REFUSAL_SUGGESTIONS:
+            return CORE_SAVE_REFUSAL_SUGGESTIONS[core_code]
     return DEFAULT_ERROR_SUGGESTIONS.get(error_code) or hint
 
 
@@ -220,6 +224,17 @@ CORE_SAVE_REFUSALS: Dict[str, str] = {
     # byte patch refuse it before writing. Reading it stays allowed.
     "save-duplicate-entry-names": "파일(ZIP) 안에 이름이 같은 항목이 둘 이상 있어 저장하지 않았습니다. 그대로 쓰면 그 가운데 하나의 내용만 남습니다. 한/글에서 열어 다시 저장한 파일로 작업하세요.",
     "save-archive-content-mismatch": "써 놓은 파일의 내용이 저장하려던 것과 달라 저장하지 않았습니다.",
+}
+
+#: What to do about each refusal. None is about the output path or the disk, so saving the same
+#: document again, elsewhere or not, is refused again.
+CORE_SAVE_REFUSAL_SUGGESTIONS: Dict[str, str] = {
+    "note-memo-unanchored": "메모를 달 문단을 지정해 메모를 문단에 걸거나, 필요 없는 메모면 지운 뒤 저장하세요. 저장 위치를 바꿔도 해결되지 않습니다.",
+    "master-page-unlinked": "새 바탕쪽을 쓸 구역에 연결하거나, 필요 없는 바탕쪽이면 만들지 말고 저장하세요. 저장 위치를 바꿔도 해결되지 않습니다.",
+    "open-safety-failed": "원본은 그대로 두고 validate_structure로 진단을 확인해, 문제를 만든 편집을 고친 뒤 저장하세요. 검사를 건너뛰고 저장하지 마세요.",
+    "section-properties-not-first": "원본은 그대로 두고 repair_hwpx로 고친 사본을 만들어 그 사본으로 작업하거나, python-hwpx를 7.0.2 이상으로 올리세요.",
+    "save-duplicate-entry-names": "원본은 그대로 보관하고, 한/글에서 열어 다른 이름으로 다시 저장한 정상 사본으로 작업하세요. 저장 위치를 바꿔도 해결되지 않습니다.",
+    "save-archive-content-mismatch": "원본은 그대로 보관하고, 원본에서 새로 연 문서로 같은 편집을 한 번만 다시 해 보세요. 또 거부되면 그 결과를 쓰지 말고 민감정보를 뺀 최소 사례로 보고하세요.",
 }
 
 

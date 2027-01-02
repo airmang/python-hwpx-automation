@@ -52,6 +52,7 @@ from .core.content import (
 )
 from .core.document import open_doc
 from .core.formatting import list_styles_in_doc
+from .print_check import newly_small_text, small_text
 from .storage import build_hwpx_open_safety_report, refuse_existing_hwp_overwrite
 from .upstream import repair_pathological_text_spacing, validate_document_path
 from .utils.helpers import BoundedExpiringStore, resolve_path
@@ -169,9 +170,28 @@ class FormFillPlanInput(_FormFillModel):
 
 
 def _typed_payload(value: BaseModel | dict[str, Any] | str | None) -> dict[str, Any] | str | None:
-    if isinstance(value, BaseModel):
-        return value.model_dump(by_alias=True, exclude_none=True)
-    return value
+    if not isinstance(value, BaseModel):
+        return value
+    payload = value.model_dump(by_alias=True, exclude_none=True)
+    if isinstance(value, CanonicalFormFillInput):
+        _drop_unset_paragraph_defaults(value, payload)
+    elif isinstance(value, FormFillPlanInput):
+        _drop_unset_paragraph_defaults(value.canonical_input, payload["canonicalInput"])
+    return payload
+
+
+def _drop_unset_paragraph_defaults(model: CanonicalFormFillInput, payload: dict[str, Any]) -> None:
+    """Leave out what the caller left out of a paragraph, as the same input given as a dict does.
+
+    A paragraph takes its value from ``text`` when ``value`` is absent, and has its own default
+    style policy; the model's defaults, which are those of ``fields``, would hide both (#410).
+    """
+
+    for paragraph, dumped in zip(model.paragraphs, payload["paragraphs"], strict=True):
+        if "value" not in paragraph.model_fields_set:
+            dumped.pop("value", None)
+        if "style_policy" not in paragraph.model_fields_set:
+            dumped.pop("stylePolicy", None)
 
 
 def _clear_paragraph_layout_cache(paragraph: Any) -> None:
@@ -218,6 +238,7 @@ def analyze_form_fill_workflow(
     styles = list_styles_in_doc(doc)
     outline = _document_outline(doc)
     mappings = _build_mapping_analysis(doc, canonical_input)
+    small = _predicted_small_text(doc, mappings["resolved"])  # last: it fills this opened copy in memory
     plan_id = f"ff_{uuid.uuid4().hex[:16]}"
 
     analysis: dict[str, Any] = {
@@ -251,6 +272,7 @@ def analyze_form_fill_workflow(
         "mappings": mappings,
         "unresolved_count": len(mappings["unresolved"]),
         "resolved_count": len(mappings["resolved"]),
+        "smallText": small,
         "mutated": False,
         "next_tool": "apply_form_fill",
         "options": _typed_payload(options) or {},
@@ -312,16 +334,33 @@ def _apply_resolved_mappings(doc: Any, resolved: Sequence[Mapping[str, Any]]) ->
         elif mapping.get("kind") == "placeholder":
             token = str(mapping["token"])
             value = str(mapping.get("value", ""))
+            found_count, _ = _count_placeholder(doc, token)
             replacements = _replace_placeholder(doc, token, value)
             applied.append(
                 {
                     **mapping,
+                    "found_count": found_count,
                     "replaced_count": sum(item["replace_count"] for item in replacements),
                     "replacements": replacements,
                     "style_preserved": all(item["style_preserved"] for item in replacements),
                 }
             )
     return applied
+
+
+def _predicted_small_text(doc: Any, resolved: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
+    """Which values would come out too small to read, by filling *doc*, which is never saved.
+
+    A cell squeezed with a 1 pt empty paragraph hands that size to the value written into it (#406).
+    The size is told, not changed: the target's own formatting is kept.
+    """
+
+    try:
+        before = small_text(doc)
+        _apply_resolved_mappings(doc, resolved)
+        return newly_small_text(before, small_text(doc))
+    except Exception:  # what cannot be filled is the apply's to refuse, with its own error
+        return {"status": "not_checked", "findings": []}
 
 
 def _close_document(doc: Any) -> None:
@@ -340,13 +379,26 @@ def apply_form_fill_workflow(
     confirm: bool = True,
     mask: bool = True,
 ) -> dict[str, Any]:
-    """Apply a resolved form-fill plan to a copied destination and validate it."""
+    """Apply a resolved form-fill plan to a copied destination and validate it.
+
+    The mappings of a plan hold for the document that was analyzed, so the copy is compared with the
+    ``sha256`` the plan records before anything is written:
+
+    - the source has other content: ``blocked`` with ``reason_code: source_changed_since_analysis``.
+      That is also so for ``source_filename``; another path with the same content is fine.
+    - ``canonical_input`` is given: the mappings are made anew from the source as it is now, and the
+      copy is compared with that.
+    - the plan records no hash: it is applied, and ``source.matches_analysis`` is ``None``.
+    """
 
     if not confirm:
         raise ValueError("confirm must be true to apply form-fill mutations")
 
     plan = _resolve_analysis(plan_id=plan_id, analysis=analysis)
+    # What the mappings were made from: cell and paragraph numbers hold for that content only.
+    mapped_hash = _analyzed_hash(plan)
     if canonical_input is not None:
+        mapped_hash = sha256_file(_source_path_from_plan(plan, source_filename))  # mapped anew below
         plan["canonicalInput"] = _load_canonical_input(input_json=_typed_payload(canonical_input))
         doc_for_mapping = open_doc(_source_path_from_plan(plan, source_filename))
         try:
@@ -387,10 +439,47 @@ def apply_form_fill_workflow(
     try:
         shutil.copy2(source, tmp_destination)
         copied_hash = sha256_file(tmp_destination)
+        source_report: dict[str, Any] = {
+            "path": str(source),
+            "sha256_analyzed": mapped_hash,
+            # None: a plan that records no hash (an old or hand-made one) is applied unchecked.
+            "matches_analysis": None if mapped_hash is None else mapped_hash == copied_hash,
+        }
+
+        def blocked(code: str, reason: str, next_action: str, entries: list[dict[str, Any]]) -> dict[str, Any]:
+            return {
+                "handoff_status": "blocked",
+                "plan_id": plan.get("plan_id"),
+                "reason": reason,
+                "reason_code": code,
+                "next_action": next_action,
+                "unresolved": _mask_report(entries) if mask else entries,
+                "applied": [],
+                "source": {**source_report, "sha256": copied_hash},
+                "destination": {"path": str(destination)},
+                "persisted": False,
+            }
+
+        if source_report["matches_analysis"] is False:
+            return blocked(
+                "source_changed_since_analysis",
+                "the source is not the document that was analyzed",
+                "run analyze_form_fill again on this source and apply the new plan",
+                [],
+            )
 
         doc = open_doc(str(tmp_destination))
         try:
+            small_before = small_text(doc)
             applied = _apply_resolved_mappings(doc, plan.get("mappings", {}).get("resolved", []))
+            unfilled = _unfilled_placeholders(applied)
+            if unfilled:
+                return blocked(
+                    "placeholders_not_filled",
+                    "some placeholders were not replaced everywhere",
+                    "fix the template or the targets, then run analyze_form_fill again",
+                    unfilled,
+                )
             save_report = _save_form_fill_document(doc, tmp_destination)
         finally:
             _close_document(doc)
@@ -398,6 +487,8 @@ def apply_form_fill_workflow(
         reread_doc = open_doc(str(tmp_destination))
         try:
             touched = _reread_touched(reread_doc, applied)
+            unkept = _unkept_placeholders(reread_doc, applied)
+            small = newly_small_text(small_before, small_text(reread_doc))
         finally:
             _close_document(reread_doc)
         validation = _runtime_validation(str(tmp_destination))
@@ -405,7 +496,8 @@ def apply_form_fill_workflow(
         source_after_mtime = source.stat().st_mtime_ns
         output_hash = sha256_file(tmp_destination)
         ok = bool(
-            validation["validate_structure"]["ok"]
+            not unkept
+            and validation["validate_structure"]["ok"]
             and validation["validate_package"]["ok"]
             and validation["validate_document"]["ok"]
             and validation["openSafety"]["ok"]
@@ -419,7 +511,7 @@ def apply_form_fill_workflow(
             "handoff_status": "ready" if ok else "blocked",
             "plan_id": plan.get("plan_id"),
             "source": {
-                "path": str(source),
+                **source_report,
                 "sha256_before": source_before_hash,
                 "sha256_after": source_after_hash,
                 "mtime_ns_before": source_before_mtime,
@@ -435,10 +527,13 @@ def apply_form_fill_workflow(
             "repair": repair_result,
             "lineage_id": _lineage_id(source_before_hash, str(destination)),
             "applied": _mask_report(applied) if mask else applied,
-            "unresolved": [],
+            "unresolved": _mask_report(unkept) if mask else unkept,
             "touched": _mask_report(touched) if mask else touched,
             "responseMasked": bool(mask),
             "validation": validation,
+            # Written and sound, but a person has to look first: some new text may be too small to read.
+            "smallText": small,
+            "review_required": small["status"] != "none",
             "persisted": ok,
             "visualComplete": quality_contract.visual_complete_block(save_report),
         }
@@ -510,13 +605,30 @@ def _normalize_canonical_input(payload: dict[str, Any]) -> dict[str, Any]:
             raise ValueError(f"fields[{index}] requires label or key")
         field.setdefault("key", label)
         field.setdefault("label", label)
-        field.setdefault("value", "")
+        field["value"] = _value_or_empty(field)
         field.setdefault("stylePolicy", "preserve-target")
         field.setdefault("target", {"kind": "label-path", "path": f"{label} > right"})
     paragraphs = normalized.setdefault("paragraphs", [])
     if not isinstance(paragraphs, list):
         raise ValueError("paragraphs must be a list")
+    normalized["paragraphs"] = [_without_nulls(paragraph) for paragraph in paragraphs]
     return normalized
+
+
+def _value_or_empty(field: Mapping[str, Any]) -> Any:
+    """``null`` is "no value", never the word "None"."""
+
+    value = field.get("value")
+    return "" if value is None else value
+
+
+def _without_nulls(paragraph: Any) -> Any:
+    """A paragraph whose ``null`` value, text or style policy counts as not given."""
+
+    if not isinstance(paragraph, dict):
+        return paragraph
+    optional = {"value", "text", "stylePolicy"}
+    return {name: value for name, value in paragraph.items() if value is not None or name not in optional}
 
 
 _MAX_DOCX_DOCUMENT_XML_BYTES = 64 * 1024 * 1024
@@ -688,22 +800,8 @@ def _build_mapping_analysis(doc: Any, canonical_input: dict[str, Any]) -> dict[s
                 )
             continue
         if kind == "placeholder":
-            token = target.get("token")
-            if not token:
-                unresolved.append({"kind": "placeholder", "key": field.get("key"), "reason": "missing token"})
-            else:
-                resolved.append(
-                    {
-                        "kind": "placeholder",
-                        "key": field.get("key"),
-                        "token": str(token),
-                        "value": str(field.get("value", "")),
-                        "stylePolicy": field.get("stylePolicy", "preserve-placeholder"),
-                        "confidence": "high",
-                        "confidenceGrade": _CONFIDENCE_LABEL_EXACT,
-                        "method": "placeholder",
-                    }
-                )
+            mapping, shortfall = _placeholder_mapping(doc, field, target.get("token"))
+            (unresolved if shortfall else resolved).append(shortfall or mapping)
             continue
         unresolved.append({"kind": kind, "key": field.get("key"), "reason": f"unsupported target kind: {kind}"})
     return {"resolved": resolved, "unresolved": unresolved, "formFields": form_field_strategy}
@@ -1094,6 +1192,11 @@ def _resolve_analysis(
         ) from exc
 
 
+def _analyzed_hash(plan: dict[str, Any]) -> str | None:
+    recorded = str((plan.get("source") or {}).get("sha256") or "").strip().lower()
+    return recorded.removeprefix("sha256:") or None
+
+
 def _source_path_from_plan(plan: dict[str, Any], override: str | None) -> str:
     if override:
         return resolve_path(override)
@@ -1139,6 +1242,98 @@ def _cell(doc: Any, table_index: int, row: int, col: int) -> Any:
     for paragraph in doc.paragraphs:
         tables.extend(getattr(paragraph, "tables", []))
     return tables[table_index].rows[row].cells[col]
+
+
+def _count_placeholder(doc: Any, token: str) -> tuple[int, int]:
+    """How often *token* stands in the body paragraphs, and how many of those lie inside one run."""
+
+    found = replaceable = 0
+    for paragraph in doc.paragraphs:
+        in_paragraph = (paragraph.text or "").count(token)
+        if in_paragraph:
+            found += in_paragraph
+            replaceable += sum((run.text or "").count(token) for run in paragraph.runs)
+    return found, replaceable
+
+
+def _placeholder_mapping(
+    doc: Any, field: Mapping[str, Any], token: Any
+) -> tuple[dict[str, Any], dict[str, Any] | None]:
+    """``(mapping, None)`` for a placeholder every occurrence of which can be filled, else ``({}, why not)``."""
+
+    if not token:
+        return {}, {"kind": "placeholder", "key": field.get("key"), "reason": "missing token"}
+    found, replaceable = _count_placeholder(doc, str(token))
+    if not found or replaceable != found:
+        return {}, _placeholder_shortfall(field.get("key"), str(token), found, replaceable)
+    return {
+        "kind": "placeholder",
+        "key": field.get("key"),
+        "token": str(token),
+        "expected_count": found,
+        "value": str(field.get("value", "")),
+        "stylePolicy": field.get("stylePolicy", "preserve-placeholder"),
+        "confidence": "high",
+        "confidenceGrade": _CONFIDENCE_LABEL_EXACT,
+        "method": "placeholder",
+    }, None
+
+
+def _placeholder_shortfall(key: Any, token: str, found: int, replaceable: int) -> dict[str, Any]:
+    """Why a placeholder cannot be filled completely: codes and counts, no document text."""
+
+    if not found:
+        code = "placeholder_not_found"
+        reason = "placeholder not found in the body paragraphs"
+        next_action = "check the token, or give a cell or form-field target when it stands in a table or a field"
+    else:
+        code = "placeholder_split_across_runs" if not replaceable else "placeholder_partly_split_across_runs"
+        reason = "placeholder is split across runs with their own formatting"
+        next_action = "retype the placeholder in the template in one go so that it has a single formatting"
+    return {
+        "kind": "placeholder",
+        "key": key,
+        "token": token,
+        "reason": reason,
+        "reason_code": code,
+        "found_count": found,
+        "replaceable_count": replaceable,
+        "next_action": next_action,
+    }
+
+
+def _unfilled_placeholders(applied: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
+    """The placeholders an apply did not replace everywhere they stood."""
+
+    return [
+        _placeholder_shortfall(item.get("key"), str(item["token"]), item["found_count"], item["replaced_count"])
+        for item in applied
+        if item.get("kind") == "placeholder"
+        and (not item["found_count"] or item["replaced_count"] != item["found_count"])
+    ]
+
+
+def _unkept_placeholders(doc: Any, applied: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
+    """Filled paragraphs whose text in the reopened copy is not what was written."""
+
+    written: dict[int, tuple[Mapping[str, Any], str]] = {}
+    for item in applied:
+        if item.get("kind") == "placeholder":
+            for replacement in item["replacements"]:  # the last write to a paragraph is what it holds
+                written[int(replacement["paragraph_index"])] = (item, replacement["after_text"])
+    paragraphs = doc.paragraphs
+    return [
+        {
+            "kind": "placeholder",
+            "key": item.get("key"),
+            "token": item.get("token"),
+            "reason": "the reopened copy does not hold the written text",
+            "reason_code": "placeholder_not_kept",
+            "paragraph_index": index,
+        }
+        for index, (item, text) in written.items()
+        if index >= len(paragraphs) or (paragraphs[index].text or "") != text
+    ]
 
 
 def _replace_placeholder(doc: Any, token: str, value: str) -> list[dict[str, Any]]:

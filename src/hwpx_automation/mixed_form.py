@@ -15,12 +15,14 @@ import os
 import re
 import secrets
 import stat
+import warnings
 import zipfile
 from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Annotated, Any, Callable, Literal, TypeAlias
 
+from hwpx import HwpxDocument
 from hwpx.opc.security import ArchiveReader, HwpxSecurityError
 from hwpx_automation.office.agent import (
     MIXED_FORM_COMPILED_PLAN_SCHEMA,
@@ -42,6 +44,7 @@ from pydantic import (
 from .execution_lock import PUBLIC_MUTATION_LOCK
 from .office.agent._batch_publication import GuardedSavePipeline
 from .office.rendering import resolve_hancom_backend
+from .print_check import PrintPolicy, newly_small_text, small_text
 from .storage import build_hwpx_open_safety_report, require_hwpx_package
 from .upstream import same_but_save_dates
 from .utils.helpers import BoundedExpiringStore, resolve_path
@@ -1483,6 +1486,59 @@ def _unified_receipt(
     return validate_form_verification_receipt(receipt)
 
 
+class SmallTextWarning(UserWarning):
+    """A value takes, or took, a font size too small to read on paper from the place it goes to."""
+
+
+def _warn_small_text(places: list[str], *, written: bool) -> None:
+    if not places:
+        return
+    said = "was written in" if written else "may be written in"
+    shown = ", ".join(places[:5]) + (" and more" if len(places) > 5 else "")
+    warnings.warn(
+        f"text {said} a size under {PrintPolicy().min_font_pt:g}pt, taken from the target's own formatting: {shown}. "
+        "Structure checks do not see this; review the size before handing the document over.",
+        SmallTextWarning,
+        stacklevel=3,
+    )
+
+
+def _small_target_places(source: bytes, resolutions: list[dict[str, Any]]) -> list[str]:
+    """The operations whose target text is now smaller than the print check allows."""
+
+    places: list[str] = []
+    with HwpxAgentDocument.open(source) as document:
+        for resolution in resolutions:
+            record = document.resolve_record(resolution["path"])
+            while record.kind not in {"cell", "paragraph", "run"} and record.parent_path:
+                record = document.resolve_record(record.parent_path)
+            native = record.native
+            if record.kind == "run":
+                runs = [native]
+            else:
+                paragraphs = native.paragraphs[:1] if record.kind == "cell" else [native]
+                runs = [run for paragraph in paragraphs for run in getattr(paragraph, "runs", ())]
+                runs = [run for run in runs if (run.text or "").strip()] or runs
+            sizes = [run.size for run in runs if isinstance(run.size, (int, float)) and run.size > 0]
+            if sizes and min(sizes) < PrintPolicy().min_font_pt:
+                places.append(f"{resolution['operationId']} ({min(sizes):g}pt)")
+    return places
+
+
+def _small_written_places(before: bytes, after: bytes) -> list[str]:
+    """Where the output holds small text that the source did not."""
+
+    try:
+        with HwpxDocument.open(before) as source, HwpxDocument.open(after) as output:
+            report = newly_small_text(small_text(source), small_text(output))
+    except Exception:  # the write is done and verified; an advice that fails must not undo that
+        return ["the sizes could not be read"]
+    return [
+        " ".join(f"{name} {value}" for name, value in item["location"].items()) + f" ({item['sizePt']:g}pt)"
+        for item in report["findings"]
+    ]
+
+
 def analyze_mixed_form_plan(
     plan: MixedFormPlanInput | dict[str, Any],
 ) -> dict[str, Any]:
@@ -1511,6 +1567,7 @@ def analyze_mixed_form_plan(
     if not source_unchanged or not output_unchanged:  # pragma: no cover - race/invariant
         raise RuntimeError("mixed-form analysis mutated an input or output file")
     detached = copy.deepcopy(compiled)
+    _warn_small_text(_small_target_places(before, detached["resolutions"]), written=False)
     return {
         "schemaVersion": "hwpx.mixed-form-analysis/v1",
         "mutated": False,
@@ -1722,10 +1779,13 @@ def _apply_canonical_mixed_form_plan_locked(
         raise
     # The recovery sidecar is for the write only: it goes when the call ends, unless the output
     # does not hold its bytes from before (then the receipt names it).
-    return _tell_recovery_copy_in_result(
+    answer = _tell_recovery_copy_in_result(
         public,
         failure_preimage.settle(succeeded=public.get("ok") is True),
     )
+    if answer.get("ok") is True and not dry_run and candidate_bytes is not None:
+        _warn_small_text(_small_written_places(source_before, candidate_bytes), written=True)
+    return answer
 
 
 def _finalize_canonical_apply(

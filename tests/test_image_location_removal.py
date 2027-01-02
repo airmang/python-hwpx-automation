@@ -14,7 +14,9 @@ from hwpx import HwpxDocument
 
 from hwpx_automation.image_location_removal import main, remove_image_locations, strip_image_location
 from hwpx_automation.image_metadata import image_location_status, scan_image_location_metadata
-from test_image_location_metadata import _LATITUDE, _LONGITUDE, _document, _jpeg, _leaks, _png, _tiff
+from test_image_location_metadata import (
+    _LATITUDE, _LONGITUDE, _document, _jpeg, _leaks, _png, _tiff, itxt, png_with_text, ztxt,
+)
 
 _XMP = (b'<x:xmpmeta><rdf:Description exif:GPSLatitude="77,13.0N" exif:GPSLongitude=\'166,41E\' tiff:Make="Cam">'
         b"<exif:GPSAltitude>12/1</exif:GPSAltitude></rdf:Description></x:xmpmeta>")
@@ -131,3 +133,20 @@ def test_the_command_never_replaces_a_file(tmp_path: Path) -> None:
                                 ((other, "--out", tmp_path / "q.hwpx"), "failed"), ((source,), "usage")):
         code, text = _run(*arguments, "--json")
         assert code == 2 and json.loads(text)["error"]["code"] == expected
+
+
+def test_png_text_stored_as_it_is_is_cleaned_and_compressed_text_is_left_and_told(tmp_path: Path) -> None:
+    stored = png_with_text(itxt(_XMP, compressed=False), ztxt(b"note"))
+    cleaned = strip_image_location(stored)
+    assert cleaned is not None and len(cleaned) == len(stored)
+    assert image_location_status(cleaned) == ("no_location", "png")
+    assert ztxt(b"note")[1] in cleaned  # the other text is as it was
+
+    for chunk in (ztxt(_XMP), itxt(_XMP, compressed=True)):
+        assert strip_image_location(png_with_text(chunk)) is None
+    assert strip_image_location(png_with_text((b"iTXt", b"broken"), exif=_tiff(gps=True))) is None
+
+    source = _document(tmp_path / "in.hwpx", {"a.png": png_with_text(ztxt(_XMP))})
+    result = remove_image_locations(source, tmp_path / "out.hwpx")
+    assert result["ok"] is False and result["status"] == "partial"
+    assert len(result["notCleaned"]) == 1 and result["output"] is None

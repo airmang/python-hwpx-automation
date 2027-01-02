@@ -76,3 +76,12 @@ for held in report.unmeasured:
 - 쪽 배경, 글상자·도형의 채우기, 그림 위에 겹친 글, 그림 안의 글자와 색은 보지 않습니다.
 - 그림의 의도된 비율 변경(일부러 늘인 장식)과 실수는 구별하지 못합니다. 알린 것을 사람이 판단합니다.
 - MCP 도구는 없습니다. Python과 명령줄로만 씁니다.
+
+## 양식을 채울 때
+
+높이를 줄이려고 1pt로 둔 빈 칸에 값을 쓰면 값도 1pt가 된다. `analyze_form_fill`과 `apply_form_fill`은 이 점검의 `small_text`(8pt 미만)로
+**이번에 쓴 글만** 보고 알린다. 원래 작던 각주나 빈 간격 문단은 알리지 않으며, 글자 크기를 바꾸지도 않는다.
+
+- `hwpx.formfill.v1`: 분석과 결과의 `smallText`에 자리와 크기가 있다. `review_required`가 참이면 `handoff_status`가 `ready`이고
+  `style_preserved`가 참이어도 사람이 크기를 본 뒤에 전달한다.
+- 혼합 양식 계획: 분석과 실제 저장이 `SmallTextWarning` 경고를 낸다. MCP 응답에서는 `warnings`에 실린다.
